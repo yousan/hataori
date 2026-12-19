@@ -40,7 +40,7 @@ func heldServer(t *testing.T) []string {
 		}
 		t.Skip("no tmux")
 	}
-	server := []string{"-L", fmt.Sprintf("hataori-held-test-%d", os.Getpid()), "-f", "/dev/null"}
+	server := []string{"-L", ownTmuxServer("hataori-held-test"), "-f", "/dev/null"}
 	t.Cleanup(func() {
 		out, _ := tmuxOn(server, "display-message", "-p", "#{socket_path}").Output()
 		tmuxOn(server, "kill-server").Run()
@@ -57,16 +57,28 @@ func tmuxOn(server []string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// heldParallel runs t in parallel, unless the test process runs in one of
+// hataori's own sessions: heldRoot then takes that out of the test
+// process's environment, which a test running in parallel cannot do.
+func heldParallel(t *testing.T) {
+	if os.Getenv(host.HookEnvVar) == "" {
+		t.Parallel()
+	}
+}
+
 // heldRoot is an instance whose agents in a terminal run in tmux windows
 // on server, or under hataori's own host when holder is "host": the fake
 // agent with a start-up dialog to answer, a marker in its environment and
-// a record of each of its starts.
-func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, string) {
+// a record of each of its starts. It returns the instance, the record's
+// directory, and the file every tmux command of the holder is written to.
+func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, string, string) {
 	t.Helper()
 	// The daemon's environment, which the tmux server it starts inherits,
 	// is that of a person's shell: not one of hataori's own sessions, as
 	// when the test runs in one.
-	t.Setenv(host.HookEnvVar, "")
+	if os.Getenv(host.HookEnvVar) != "" {
+		t.Setenv(host.HookEnvVar, "")
+	}
 	record := t.TempDir()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["holder"] = holderName
@@ -75,8 +87,8 @@ func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, stri
 			Env: []string{"PATH=" + os.Getenv("PATH"), "HATAORI_TEST_MARKER=" + heldMarker}, Terminal: true, Hataori: os.Args[0],
 			Dialog: "Do you trust the files in this folder? Enter to go on", Record: record}}
 	})
-	tmuxServerHook = func() []string { return server }
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = server }
+	hooksAt(t, r.root).tmuxServer = func() []string { return server }
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = server }
 	// Every tmux command the holder runs, short-lived ones included, goes
 	// through a program that writes its arguments down first.
 	real, err := exec.LookPath("tmux")
@@ -87,16 +99,11 @@ func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, stri
 	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+strconvQuote(args)+"\nexec "+strconvQuote(real)+" \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tmuxProgramHook = func() string { return wrapper }
-	tmuxArgs = args
-	t.Cleanup(func() { tmuxServerHook, hostTermsHook, tmuxProgramHook = nil, nil, nil })
+	hooksAt(t, r.root).tmuxProgram = func() string { return wrapper }
 	startDaemon(t, r.root)
 	r.connected(t)
-	return r, record
+	return r, record, args
 }
-
-// tmuxArgs is the file the holder's tmux program writes its arguments to.
-var tmuxArgs string
 
 // strconvQuote quotes s for sh.
 func strconvQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -169,14 +176,15 @@ func heldWindow(t *testing.T, dir string) holder.Window {
 //     value of it is on any process's command line;
 //   - the dashboard's list shows the window once, as its thread.
 func TestTmuxHolderStartsTheSession(t *testing.T) {
+	heldParallel(t)
 	server := heldServer(t)
 
 	// The same start under hataori's own host, for its environment.
-	own, ownRecord := heldRoot(t, "host", server)
+	own, ownRecord, _ := heldRoot(t, "host", server)
 	_, _, ownSid := startedHeld(t, own, 0, "reply under the own host", "under the own host")
 	ownEnv := launched(t, ownRecord, own.root, ownSid)
 
-	r, record := heldRoot(t, "tmux", server)
+	r, record, tmuxArgs := heldRoot(t, "tmux", server)
 	_, id, sid := startedHeld(t, r, 0, "reply in tmux", "in tmux")
 	dir := runner.StateDir(r.root, sid)
 
@@ -255,8 +263,9 @@ func TestTmuxHolderStartsTheSession(t *testing.T) {
 //     interrupted, and a pane of a new server with the same id is never
 //     taken for the old one.
 func TestTmuxHolderEnds(t *testing.T) {
+	heldParallel(t)
 	server := heldServer(t)
-	r, _ := heldRoot(t, "tmux", server)
+	r, _, _ := heldRoot(t, "tmux", server)
 
 	// Closed: the agent's group gone, the pane removed.
 	_, id, sid := startedHeld(t, r, 0, "reply one", "one")
@@ -330,8 +339,9 @@ func TestTmuxHolderEnds(t *testing.T) {
 // the agent is not ended as one that ignored an interrupt. Out of the copy
 // mode, a Stop stops the turn (#741).
 func TestTmuxHolderStopWhileScrolledBack(t *testing.T) {
+	heldParallel(t)
 	server := heldServer(t)
-	r, _ := heldRoot(t, "tmux", server)
+	r, _, _ := heldRoot(t, "tmux", server)
 	th, id, sid := startedHeld(t, r, 0, "reply one", "one")
 	w := heldWindow(t, runner.StateDir(r.root, sid))
 	r.driver.Inject(th, fakesurface.Person(e2eOwner), "tool wait 120s\nreply two")

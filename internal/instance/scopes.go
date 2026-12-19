@@ -21,7 +21,10 @@ func StoredScopePolicy(sc store.StoredScope) Scope {
 		Supervisor: &Supervisor{Quiet: DefaultQuiet, OutputMax: DefaultOutputMax, ThreadsMax: DefaultThreadsMax,
 			TurnsPerHour: 6, SendsPerHour: 5, TokensPerDay: 500_000, RemindersMax: 3,
 			LoopCycles: DefaultLoopCycles, Conversations: true, ConversationsAtOnce: DefaultConversationsAtOnce,
-			Autonomy: AutonomyWatch, Report: ReportEvery, ReportEvery: DefaultReportEvery, Mention: MentionNamed}}
+			Autonomy: AutonomyWatch, Report: ReportEvery, ReportEvery: DefaultReportEvery, Mention: MentionNamed,
+			// A configured scope's defaults: answer only when mentioned.
+			RequireMention: true, RequireMentionInThreads: true, IgnoreOtherMentions: true,
+			WindowMargin: DefaultWindowMargin, WindowStop: DefaultWindowStop}}
 }
 
 // RestoreStoredScopes runs before the daemon builds callers or launches

@@ -14,3 +14,7 @@ policy:
 # suites through code, even when they do not affect the tmux matrix.
 tmux:
   - '{internal/holder/tmux/**,internal/hostterm/**,internal/runner/closed_terminal_test.go,go.mod,go.sum,.github/**,AGENTS.md,CLAUDE.md,docs/testing.md,docs/design/ci-policy.md}'
+# The tmux-dependent code alone: the part of tmux that keeps the hosted
+# matrix on pull requests, since the local merge gate cannot run it.
+tmux_code:
+  - '{internal/holder/tmux/**,internal/hostterm/**,internal/runner/closed_terminal_test.go}'

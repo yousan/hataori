@@ -20,6 +20,7 @@ import (
 // The peer deliberately reads the request and withholds its response. This
 // reproduces a transport timeout, not the unexplained historical Chrome stall.
 func TestBrowserCDPTimeout1001(t *testing.T) {
+	t.Parallel()
 	const secret = "PRIVATE_COOKIE_CUSTOMER_CONTENT_1001"
 	expr := `!!(document.querySelector('` + secret + `').textContent === "` + secret + `")`
 	request := make(chan string, 1)
@@ -103,6 +104,7 @@ func TestBrowserCDPTimeout1001(t *testing.T) {
 }
 
 func TestBrowserCDPDiagnosticBounds1001(t *testing.T) {
+	t.Parallel()
 	const secret = "PRIVATE_1001"
 	for _, expr := range []string{`document.cookie === '` + secret + `'`, "`template ${" + secret + "}`", "/*" + secret + "*/ true", "//" + secret + "\ntrue", "/" + secret + "/.test(document.body.textContent)", secret + " + 123456789", `document["escaped\"` + secret + `"]`, strings.Repeat("document.", 1000)} {
 		got := diagnosticExpression(expr)
@@ -138,6 +140,7 @@ func TestBrowserCDPDiagnosticBounds1001(t *testing.T) {
 // Read the unchanged caller's public source template, so an allowlist that no
 // longer matches the actual outstanding table-scope expression fails closed.
 func TestBrowserCDPScopeExpression1001(t *testing.T) {
+	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "dashboard_table_scope_test.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -117,6 +117,8 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch args[0] {
+	case "desktop":
+		return desktopMain(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "version":
 		if len(args) == 1 {
 			fmt.Fprintln(stdout, version.Line())
@@ -311,6 +313,7 @@ func command(ctx context.Context, name string, args []string, stdout, stderr io.
 		l := threadLine(d.ThreadInfo)
 		l.Requests = len(d.Requests)
 		l.Cancelled, l.Refused = d.Cancelled, d.Refused
+		l.LastTurn = d.LastTurn
 		if err := enc.Encode(l); err != nil {
 			return fail(err)
 		}
@@ -467,6 +470,9 @@ type line struct {
 	Cancelled []control.CancelledPost `json:"cancelled,omitempty"`
 	// Refused are the posts the chat service refused, for thread (#569).
 	Refused []control.RefusedPost `json:"refused,omitempty"`
+	// LastTurn is what the last turn did: its tool calls and its tokens,
+	// split, for thread (#2147).
+	LastTurn *control.TurnCost `json:"last_turn,omitempty"`
 }
 
 func threadLine(t control.ThreadInfo) line {

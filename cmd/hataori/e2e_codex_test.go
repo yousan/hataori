@@ -383,6 +383,7 @@ func TestCodexStartsAndAnswers(t *testing.T) {
 }
 
 func TestCodexConfigInTheDaemon(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		settings map[string]any
 		valid    bool
@@ -616,6 +617,7 @@ func TestCodexQuestionsAndApprovalsInTheThread(t *testing.T) {
 
 // TestCodexReplayKeepsPosition checks an unknown client request leaves the next capture available.
 func TestCodexReplayKeepsPosition(t *testing.T) {
+	t.Parallel()
 	capture, err := filepath.Abs("../../internal/agent/codex/testdata/0.163.0")
 	if err != nil {
 		t.Fatal(err)

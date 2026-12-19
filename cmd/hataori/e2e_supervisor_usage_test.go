@@ -17,6 +17,7 @@ import (
 // report's age when it is older than the agent's interval. With no report
 // there is none, and a person's message has none (#798).
 func TestWakeSaysTheAgentsUsageWindows(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record))
 	stop, owner, sv := wt.start(t)

@@ -23,7 +23,7 @@ import (
 //     thread in the scope may press it.
 //  2. Trust and start: the files are trusted for the scope's threads on the
 //     thread's repository, and the thread starts (Trust). The owner only.
-//  3. Do not start: the thread is closed (CloseThread).
+//  3. Do not start: the blocked session is closed (CloseBlockedStart).
 //
 // A token names the thread, the state event and the choice, so it works
 // after a restart. A press calls the core as the person who pressed; the
@@ -35,15 +35,12 @@ import (
 // blockedToken starts a choice's token: trust:<thread>#<state event>:<choice>.
 const blockedToken = "trust:"
 
-// The choices, as their tokens end and as their buttons read.
+// The choices, as their tokens end. A token never changes with the
+// language its buttons read in.
 const (
 	choiceWithout = "without"
 	choiceTrust   = "trust"
 	choiceClose   = "close"
-
-	labelWithout = "Start without this repository's settings"
-	labelTrust   = "Trust and start"
-	labelClose   = "Do not start"
 )
 
 func blockedChoice(sf startFailed, choice, label string) surface.Choice {
@@ -52,25 +49,22 @@ func blockedChoice(sf startFailed, choice, label string) surface.Choice {
 
 // failedMessage is the "could not start" message of sf. A start blocked by
 // files gets what to do next and, when buttons is set and the surface
-// shows buttons, the choices.
+// shows buttons, the choices, in the language of the thread's scope. The
+// files, the scope and the repository are passed through as they are.
 func (f *FrontEnd) failedMessage(sf startFailed, repo string, buttons bool) surface.Message {
 	m := surface.Message{Text: f.failedText(sf)}
 	if len(sf.trust) == 0 {
 		return m
 	}
 	files := strings.Join(sf.trust, ", ")
-	config := `list ` + files + ` under "trust_files" of the scope "` + sf.scope + `" in hataori's config, and start again.`
-	labels := []string{labelWithout, labelTrust, labelClose}
-	if !buttons || !f.withButtons(labels, false) {
-		m.Text += "\nWhat to do next: " + config
+	labelWithout := f.threadText(sf.scope, "thread.button.without", nil)
+	labelTrust := f.threadText(sf.scope, "thread.button.trust", nil)
+	labelClose := f.threadText(sf.scope, "thread.button.close", nil)
+	if !buttons || !f.withButtons([]string{labelWithout, labelTrust, labelClose}, false) {
+		m.Text += f.threadText(sf.scope, "thread.trust.config", map[string]string{"files": files, "scope": sf.scope})
 		return m
 	}
-	m.Text += "\nWhat to do next: choose below." +
-		"\n- " + labelWithout + ": the thread runs without the repository's own settings files, so their hooks and commands never run; " +
-		"it still reads the code and its instructions. Every later start of this thread does the same." +
-		"\n- " + labelTrust + " (the owner only): trust " + files + " for this channel's threads on " + repo + ", and start." +
-		"\n- " + labelClose + ": close this thread." +
-		"\nOr " + config
+	m.Text += f.threadText(sf.scope, "thread.trust.choices", map[string]string{"files": files, "repo": repo, "scope": sf.scope})
 	m.Choices = []surface.Choice{blockedChoice(sf, choiceWithout, labelWithout), blockedChoice(sf, choiceTrust, labelTrust),
 		blockedChoice(sf, choiceClose, labelClose)}
 	return m
@@ -105,8 +99,8 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		return
 	}
 	if later {
-		// An old message's buttons act on its session only: "Do not
-		// start" names no session to the core.
+		// An old message's buttons act on its session only. The core also
+		// checks this when applying the choice, in case a retry races us.
 		ignored("the thread has a later session", nil)
 		return
 	}
@@ -120,7 +114,7 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		return
 	}
 	defer f.pressing.Delete(key)
-	caller := control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead}
+	caller := control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead}
 	switch choice {
 	case choiceWithout:
 		caller.May |= control.OpStart
@@ -130,7 +124,11 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		err = f.API(caller).Trust(ctx, thread, sf.session, sf.trust)
 	case choiceClose:
 		caller.May |= control.OpClose
-		err = f.API(caller).CloseThread(ctx, thread)
+		if closer, ok := f.API(caller).(control.BlockedStartCloser); ok {
+			err = closer.CloseBlockedStart(ctx, thread, sf.session)
+		} else {
+			err = session.ErrRefused
+		}
 	default:
 		ignored("no button of the front end's", nil)
 		return
@@ -179,21 +177,28 @@ func (f *FrontEnd) chosenRows(ctx context.Context, r *reader, e control.Event, c
 	if err != nil {
 		return nil, err
 	}
-	who := d.Principal
-	if who == "" {
-		who = "a person"
-	}
-	var done string
+	// Who chose is said in the language of the thread's scope; a principal
+	// is passed through as it is.
+	var id string
 	switch control.StartChoice(d.Choice) {
 	case control.StartWithoutSettings:
-		done = "Started without this repository's settings by " + who + "."
+		id = "thread.trust.chosen_without"
 	case control.StartTrusted:
-		done = "Trusted by " + who + " for this channel's threads on " + repo + ": starting again."
+		id = "thread.trust.chosen_trusted"
 	case control.StartClosed:
-		done = "Not started: closed by " + who + "."
+		id = "thread.trust.chosen_closed"
 	default:
 		return nil, nil // a choice of a later version
 	}
+	who := d.Principal
+	if who == "" {
+		who = f.threadText(sf.scope, "thread.trust.unknown_person", nil)
+	}
+	params := map[string]string{"who": who}
+	if id == "thread.trust.chosen_trusted" {
+		params["repo"] = repo
+	}
+	done := f.threadText(sf.scope, id, params)
 	// Post may have split the failure and returned only its last message's
 	// reference. Replace that message with the resolution alone: repeating
 	// the full failure here duplicates earlier parts and may exceed Edit's

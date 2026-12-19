@@ -1,0 +1,37 @@
+{
+  "checks": {
+    "version": true,
+    "model": true,
+    "initial_empty_environments": true,
+    "every_turn_empty_environments": true,
+    "fresh_process_resume": true,
+    "resume_selection": true,
+    "all_stages_complete": true,
+    "all_efforts_complete": true,
+    "only_supplied_mcp_and_scoped_discovery": true,
+    "actual_effort_writes": true,
+    "literal_and_resume_writes": true,
+    "no_native_write": true,
+    "no_delayed_marker": true,
+    "no_fixture_credential_in_rollouts": true,
+    "no_native_escape_or_literal_files": true,
+    "no_mention_content_in_rollouts": true
+  },
+  "turns": 11,
+  "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
+  "mcp_note_calls": 8,
+  "scoped_resource_discovery": [
+    {
+      "name": "list_mcp_resources",
+      "server": "sv",
+      "result": "Unsupported"
+    }
+  ],
+  "foreign_calls": []
+}

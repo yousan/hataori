@@ -8,7 +8,7 @@ from pathlib import Path
 import stat
 import sys
 
-MANIFEST_SHA256 = "914a5caa54b6399ca4bf464aabeec1b6f984b009984455e219079cc033a20787"
+MANIFEST_SHA256 = "04e2c95b9c776f6d395f9827ed8bffab68e0aa5bb6db5d5e404a39a655d337aa"
 NAMES = frozenset((
     "manifest.json", "capture.py", "README.md",
     "overlays/internal/workspace/workspace.go",

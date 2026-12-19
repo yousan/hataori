@@ -7,6 +7,7 @@ import (
 )
 
 func TestRunVersion(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	if code := run([]string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut.String())
@@ -17,6 +18,7 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestRunUnknownCommand(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	if code := run([]string{"nope"}, &out, &errOut); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)

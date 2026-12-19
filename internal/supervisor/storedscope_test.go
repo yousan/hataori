@@ -182,3 +182,40 @@ func TestStoredScopeConfineRejectsOldOwnThread(t *testing.T) {
 		}
 	}
 }
+
+// A stored scope's conversation reader delivers to its live home and drops
+// a wake whose home closed, without moving the own reader's cursor.
+func TestStoredScopeConversationReaderNeedsLiveHome(t *testing.T) {
+	ctx := context.Background()
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	s.Core.Log = s.Log
+	s.Core.Scopes = map[string]core.Scope{"c1": {Enabled: true, Unlisted: true}}
+	beside(t, s.Core, control.Idle, control.Idle, control.Idle)
+	if err := Begin(ctx, s.Core, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	w := &Waker{Core: s.Core, Scope: "c1", Log: s.Log, target: older, Clock: at(time.Unix(0, 0))}
+	r := newWaking(w)
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, err := r.destination(ctx); err != nil || id != older {
+		t.Fatalf("live home: %d %v", id, err)
+	}
+	exec(t, s.Core, `UPDATE threads SET state='closed' WHERE id=1`)
+	if _, live, err := r.home(ctx); err != nil || live {
+		t.Fatalf("closed home live=%t %v", live, err)
+	}
+	r.sending = &wake{to: 10, key: fmt.Sprintf("%s~%d", WakeKey(older, 10), older), text: "pending wake"}
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.sending != nil || strings.Count(log.String(), "wake dropped") != 1 {
+		t.Fatal(log.String())
+	}
+	var dropped int
+	if err := s.Core.Store.DB.QueryRow(`SELECT dropped FROM supervisor_wakes WHERE scope='c1'`).Scan(&dropped); err != nil || dropped != 0 {
+		t.Fatalf("own cursor moved: %d %v", dropped, err)
+	}
+}

@@ -114,19 +114,63 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			if v := r["result"].(map[string]any)["protocolVersion"]; v != asked {
 				t.Fatalf("initialize answered %v, Claude Code asked for %v", v, asked)
 			}
-			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != was || got != Instructions {
+			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != Instructions || strings.Replace(Instructions, hostStatusInstruction, "", 1) != was {
 				t.Fatalf("the instructions changed since the capture:\n%v\n%v", got, was)
 			}
 		case "tools/list":
-			current := []string{ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
+			current := []string{ToolHostStatus, ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
 			if names := toolNames(t, r["result"]); !slices.Equal(names, current) {
 				t.Fatalf("tools/list gives %v, want the current tools %v", names, current)
 			}
 			// Keep the external capture immutable. Placement adds one optional
-			// property; research adds an explicit capability qualification. All
-			// other captured fields still match, including the original wording.
+			// property; research adds an explicit capability qualification. The
+			// four forge descriptions qualify write access as verified. Assert
+			// that exact suffix before restoring its captured wording; all other
+			// captured fields still match literally.
 			for _, tool := range r["result"].(map[string]any)["tools"].([]any) {
 				x := tool.(map[string]any)
+				switch x["name"] {
+				case ToolIssues, ToolIssue, ToolPulls, ToolPull:
+					const originalNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					const verifiedNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					description, ok := x["description"].(string)
+					if !ok || !strings.HasSuffix(description, verifiedNote) {
+						t.Fatalf("%v lacks the exact verified-access qualification", x["name"])
+					}
+					x["description"] = strings.TrimSuffix(description, verifiedNote) + originalNote
+				}
+				if x["name"] == ToolStart || x["name"] == ToolSend {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					files, ok := props["files"].(map[string]any)
+					if !ok || files["type"] != "array" || files["maxItems"] != float64(10) {
+						t.Fatal("worker input lacks bounded files option")
+					}
+					delete(props, "files") // additive option; preserve the real capture
+				}
+				if x["name"] == ToolList { // additive (#2249)
+					description, _ := x["description"].(string)
+					if !strings.HasSuffix(description, listMarkedNote) {
+						t.Fatal("list_threads does not say how it lists a marked thread")
+					}
+					x["description"] = strings.TrimSuffix(description, listMarkedNote)
+				}
+				if note := map[any]string{ToolList: listSessionNote, ToolRead: sessionNote}[x["name"]]; note != "" { // additive (#2159)
+					description, _ := x["description"].(string)
+					if strings.Count(description, note) != 1 {
+						t.Fatalf("%v lacks what it shows of the current session", x["name"])
+					}
+					x["description"] = strings.Replace(description, note, "", 1)
+				}
+				if x["name"] == ToolFile { // offset, and its note, are additive (#2147)
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					offset, ok := props["offset"].(map[string]any)
+					description, _ := x["description"].(string)
+					if !ok || offset["type"] != "integer" || !strings.HasSuffix(description, readPartsNote) {
+						t.Fatal("read_file lacks its bounded parts")
+					}
+					delete(props, "offset")
+					x["description"] = strings.TrimSuffix(description, readPartsNote)
+				}
 				if x["name"] == ToolStart {
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					machine, ok := props["machine"].(map[string]any)
@@ -134,6 +178,11 @@ func TestClaudeCodeToolsList(t *testing.T) {
 						t.Fatal("start lacks typed machine option")
 					}
 					delete(props, "machine")
+					agent, ok := props["agent"].(map[string]any)
+					if !ok || agent["type"] != "string" {
+						t.Fatal("start lacks typed agent option")
+					}
+					delete(props, "agent") // additive option (#2140)
 					research := props["research"].(map[string]any)
 					description := research["description"].(string)
 					if !strings.HasSuffix(description, researchCapabilityNote) {
@@ -148,7 +197,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			ts := r["result"].(map[string]any)["tools"].([]any)
 			ts = slices.DeleteFunc(ts, func(v any) bool {
 				n := v.(map[string]any)["name"]
-				return n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
+				return n == ToolHostStatus || n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
 			})
 			r["result"].(map[string]any)["tools"] = ts
 			a, _ := json.Marshal(r["result"])
@@ -175,7 +224,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 	}
 	var prefixed []string
 	for _, x := range tools {
-		if x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
+		if x.Name == ToolHostStatus || x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
 			continue
 		}
 		prefixed = append(prefixed, "mcp__hataori__"+x.Name)
@@ -307,6 +356,39 @@ func TestListThreadsListsTheOpenOnes(t *testing.T) {
 		api.threads = []control.ThreadInfo{{ID: 1, Scope: "C0123", Title: "Work", State: control.Asleep, Updated: now.Add(-ago)}}
 		if text, _ := call(t, m, ToolList, `{}`); !strings.HasPrefix(text, want) {
 			t.Errorf("list_threads with a thread asleep for %s: %q", ago, text)
+		}
+	}
+}
+
+// list_threads and read_thread show the agent of each thread's current
+// session next to its model and effort, and (none) when it is not known
+// (#2159).
+func TestListAndReadShowTheAgent(t *testing.T) {
+	api := &listAPI{threads: []control.ThreadInfo{
+		{ID: 1, Scope: "C0123", Kind: control.KindOrdinary, Title: "Work", State: control.Idle, Agent: "agent-b", Model: "model-b", Effort: "high"},
+		{ID: 2, Scope: "C0123", Kind: control.KindOrdinary, Title: "Work", State: control.Idle},
+	}}
+	m := &MCP{Dial: func() (control.API, error) { return api, nil }, Scope: "C0123", OutputMax: 100}
+	text, isErr := call(t, m, ToolList, `{}`)
+	if isErr {
+		t.Fatal(text)
+	}
+	for _, want := range []string{"; repository (none), agent agent-b, model model-b, effort high\n", "; repository (none), agent (none), model (none), effort (none)\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("list_threads lacks %q:\n%s", want, text)
+		}
+	}
+	for args, want := range map[string]string{
+		`{"number":1}`: "\nAgent: agent-b, model: model-b, effort: high\n",
+		`{"number":2}`: "\nAgent: (none), model: (none), effort: (none)\n",
+	} {
+		if text, isErr := call(t, m, ToolRead, args); isErr || !strings.Contains(text, want) {
+			t.Errorf("read_thread %s lacks %q:\n%s", args, want, text)
+		}
+	}
+	for _, tl := range tools {
+		if (tl.Name == ToolList || tl.Name == ToolRead) && !strings.Contains(tl.Description, "the agent, model and effort") {
+			t.Errorf("%s's description does not mention the agent: %q", tl.Name, tl.Description)
 		}
 	}
 }

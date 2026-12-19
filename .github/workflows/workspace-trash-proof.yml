@@ -1,0 +1,150 @@
+name: Workspace trash collision proof
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'internal/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/workspace-trash-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'internal/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/workspace-trash-proof.yml'
+
+permissions:
+  contents: read
+
+# Each proof keeps its run; this harness does not cancel queued macOS work.
+concurrency:
+  group: workspace-trash-proof-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  trash-case-insensitive-macos:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROOF_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HATAORI_TRASH_PROOF_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exact head and non-skipped filesystem capability
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PROOF_SHA"
+          test "$RUNNER_OS" = macOS
+          test "$(id -u)" -ne 0
+          printf 'Head: %s\nRun: %s attempt %s\nRunner: %s\n' \
+            "$PROOF_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNNER_OS" >> "$GITHUB_STEP_SUMMARY"
+          # Everything created by these tests is below their own TempDir.
+          # A missing case/Unicode capability fails, rather than passing skipped.
+          go test -json -count=1 -timeout=8m ./internal/workspace \
+            -run '^TestTrashCollision' | tee "$RUNNER_TEMP/trash-baseline.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          events = [json.loads(line) for line in pathlib.Path(os.environ['RUNNER_TEMP'], 'trash-baseline.json').read_text().splitlines()]
+          expected = {
+              'TestTrashCollisionFilesystemCapability',
+              'TestTrashCollisionCasePurgeIdentity',
+              'TestTrashCollisionUnicodePurgeLocation',
+              'TestTrashCollisionUnicodeRemovalLocation',
+              'TestTrashCollisionCaseRemovalNoReplace',
+              'TestTrashCollisionNumericPaths',
+          }
+          assert not any(e['Action'] in ('skip', 'fail') for e in events), 'skipped/failed proof is not acceptance'
+          passed = {e.get('Test') for e in events if e['Action'] == 'pass'}
+          assert expected <= passed, expected - passed
+          assert any('case-insensitive=true canonical-unicode=true' in e.get('Output', '') for e in events)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('Filesystem: case-insensitive=true canonical-unicode=true\n')
+              for name in sorted(expected):
+                  summary.write(f'PASS {os.environ["PROOF_SHA"]} {name}\n')
+          PY
+      - name: Relevant guard removal fails in test-owned Go overlays
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, tempfile
+          root = pathlib.Path.cwd()
+          registered = root / 'internal/workspace/registered.go'
+          rename = root / 'internal/workspace/rename_darwin.go'
+          originals = {p: p.read_bytes() for p in (registered, rename)}
+
+          def replace_function(source, function, old, new):
+              start = source.index('func ' + function)
+              end = source.find('\nfunc ', start + 1)
+              if end < 0:
+                  end = len(source)
+              body = source[start:end]
+              assert body.count(old) == 1, f'{function}: guard anchor changed'
+              return source[:start] + body.replace(old, new, 1) + source[end:]
+
+          source = originals[registered].decode()
+          cases = [
+              ('purge-inode', registered,
+               replace_function(source, '(r Remover) PurgeRegistered(',
+                                ' || dev != p.Dev || ino != p.Inode', ''),
+               'TestTrashCollisionCasePurgeIdentity', 'negative control outcome: case alias purge accepted'),
+              ('purge-unicode-name', registered,
+               replace_function(source, '(r Remover) PurgeRegistered(',
+                                ' || !opaqueName(filepath.Base(entry))', ''),
+               'TestTrashCollisionUnicodePurgeLocation', 'negative control outcome: Unicode alias purge accepted'),
+              ('removal-unicode-name', registered,
+               replace_function(source, '(r Remover) RemoveRegistered(',
+                                ' || !opaqueName(filepath.Base(entry))', ''),
+               'TestTrashCollisionUnicodeRemovalLocation', 'negative control outcome: Unicode alias reached exclusive rename'),
+              # Plain rename(2) replaces an empty directory. os.Rename is not
+              # used: it refuses to replace a directory itself (EEXIST) before
+              # the syscall, so the control would keep failing without the guard.
+              ('exclusive-rename', rename,
+               originals[rename].decode().replace(
+                   'unix.RenamexNp(from, to, unix.RENAME_EXCL)', 'unix.Rename(from, to)'),
+               'TestTrashCollisionCaseRemovalNoReplace/empty', 'negative control outcome: case alias removal accepted'),
+          ]
+          # Removing the inode comparison leaves dev unused; retain the read
+          # without testing it so this control fails at runtime, not compilation.
+          label, path, mutated, test, marker = cases[0]
+          mutated = replace_function(mutated, '(r Remover) PurgeRegistered(',
+                                     'dev, ino, ok := identity(info)', '_, ino, ok := identity(info)')
+          cases[0] = label, path, mutated, test, marker
+
+          with tempfile.TemporaryDirectory(prefix='trash-guard-overlays-', dir=os.environ['RUNNER_TEMP']) as tmp:
+              for label, path, mutated, test, marker in cases:
+                  assert mutated.encode() != originals[path]
+                  overlay_source = pathlib.Path(tmp, label + '.go')
+                  overlay_source.write_text(mutated)
+                  overlay = pathlib.Path(tmp, label + '.json')
+                  overlay.write_text(json.dumps({'Replace': {str(path): str(overlay_source)}}))
+                  result = subprocess.run([
+                      'go', 'test', '-json', '-count=1', '-timeout=5m',
+                      '-overlay=' + str(overlay), './internal/workspace', '-run=^' + test + '$',
+                  ], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  print(result.stdout, flush=True)
+                  events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+                  assert result.returncode != 0, f'{label}: removed guard still passed'
+                  assert not any(e['Action'] == 'skip' for e in events), f'{label}: skipped'
+                  assert any(e['Action'] == 'fail' and e.get('Test') == test for e in events), f'{label}: no targeted runtime failure'
+                  assert any(marker in e.get('Output', '') for e in events), f'{label}: unrelated failure'
+                  assert any('case-insensitive=true canonical-unicode=true' in e.get('Output', '') for e in events)
+                  for original, data in originals.items():
+                      assert original.read_bytes() == data, 'checkout production source changed'
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                      digest = hashlib.sha256(mutated.encode()).hexdigest()
+                      summary.write(f'EXPECTED FAIL {os.environ["PROOF_SHA"]} {label} {test} overlay-sha256={digest}\n')
+          PY

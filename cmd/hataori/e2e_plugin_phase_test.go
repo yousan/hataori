@@ -194,6 +194,7 @@ func handledOnce(t *testing.T, root, id string, owner control.API, th control.Th
 // twice and missing none. A call to an operation its grant lacks is
 // refused and logged.
 func TestPluginReadsFromItsPositionAndIsRefusedWhatItsGrantLacks(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	nexe, nsum := exampleAs(t, "narrow", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, nil),
@@ -267,6 +268,7 @@ func TestPluginReadsFromItsPositionAndIsRefusedWhatItsGrantLacks(t *testing.T) {
 // config, and it is refused when its protocol major version differs; each
 // log line names both values.
 func TestPluginNotStartedForItsHashOrItsProtocol(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "badhash", nil)
 	pexe, psum := exampleAs(t, "oldproto", func(m map[string]any) { m["protocol"] = "2.0" })
 	wrong := strings.Repeat("0", 64)
@@ -303,12 +305,12 @@ var startedPID = regexp.MustCompile(`msg="plugin started" plugin=marker pid=([0-
 // A plugin killed during a turn is started again, the turn finishes, and
 // the plugin reads each event it missed exactly once.
 func TestPluginKilledDuringATurn(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, nil))
 	// Down longer than the turn takes: the turn ends while the plugin is
 	// not running.
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 4 * time.Second }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 4 * time.Second }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	started(t, logged, "marker")
@@ -347,6 +349,7 @@ func TestPluginKilledDuringATurn(t *testing.T) {
 // before_agent_run handler stops an input before it reaches the agent; the
 // thread names the plugin and the reason.
 func TestPluginRewritesCancelsAndStops(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, nil, nil))
 	logged := startDaemonLog(t, r.root)
@@ -381,6 +384,7 @@ func TestPluginRewritesCancelsAndStops(t *testing.T) {
 // rewrites ORDER and puts its own tag after it, so the post shows the
 // order, the last one's tag first.
 func TestPluginHandlersRunByPriorityThenConfigOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		firstPri, otherPri float64
@@ -416,6 +420,7 @@ func TestPluginHandlersRunByPriorityThenConfigOrder(t *testing.T) {
 // unless the override skips, message_sending skips unless it blocks. The
 // gate's plugin is slow for SLOWIN, the outbox's for SLOWOUT.
 func TestPluginTimeoutPolicies(t *testing.T) {
+	t.Parallel()
 	for _, override := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "override"}[override], func(t *testing.T) {
 			gexe, gsum := exampleAs(t, "gate", func(m map[string]any) {
@@ -467,11 +472,11 @@ func TestPluginTimeoutPolicies(t *testing.T) {
 // message text: a marker in the input, the agent's text and a post never
 // reaches it, in a hook call or an event, while it is sent both.
 func TestPluginWithoutConversationGetsNoText(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-9f31"
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, map[string]any{"conversation": false}))
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 100 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 100 * time.Millisecond }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	started(t, logged, "marker")

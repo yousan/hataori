@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,7 +42,9 @@ func newDeferredFixture(t *testing.T) *deferredFixture {
 			t.Fatal(err)
 		}
 	}
-	x := &deferredFixture{fixture: f, target: target, sid: sid, repos: []string{"repo"}, caller: control.Caller{From: "supervisor:s", AsksIn: 10, Scopes: []string{"s"}, May: control.OpRead | control.OpSend, RefuseBusy: true, OrdinaryOnly: true, Mark: "supervisor", DeferInput: true}}
+	// ProposeOutside as supervisor.Caller sets it: authority then also reads
+	// the issuer's conversation marks.
+	x := &deferredFixture{fixture: f, target: target, sid: sid, repos: []string{"repo"}, caller: control.Caller{From: "supervisor:s", AsksIn: 10, Scopes: []string{"s"}, May: control.OpRead | control.OpSend, RefuseBusy: true, OrdinaryOnly: true, Mark: "supervisor", DeferInput: true, ProposeOutside: true}}
 	x.reconstruct()
 	return x
 }
@@ -239,6 +242,27 @@ func mustDeferredInt(t *testing.T, s string) int64 {
 	return n
 }
 
+func TestDeferredProposalRejectsInvisibleTextBeforeStorage(t *testing.T) {
+	for _, text := range []string{"do\u200bit", "a\u202eb", "a\x00b", "a\U000e0061b", "a\u2800b", "a\u2028b", "a\ue000b", "a\uffffb"} {
+		t.Run(fmt.Sprintf("%x", text), func(t *testing.T) {
+			x := newDeferredFixture(t)
+			x.caller.Propose = true
+			_, err := x.api().DeferredSend(context.Background(), control.DeferredSendRequest{Action: "queue", Target: x.target, Key: "invalid", Text: text})
+			if !errors.Is(err, session.ErrRefused) {
+				t.Fatalf("got %v, want refusal", err)
+			}
+			for _, table := range []string{"deferred_sends", "proposals"} {
+				if n := count(t, x.core.Store, table); n != 0 {
+					t.Errorf("stored %d rows in %s", n, table)
+				}
+			}
+			if ev := eventsOf(t, x.fixture, 10, "proposal_made"); len(ev) != 0 {
+				t.Fatalf("stored proposal events: %v", ev)
+			}
+		})
+	}
+}
+
 func TestDeferredProposalApprovalQueuesInsteadOfSending(t *testing.T) {
 	x := newDeferredFixture(t)
 	x.caller.Propose = true
@@ -273,7 +297,7 @@ func TestDeferredProposalApprovalQueuesInsteadOfSending(t *testing.T) {
 	if got := x.receipt(t, r.Number).State; got != "accepted" {
 		t.Fatal(got)
 	}
-	if ev := eventsOf(t, x.fixture, 10, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"deferred":`) {
+	if ev := eventsOf(t, x.fixture, 10, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"deferred":`) || strings.Contains(ev[0], `"reason`) {
 		t.Fatal(ev)
 	}
 }
@@ -325,6 +349,30 @@ func TestDeferredProposalDecisionPreservesOutcomeAndDecider(t *testing.T) {
 			}
 			if got := x.receipt(t, r.Number).State; got != "refused" {
 				t.Fatal(got)
+			}
+			ev := eventsOf(t, x.fixture, 10, "proposal_answered")
+			if len(ev) != 1 {
+				t.Fatal(ev)
+			}
+			var data map[string]any
+			if e := json.Unmarshal([]byte(ev[0]), &data); e != nil {
+				t.Fatal(e)
+			}
+			if decision == "refuse" {
+				if _, ok := data["reason"]; ok {
+					t.Fatalf("refusal carries a reason: %s", ev[0])
+				}
+				if _, ok := data["reason_code"]; ok {
+					t.Fatalf("refusal carries a reason code: %s", ev[0])
+				}
+				return
+			}
+			// The reason keeps its words; the code names it (since 4.24).
+			if data["reason"] != "deferred authorization or target changed" || data["reason_code"] != "deferred_changed" {
+				t.Fatalf("failed deferred proposal: %s", ev[0])
+			}
+			if _, ok := data["reason_params"]; ok {
+				t.Fatalf("deferred_changed has no parameters: %s", ev[0])
 			}
 		})
 	}

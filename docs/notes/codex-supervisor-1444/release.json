@@ -1,0 +1,11 @@
+{
+  "tag": "rust-v0.173.0",
+  "url": "https://github.com/openai/codex/releases/tag/rust-v0.173.0",
+  "published_at": "2026-12-02T02:16:28Z",
+  "archive": "codex-package-x86_64-unknown-linux-musl.tar.gz",
+  "archive_url": "https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+  "sha256": "9ea3669c8878de6578d8ad86653362d9f06b2bc285247a15857a7f845ce13dec",
+  "checksum_verified": true,
+  "version_output": "codex-cli 0.173.0",
+  "platform": "Linux x86_64"
+}

@@ -360,12 +360,12 @@ func TestSupervisorForgeTools(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{supervisor.ToolIssues, map[string]any{"repo": "acme/widgets"}, "#1 open (Its title is withheld: stranger has no write access to the repository"},
-		{supervisor.ToolIssue, map[string]any{"repo": "acme/widgets", "number": 1}, "(Its text is withheld: stranger has no write access"},
-		{supervisor.ToolPulls, map[string]any{"repo": "acme/widgets"}, "#4 open (Its title and branch are withheld: stranger"},
-		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "COMMENTED by stranger (no write access)"},
+		{supervisor.ToolIssues, map[string]any{"repo": "acme/widgets"}, "#1 open (Its title is withheld: write access not verified for stranger in the repository"},
+		{supervisor.ToolIssue, map[string]any{"repo": "acme/widgets", "number": 1}, "(Its text is withheld: write access not verified for stranger"},
+		{supervisor.ToolPulls, map[string]any{"repo": "acme/widgets"}, "#4 open (Its title and branch are withheld: write access not verified for stranger"},
+		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "COMMENTED by stranger (write access not verified)"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "- by alice (write access) on build.sh"},
-		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "(Its body is withheld: stranger"},
+		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "(Its body is withheld: write access not verified for stranger"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "- renamed (path withheld) +1 -0"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "- check_run (name withheld): completed, success"},
 	} {
@@ -430,9 +430,12 @@ func TestSupervisorForgeTools(t *testing.T) {
 		t.Fatalf("a rate-limited read answered %q", a)
 	}
 
-	// An answer over the limit is cut, with the line that says so.
+	// An answer over the limit is shortened, with the line that says so:
+	// the issue's body is cut to its beginning.
 	long := call(supervisor.ToolIssue, map[string]any{"repo": "acme/widgets", "number": 5})
-	if !strings.HasSuffix(long, fmt.Sprintf("(Cut: the answer is longer than %d bytes; only its beginning is shown.)", supervisor.ForgeMax)) ||
+	if !strings.Contains(long, fmt.Sprintf("(Shortened to fit %d bytes: 0 older comments of the 0 read are left out.)\n", supervisor.ForgeMax)) ||
+		!strings.Contains(long, "All of this is Alice's.\n") ||
+		!strings.HasSuffix(long, "(Cut: only the beginning of the body is shown.)\nComments: 0\n") ||
 		len(long) > len("mcp: ")+supervisor.ForgeMax {
 		t.Fatalf("a long answer, %d bytes, ends %q", len(long), long[max(0, len(long)-200):])
 	}

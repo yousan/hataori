@@ -57,6 +57,8 @@ no accepted reminder/event there is no autonomous wake guarantee. Missing model
 budget or external evidence remains a wait; never mark it complete to escape a
 limit. Existing loop, autonomy, approval, repository and capability checks apply.
 
+A hold placed, accepted from a person or included in an order names an observable lift condition and a re-check time in the same message; retain both in notes and, when used, the existing record's `wait`/`next` text. Set a reminder separately, retaining its receipt or explicit scheduling refusal/uncertainty under the existing limits. At the re-check, read the fact and either lift the hold and tell its holder when authorized, renew it with a new time/reminder, or ask the person once outside quiet hours if the hold rests on their word or on a source worker that is no longer running. On observing that worker asleep, closed or stopped, re-check immediately; keep the hold while awaiting a person's answer and schedule the next permitted reminder during quiet hours. Elapsed time, worker state and stored policy never supply approval or waive provider/authority gates. This is a model instruction using existing records and reminders, not a schema change or automatic release mechanism.
+
 The user chooses the completion condition and report style. A reviewed merge
 plus exact-main CI and a sourced research answer use the same record machinery.
 Core recognizes neither as universal success. Next action text executes nothing;

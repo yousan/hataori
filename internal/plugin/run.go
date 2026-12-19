@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -366,30 +365,34 @@ func (r *Runner) once(ctx context.Context, g Grant) (string, error) {
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
 	// What the next start kills if the daemon dies without stopping this
-	// run (leftovers), written before anything of it runs; removed once
-	// its group is killed. Without it, nothing starts.
+	// run (leftovers), written before anything of it runs, with the run's
+	// mark, which the plugin inherits as descriptor 3; removed once its
+	// group is killed. Without it, nothing starts.
 	recPath := r.recordPath(g, rec.Run)
 	if boot != nil {
 		// Without the boot's id a record could not be told from one of an
 		// earlier boot: the plugin runs, unrecorded, rather than not at all.
 		r.Log.Warn("plugin: this boot's id cannot be read; if the daemon dies, what this run leaves is not killed", "plugin", g.ID, "err", boot)
 		recPath = ""
-	} else if b, err := json.Marshal(rec); err != nil {
-		return "", err
-	} else if err := writeNew(recPath, b, 0o600); err != nil {
+	} else if mark, err := r.record(g, rec); err != nil {
 		outR.Close()
 		outW.Close()
 		errR.Close()
 		errW.Close()
 		r.Log.Error("plugin not started: its run cannot be recorded", "plugin", g.ID, "err", err)
 		return "", err
+	} else {
+		cmd.ExtraFiles = []*os.File{mark}
 	}
 	r.starts(1, 0, "")
 	err = startRetrying(cmd)
+	for _, f := range cmd.ExtraFiles {
+		f.Close() // the daemon's own: from here on only the run holds the mark
+	}
 	if err != nil {
 		r.starts(-1, 0, "")
 		if recPath != "" {
-			os.Remove(recPath) // nothing of the run started
+			forget(recPath) // nothing of the run started
 		}
 	} else {
 		if r.afterStart != nil {
@@ -439,13 +442,14 @@ func (r *Runner) once(ctx context.Context, g Grant) (string, error) {
 	syscall.Kill(-pgid, syscall.SIGKILL)
 	r.group(pgid, "")
 	if recPath != "" {
-		// What it started that left the group, and kept its environment.
+		// What it started that left the group, and kept its environment or
+		// the run's mark.
 		killed, done := r.sweep(context.WithoutCancel(ctx), g, rec.Run)
 		if killed > 0 {
 			r.Log.Warn("plugin: killed what it started outside its group", "plugin", g.ID, "processes", killed)
 		}
 		if done {
-			os.Remove(recPath)
+			forget(recPath)
 		}
 	}
 	return "", err

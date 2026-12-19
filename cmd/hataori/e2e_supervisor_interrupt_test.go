@@ -126,6 +126,7 @@ func (f *interruptFixture) restart(t *testing.T) {
 }
 
 func TestInterruptAsksAPerson(t *testing.T) {
+	t.Parallel()
 	f := newInterruptFixture(t, "30s")
 	f.ask(t)
 	d, err := f.owner.Thread(context.Background(), f.worker, 0, 0)
@@ -153,6 +154,7 @@ func TestInterruptAsksAPerson(t *testing.T) {
 	}
 }
 func TestInterruptApproved(t *testing.T) {
+	t.Parallel()
 	f := newInterruptFixture(t, "30s")
 	q := f.ask(t)
 	f.press(t, q, e2eOwner, "Approve")
@@ -198,6 +200,7 @@ func TestInterruptApproved(t *testing.T) {
 	}
 }
 func TestInterruptRefused(t *testing.T) {
+	t.Parallel()
 	f := newInterruptFixture(t, "30s")
 	q := f.ask(t)
 	for i, who := range []string{"guest", "sv-person"} {
@@ -231,6 +234,7 @@ func TestInterruptRefused(t *testing.T) {
 	}
 }
 func TestInterruptApprovedAfterARestart(t *testing.T) {
+	t.Parallel()
 	f := newInterruptFixture(t, "30s")
 	q := f.ask(t)
 	f.restart(t)
@@ -242,6 +246,7 @@ func TestInterruptApprovedAfterARestart(t *testing.T) {
 	f.outcome(t, "interrupted")
 }
 func TestInterruptApprovedAfterTheTurnEnded(t *testing.T) {
+	t.Parallel()
 	f := newInterruptFixture(t, "3s")
 	q := f.ask(t)
 	eventually(t, "worker finished", 15*time.Second, func() bool { return len(threadEvents(t, f.owner, f.worker, "turn_ended")) == 1 })

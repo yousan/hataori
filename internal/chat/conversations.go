@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
 )
+
+// A transport or service error can echo credentials in any part of a URL.
+var privacyErrorURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
+
+// Authorization schemes may contain a separate word before the credential.
+var privacyErrorAuth = regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?[^"'\r\n,;]+`)
 
 const PrivateConversationLine = "Conversations with the supervisor are disabled in private chat threads."
 
@@ -16,6 +24,11 @@ const PrivateConversationLine = "Conversations with the supervisor are disabled 
 // opened by this client is trusted; an existing one needs a public answer
 // from the driver. The core invokes it for starts and Link alike.
 func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind) error {
+	return f.CheckScopedLink(ctx, l, kind, l.Channel)
+}
+
+// CheckScopedLink uses the thread's source scope, not its display channel.
+func (f *FrontEnd) CheckScopedLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind, scope string) error {
 	if !kind.Confined() {
 		return nil
 	}
@@ -33,7 +46,17 @@ func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind contro
 	p, ok := f.Driver.(surface.ThreadPrivacy)
 	if ok {
 		private, err := p.PrivateThread(ctx, surface.Conversation{Channel: l.Channel, Thread: l.Thread})
-		if err == nil && !private {
+		if err != nil {
+			// An unknown result denies access, but is not a confirmed-private
+			// refusal. Keep it retryable and retain only scrubbed diagnostics,
+			// including in the error returned to callers that may log it.
+			diagnostic := privacyErrorURL.ReplaceAllString(err.Error(), "[redacted URL]")
+			diagnostic = privacyErrorAuth.ReplaceAllString(diagnostic, "Authorization: [redacted]")
+			err = fmt.Errorf("chat: check thread privacy: %s", activity.Text(diagnostic))
+			f.Log.Warn("thread privacy lookup failed", "err", err)
+			return err
+		}
+		if !private || f.answerPolicy(scope).PrivateThreads {
 			return nil
 		}
 	}
@@ -74,15 +97,18 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	if in.RejectedCall {
 		return f.refuseCall(in, "the author is not a person")
 	}
-	if !in.Call {
-		return nil
-	}
 	if in.Author.Kind != surface.Person {
-		return f.refuseCall(in, "the author is not a person")
+		if in.Call {
+			return f.refuseCall(in, "the author is not a person")
+		}
+		return nil
 	}
 	conv := in.Ref.Conv
 	sc, ok := f.Scopes[conv.Channel]
 	if !ok || !sc.Enabled || !sc.Conversations || f.Converse == nil || f.CheckCall == nil {
+		return nil
+	}
+	if !f.answerPolicy(conv.Channel).accepts(in, false, false, false) {
 		return nil
 	}
 	if err := f.CheckCall(conv.Channel, f.from(in.Author)); err != nil {
@@ -100,7 +126,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		}
 		o, _ = parseTrigger(f.Trigger, text)
 		ref := in.Ref
-		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
+		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 		return err
 	}
 	if conv.Thread != "" {
@@ -124,7 +150,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(conv.Channel, stoppedNotSent, err))
 	}
 	// A failed launch is recorded in the thread and shown by the event reader.
 	// It was handled: catch-up must not try to start it with the same call.
@@ -177,7 +203,7 @@ func (f *FrontEnd) retryCall(in surface.Inbound, t control.ThreadInfo) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err))
 	}
 	if err != nil {
 		var state control.State

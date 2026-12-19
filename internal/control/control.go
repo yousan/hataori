@@ -16,6 +16,9 @@ import (
 
 // Errors a client may act on; the core wraps them with details.
 var (
+	// ErrNotOpen is an Answer whose question was already answered, withdrawn
+	// or closed. It identifies the existing daemon error; no new wire code.
+	ErrNotOpen = errors.New("the request is not open")
 	// ErrForbidden: the caller may not make the call, such as a guest's
 	// input (design, section 5.1).
 	ErrForbidden = errors.New("not allowed")
@@ -26,6 +29,15 @@ var (
 	// ErrClosed: a Send to a thread that is closed or removed. Nothing was
 	// given to the agent, and a message does not wake the thread.
 	ErrClosed = errors.New("the thread is closed")
+	// ErrWakeRunning: Send waits for a fresh wake's conversation to end.
+	// The input was not accepted and may be retried. This is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWakeRunning = errors.New("a wake's conversation runs")
+	// ErrWaitingOnQuestion: a Send of a caller with NoAnswer or NoQuestion
+	// to a thread that waits on a question. Nothing was given to the agent.
+	// It is returned together with core's ErrBusy and is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWaitingOnQuestion = errors.New("the thread waits on a question")
 	// ErrRemovalRefused: a RemoveThread whose proof did not hold (design, section
 	// 4.6). The thread stays closed and its workspace is unchanged; the
 	// error says why.
@@ -56,7 +68,15 @@ var (
 // person, such as the open supervisor thread that keeps a closed one from
 // being reopened. Nothing changed. It matches ErrReopenRefused.
 type ReopenRefused struct {
+	// Reason is the English sentence, the error's text and the control
+	// socket's message.
 	Reason string
+	// Code names the reason, stable across versions, and Params are its
+	// named parameters, for a chat front end that renders the reason in
+	// the language of the thread's scope. Neither goes on the control
+	// socket. A refusal without a known code is shown as a generic one.
+	Code   string
+	Params map[string]string
 }
 
 func (e *ReopenRefused) Error() string { return "not reopened: " + e.Reason }
@@ -103,6 +123,9 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // API is the core's single entry point. Implementations are bound to one
 // Caller and refuse any call the Caller may not make.
 type API interface {
+	// HostStatus reads the local daemon host through a supervisor-bound
+	// connection, with no caller-selected path or machine. Since 4.8.
+	HostStatus(ctx context.Context) (HostStatus, error)
 	// Threads lists the threads the caller may see that match f.
 	Threads(ctx context.Context, f Filter) ([]ThreadInfo, error)
 	// Thread returns state, open requests and the last output, capped at
@@ -218,6 +241,18 @@ type API interface {
 	// front end's caller for the owner's press of a Reopen button. On the
 	// wire it is the operation Reopen. Since 3.31.
 	ReopenThread(ctx context.Context, id ThreadID) (Reopened, error)
+	// SwitchAgent starts the next session of a worker thread that is idle
+	// or asleep on another agent, in the same workspace, and returns the
+	// new session's number. The new session's first input is the thread's
+	// handoff, which the daemon composes; the caller gives none. The caller
+	// is checked as for Start with that agent on the thread's machine. An
+	// unknown agent, the agent the thread runs on now, a thread that is not
+	// an ordinary worker's and a caller Start would refuse are refused; a
+	// thread with a running turn or anything else in flight is busy. A
+	// refusal changes nothing. The same key switches once and returns the
+	// session it started. On the wire it is the operation SwitchAgent.
+	// Since 4.17.
+	SwitchAgent(ctx context.Context, r SwitchAgentRequest) (int64, error)
 	// Link shows the thread in one more conversation and returns its link
 	// (design, section 5.2). It is checked like Send: the caller's person
 	// must be allowed in the thread's scope. It is refused, with one log
@@ -399,6 +434,10 @@ type API interface {
 	// connection, whose scope and thread count whatever the request says;
 	// the core answers ErrNotSupported. Since 3.41.
 	Files(ctx context.Context, r FilesRequest) (FilesAnswer, error)
+	// PluginViews discovers explicitly granted owner-only plugin views.
+	PluginViews(context.Context) ([]PluginView, error)
+	// PluginView reads structured data through the current exact plugin grant.
+	PluginView(context.Context, PluginViewRequest) (PluginViewData, error)
 }
 
 // Caller is who is asking. An API value is bound to one Caller,
@@ -407,6 +446,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// Webhook is authenticated by the chat adapter, never by a wire request.
+	// Durable caller records retain it; it does not replace person/scope grants.
+	Webhook bool
+
 	// DashboardGrant binds a member link request to one approved non-bearer intent.
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant
@@ -457,6 +500,14 @@ type Caller struct {
 	// that would take the input. The supervisor's waker has it, so that a
 	// wake never answers the supervisor's own question.
 	NoAnswer bool
+	// NoQuestion keeps the caller's Send from answering a question, as
+	// NoAnswer does, and from nothing else: a wake's conversation that
+	// runs still makes it retry (ErrWakeRunning), and a usage limit's stop
+	// still holds it for the next wake. It is for input that only looks
+	// like an answer, such as a reply to the post of a question that is no
+	// longer open. The state is read in the transaction that would take
+	// the input.
+	NoQuestion bool
 	// Propose makes the caller's Start and Send proposals (design, section
 	// 7.1, "Autonomy"): neither runs. Each is checked as the call would be
 	// up to the point where it would run, then stored as a proposal in the
@@ -470,12 +521,23 @@ type Caller struct {
 	// the effort the proposal showed. The daemon sets it when it binds the
 	// caller; zero AsksIn refuses every Start and Send. Since protocol 3.26.
 	Propose bool
+	// ProposeOutside also requires proposals while the conversation in
+	// AsksIn has outside text. Checked at every call, never cached with a
+	// token. This is daemon-owned policy, not a socket argument.
+	ProposeOutside bool
+	// ConversationKey binds tools to the logical conversation of their
+	// launch, including while its finished agent drains late reports. Nil
+	// is the current conversation. It is never supplied on the socket.
+	ConversationKey *string
+	// OutsideSends bounds marked proposals in an hour; zero leaves this
+	// policy off and a negative value permits none. Daemon-owned.
+	OutsideSends int
 	// OrdinaryOnly refuses, with ErrForbidden, the caller's input to a
 	// confined thread, whichever it is, its own included (ThreadKind): its
 	// Send, whether it runs or is a proposal, its AskInterrupt of one, and
 	// its Answer of a request shown in one. So a supervisor's connection
 	// gives no conversation input, interrupts none and answers none. Reads
-	// are as without it. The daemon sets it for a supervisor's caller, and
+	// retain the private-conversation restrictions. The daemon sets it for a supervisor's caller, and
 	// the call an approved proposal or interrupt request makes has it.
 	OrdinaryOnly bool
 	// Research lets the caller's Start ask for a thread that only reads,
@@ -561,6 +623,10 @@ const (
 	// OpTrust may let the files a start-up dialog named through for a
 	// scope's repository, and withdraw that (Trust, Untrust). The core
 	// honours it only for the owner. Since 3.28.
+	// The in-process owner dashboard also uses this grant for explicit scoped
+	// conversation-limit configuration; socket operations are unchanged.
+	// Owner dashboard display-name writes also require it; this does not grant
+	// surface naming or configuration-file access.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
@@ -662,15 +728,37 @@ type StartRequest struct {
 	// never blocks it. Only a caller with Caller.Research may ask for it;
 	// any other is ErrForbidden. Since 3.34.
 	Research bool `json:"research,omitempty"`
+	// Since is the service's timestamp of the message that asked for the
+	// start. When the first link is a conversation the client did not
+	// open, what was written there from Since on is input, and what was
+	// written before is not; zero makes it the core's clock at the link.
+	// Daemon-only: never read from a client, nor sent on the socket.
+	Since time.Time `json:"-"`
+}
+
+// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.17.
+type SwitchAgentRequest struct {
+	ID     ThreadID `json:"id"`               // the worker thread
+	Key    string   `json:"key"`              // safe to repeat: the same key switches once
+	Agent  string   `json:"agent"`            // the registered name of the agent the next session runs on
+	Model  string   `json:"model,omitempty"`  // empty for the configured model of the agent
+	Effort string   `json:"effort,omitempty"` // empty for the configured effort of the agent
 }
 
 // Input is what a client gives an agent.
 type Input struct {
+	// ScopeFiles is consumed only by a daemon-bound scope-file provider.
+	// The core refuses unresolved paths. Since protocol 4.10.
+	ScopeFiles []string `json:"scope_files,omitempty"`
 	// Attachments and Files are daemon-only input metadata. Durable first and
 	// pending inputs store them explicitly; neither is accepted on the socket.
 	Attachments []IncomingFile `json:"-"`
 	Files       []InputFile    `json:"-"`
 	Text        string         `json:"text"`
+	// Outside is set only inside the daemon by the part giving outside
+	// text. It is committed with the input, before any agent sees it. No
+	// socket client or session tool can supply it.
+	Outside []OutsideText `json:"-"`
 	// Link is the conversation the input came through, a link of the
 	// thread; absent for input from outside chat. The core keeps it only
 	// when it is one of the thread's links, and the input event names it,
@@ -818,6 +906,10 @@ type LayoutThread struct {
 
 // ThreadInfo is one line of Threads.
 type ThreadInfo struct {
+	// Restricted means this caller gets only ID, Kind and State. Its session
+	// cannot read a private conversation belonging to another thread.
+	Restricted bool `json:"restricted,omitempty"` // protocol allocation pending
+
 	PlacementPending bool                 `json:"placement_pending,omitempty"`
 	PlacementReason  string               `json:"placement_reason,omitempty"`
 	Availability     *MachineAvailability `json:"availability,omitempty"`
@@ -860,6 +952,19 @@ type ThreadInfo struct {
 	// Kind is what the thread is to its scope; empty from a daemon of
 	// before 3.38.
 	Kind ThreadKind `json:"kind,omitempty"`
+	// Outside identifies the current conversation's permanent mark.
+	// LastOutside keeps the last turn's mark when its conversation ended.
+	// Since protocol 4.11.
+	Outside     []OutsideText `json:"outside,omitempty"`
+	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// TitleOutside marks the conversation Title came from: the thread's
+	// own, which took its first input. LastTextOutside marks the turn that
+	// wrote Last; absent with Last. Since protocol 4.15.
+	TitleOutside    []OutsideText `json:"title_outside,omitempty"`
+	LastTextOutside []OutsideText `json:"last_text_outside,omitempty"`
+	// LastTurn is what the thread's last turn did: its tool calls and the
+	// split of its tokens. Absent before its first turn. Since 4.13.
+	LastTurn *TurnCost `json:"last_turn,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -883,6 +988,17 @@ type Attachment struct {
 type Context struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"` // the context window
+}
+
+// TurnCost is what one turn did: the tools it called, its subagents'
+// included, and the tokens of the agent's report with the turn's highest
+// total, split. Since 4.13.
+type TurnCost struct {
+	Tools      int64 `json:"tools"`       // the tool_started events of the turn
+	Input      int64 `json:"input"`       // tokens read without a cache
+	CacheRead  int64 `json:"cache_read"`  // tokens read from a cache
+	CacheWrite int64 `json:"cache_write"` // tokens written to a cache
+	Output     int64 `json:"output"`
 }
 
 // TokenCount counts tokens: input, output, cache reads and cache writes
@@ -994,6 +1110,12 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
+	// FiltersDisabled says a file the counts include is under a configured
+	// Git filter, which was disabled for this read. The file/line counts
+	// compare its raw bytes; even an unchanged filter-managed file may appear
+	// modified after its cached times change. A filter that no such file
+	// uses is disabled too, but does not set it.
+	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 
 // TerminalChunk is one piece of a session's terminal output. Positions
@@ -1051,6 +1173,15 @@ type Event struct {
 	Data   json.RawMessage `json:"data,omitempty"` // the fields of Kind; see EventKinds
 }
 
+// QuestionInputAnswerer is the daemon's typed-reply route. It binds input to
+// one question and runs before_agent_run after authorization, before durable
+// admission. It cannot answer an approval or proposal. It uses OpAnswer and the
+// same caller scope/person checks as Answer. The position names the durable
+// request-opening event, not just the reusable request handle. Not a socket operation.
+type QuestionInputAnswerer interface {
+	AnswerInput(context.Context, RequestID, int64, Input) error
+}
+
 // ScopeOwner is the client that gives a scope its threads. The core asks
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
@@ -1068,6 +1199,18 @@ type ScopeOwner interface {
 // only; it adds no operation to the control socket.
 type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
+// ScopedLinkChecker extends LinkChecker with the source scope's policy,
+// including a link displayed in a different channel or client. In-process only.
+type ScopedLinkChecker interface {
+	CheckScopedLink(context.Context, LinkRef, ThreadKind, string) error
+}
+
+// LinkPrivacy classifies a link for session reads and link publication. An
+// error or absent capability is treated as private. In-process only.
+type LinkPrivacy interface {
+	PrivateLink(context.Context, LinkRef) (bool, error)
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
@@ -1246,3 +1389,7 @@ type LimitWindow struct {
 	Used    int        `json:"used"`              // the share used, in percent: 0 to 100
 	Resets  *time.Time `json:"resets,omitempty"`  // when it starts again; absent when the agent does not say
 }
+
+// AnswersNoQuestion reports whether the caller's Send must never be taken as
+// the answer to a question: it has NoAnswer or NoQuestion.
+func (c Caller) AnswersNoQuestion() bool { return c.NoAnswer || c.NoQuestion }

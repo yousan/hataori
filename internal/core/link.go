@@ -36,8 +36,18 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 		return control.LinkRef{}, fmt.Errorf("core: link thread %d in %s:%s: not in the show_in of scope %q: %w",
 			id, l.Client, l.Channel, scope, ErrForbidden)
 	}
-	if err := a.act(control.OpSend, "Link", scope); err != nil {
+	if err := a.act(ctx, control.OpSend, "Link", scope); err != nil {
 		return control.LinkRef{}, err
+	}
+	if err := a.subscriptionThread(ctx, "Link", scope, id); err != nil {
+		return control.LinkRef{}, err
+	}
+	hidden, err := a.privateFromSession(ctx, id)
+	if err != nil {
+		return control.LinkRef{}, err
+	}
+	if hidden {
+		return control.LinkRef{}, a.refused("Link", scope, "another session's private conversation")
 	}
 	// One link at a time per channel: two attaches of one thread there
 	// open one conversation.
@@ -68,7 +78,7 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 			return control.LinkRef{}, err
 		}
 		if kind.Confined() {
-			if err := a.c.checkConfinedLink(ctx, l, kind); err != nil {
+			if err := a.c.checkConfinedLink(ctx, l, kind, scope); err != nil {
 				return control.LinkRef{}, err
 			}
 		}
@@ -110,7 +120,7 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 				return control.LinkRef{}, err
 			}
 			if kind.Confined() {
-				if err := a.c.checkConfinedLink(ctx, l, kind); err != nil {
+				if err := a.c.checkConfinedLink(ctx, l, kind, scope); err != nil {
 					return control.LinkRef{}, err
 				}
 			}
@@ -154,13 +164,18 @@ func (c *Core) ownLink(ctx context.Context, q querier, id control.ThreadID, l *c
 
 // checkConfinedLink asks the receiving client before accepting a confined
 // thread's link. An absent checker or an uncertain answer fails closed.
-func (c *Core) checkConfinedLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind) error {
+func (c *Core) checkConfinedLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind, scope string) error {
 	checker, ok := c.Owners[l.Client].(control.LinkChecker)
 	if !ok {
 		c.Log.Warn("link refused", "client", l.Client, "channel", l.Channel, "reason", "the client cannot check thread privacy")
 		return fmt.Errorf("core: the client cannot check thread privacy: %w", control.ErrForbidden)
 	}
-	err := checker.CheckLink(ctx, l, kind)
+	var err error
+	if scoped, ok := c.Owners[l.Client].(control.ScopedLinkChecker); ok {
+		err = scoped.CheckScopedLink(ctx, l, kind, scope)
+	} else {
+		err = checker.CheckLink(ctx, l, kind)
+	}
 	if err != nil {
 		c.Log.Warn("link refused", "client", l.Client, "channel", l.Channel, "reason", "the client did not allow a confined link")
 	}

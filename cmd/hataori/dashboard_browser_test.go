@@ -32,6 +32,7 @@ func (r *browserRecorder) Fatalf(format string, args ...any) {
 // TestBrowserUntilDuringNavigation checks that polling survives exceptions across
 // navigation and reports the last exception and HTML when it times out.
 func TestBrowserUntilDuringNavigation(t *testing.T) {
+	t.Parallel()
 	b := newBrowser(t)
 	// Two pages of a server of the test's own: the first navigates itself to
 	// the second, which fills #x only after a while. A page may not navigate
@@ -121,6 +122,7 @@ func fakeDevTools(t *testing.T, answers ...[]byte) *browser {
 // closed", as Chrome does for one sent while the page moves to another
 // document, and that any other DevTools error still fails at once.
 func TestBrowserUntilAfterTheTargetNavigated(t *testing.T) {
+	t.Parallel()
 	// Answers as Chrome 138 sent them: one for an evaluation sent while
 	// the page navigated to another site, and one for an evaluation whose
 	// expression was not a string.

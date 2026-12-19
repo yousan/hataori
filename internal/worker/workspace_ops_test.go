@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/workerproto"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 type workspaceFixture struct {
@@ -367,7 +368,14 @@ func TestWorkerCrashNeverAdoptsWorkspaceReplacements(t *testing.T) {
 				if op == "remove" {
 					message = f.removal(handle)
 				} else {
+					// The subprocess regression exercises a real refused setup removal.
+					if os.Getenv("HATAORI_TEST_REPLACEMENT_REMOVAL_REFUSAL") == t.Name() {
+						f.r.workspaceConfig.RootsComplete = false
+					}
 					removed := f.receipt(f.removal(handle))
+					if removed.State != "complete" || removed.Result == nil || removed.Result.Trash == "" {
+						t.Fatalf("replacement fixture removal: expected complete receipt with trash result; state=%q result=%+v refusal=%+v", removed.State, removed.Result, removed.Refusal)
+					}
 					trash := workerproto.Trash{Trash: removed.Result.Trash}
 					if op == "purge" {
 						f.receipt(f.request("acknowledge", "replacement-ack", &f.target, trash))
@@ -412,6 +420,32 @@ func TestWorkerCrashNeverAdoptsWorkspaceReplacements(t *testing.T) {
 			}
 			if data, err := os.ReadFile(marker); err != nil || string(data) != "replacement" {
 				t.Fatal("replacement overwritten/deleted", err)
+			}
+		})
+	}
+}
+
+func TestWorkerReplacementFixtureReportsRemovalRefusal(t *testing.T) {
+	for _, op := range []string{"restore", "purge"} {
+		t.Run(op, func(t *testing.T) {
+			name := "TestWorkerCrashNeverAdoptsWorkspaceReplacements/" + op
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerCrashNeverAdoptsWorkspaceReplacements$/^"+op+"$", "-test.count=1", "-test.parallel=1")
+			command.Env = append(os.Environ(), "HATAORI_TEST_REPLACEMENT_REMOVAL_REFUSAL="+name)
+			out, err := command.CombinedOutput()
+			var exit *exec.ExitError
+			if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("expected bounded test failure: err=%v context=%v\n%s", err, ctx.Err(), out)
+			}
+			output := string(out)
+			for _, want := range []string{"--- FAIL: " + name, "replacement fixture removal:", `state="refused"`, "proof_refused", "worker-local removal proof refused"} {
+				if !strings.Contains(output, want) {
+					t.Fatalf("missing refusal diagnostic %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(output, "panic:") {
+				t.Fatalf("refused removal panicked:\n%s", out)
 			}
 		})
 	}
@@ -565,5 +599,36 @@ func TestWorkerSamePhysicalMachineCatalogIncludesMainRoots(t *testing.T) {
 	f.git(dir, "config", "remote.origin.url", address)
 	if rec := f.receipt(f.removal(handle)); rec.State != "refused" {
 		t.Fatal("main-root repository accepted for removal", rec)
+	}
+}
+
+// The worker's check_timeout_seconds bounds its removal check (#1883); 0
+// keeps the default of two minutes, and a negative or a too long limit is
+// refused.
+func TestWorkerRemoverTakesCheckTimeout(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	c := f.options.Config.Workspaces
+	c.CheckTimeoutSeconds = 0
+	if err := f.r.configureWorkspaces(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.r.remover().Timeout; got != 0 {
+		t.Fatalf("unset limit: %v, want 0, which the remover takes for %v", got, workspace.DefaultCheckTimeout)
+	}
+	if workspace.DefaultCheckTimeout != 2*time.Minute {
+		t.Fatalf("default limit %v", workspace.DefaultCheckTimeout)
+	}
+	c.CheckTimeoutSeconds = 900
+	if err := f.r.configureWorkspaces(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.r.remover().Timeout; got != 15*time.Minute {
+		t.Fatalf("limit %v, want 15m", got)
+	}
+	for _, bad := range []int64{-1, 24*3600 + 1} {
+		c.CheckTimeoutSeconds = bad
+		if err := f.r.configureWorkspaces(c); err == nil {
+			t.Fatalf("limit of %d seconds accepted", bad)
+		}
 	}
 }

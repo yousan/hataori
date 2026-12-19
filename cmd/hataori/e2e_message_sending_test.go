@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,8 +44,7 @@ func outboxRoot(t *testing.T, conversation bool, timeout, onFailure string) (*ch
 	}
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["plugins"] = []map[string]any{entry} })
 	issue := new(func(string) (string, error))
-	pluginHook = func(i func(string) (string, error), _ func(string)) { *issue = i }
-	t.Cleanup(func() { pluginHook = nil })
+	hooksAt(t, r.root).plugin = func(i func(string) (string, error), _ func(string)) { *issue = i }
 	return r, issue
 }
 
@@ -85,6 +85,7 @@ func (r *chatRoot) refusedOf(t *testing.T, th surface.Conversation) []control.Re
 // A handler that rewrites a post to nothing is skipped, or blocks the post
 // by its policy, and the posts behind it go on.
 func TestMessageSendingRewritesToNothing(t *testing.T) {
+	t.Parallel()
 	for _, block := range []bool{false, true} {
 		t.Run(map[bool]string{false: "skip", true: "block"}[block], func(t *testing.T) {
 			r, issue := outboxRoot(t, true, "", map[bool]string{false: "", true: "block"}[block])
@@ -117,6 +118,7 @@ func TestMessageSendingRewritesToNothing(t *testing.T) {
 // A post the chat service refuses for good does not hold back the ones
 // behind it, and `hataori thread` shows it with the reason.
 func TestARefusedPostIsShown(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -139,6 +141,7 @@ func TestARefusedPostIsShown(t *testing.T) {
 // on, and `hataori thread` shows the cancelled one with the plugin and the
 // reason.
 func TestMessageSendingRewritesAndCancels(t *testing.T) {
+	t.Parallel()
 	r, issue := outboxRoot(t, true, "", "")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -176,7 +179,10 @@ func TestMessageSendingRewritesAndCancels(t *testing.T) {
 // posted it again, and never for a cancelled row. The row posted again is
 // not hooked again.
 func TestPostSentOncePerRow(t *testing.T) {
+	t.Parallel()
 	r, issue := outboxRoot(t, true, "", "")
+	lost := &lostReplyAck{Driver: r.driver, text: "ONCE"}
+	drivers.Store(r.root, lost)
 	stop := runDaemon(t, r.root)
 	r.connected(t)
 	p := &fakePlugin{}
@@ -193,8 +199,9 @@ func TestPostSentOncePerRow(t *testing.T) {
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "reply between")
 	r.posted(t, th, "between")
 
-	// The service takes the next post, and its answer is lost.
-	r.driver.FailAfter(fakesurface.OpPost, 1, nil)
+	// The service takes this reply, and its answer is lost. Card posts
+	// must not consume the failure intended for this outbox row.
+	lost.armed.Store(true)
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "reply ONCE")
 	eventually(t, "the post of ONCE", r.within(15*time.Second), func() bool { return r.postsWith(th, "ONCE") > 0 })
 	stop()
@@ -238,10 +245,46 @@ func TestPostSentOncePerRow(t *testing.T) {
 	}
 }
 
+// lostReplyAck preserves the fake driver's capabilities and loses exactly
+// one selected reply's acknowledgement after the service has posted it.
+type lostReplyAck struct {
+	*fakesurface.Driver
+	text  string
+	armed atomic.Bool
+}
+
+func (d *lostReplyAck) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	ref, err := d.Driver.Post(ctx, conv, key, m)
+	if err == nil && m.Text == d.text && d.armed.CompareAndSwap(true, false) {
+		return surface.MessageRef{}, fakesurface.ErrInjected
+	}
+	return ref, err
+}
+
+func TestLostReplyAckTargetsOnlyTheReply(t *testing.T) {
+	d := &lostReplyAck{Driver: fakesurface.New(), text: "ONCE"}
+	d.armed.Store(true)
+	conv := surface.Conversation{Channel: "fixture"}
+	if _, err := d.Post(context.Background(), conv, "4.1073741824", surface.Message{Text: "Now: Thinking"}); err != nil {
+		t.Fatal("the card consumed the reply failure:", err)
+	}
+	if _, err := d.Post(context.Background(), conv, "5.0", surface.Message{Text: "ONCE"}); err != fakesurface.ErrInjected {
+		t.Fatalf("reply acknowledgement was not lost: %v", err)
+	}
+	if _, err := d.Post(context.Background(), conv, "5.0", surface.Message{Text: "ONCE"}); err != nil {
+		t.Fatal("the retry failed:", err)
+	}
+	calls := d.Calls(conv)
+	if len(calls) != 3 || calls[1].Message.Text != "ONCE" || calls[2].Message.Text != "ONCE" {
+		t.Fatalf("the service did not take both reply attempts: %+v", calls)
+	}
+}
+
 // A handler that times out is skipped and the post goes out unchanged;
 // with on_failure block, the post is cancelled with a reason saying it
 // timed out.
 func TestMessageSendingTimeout(t *testing.T) {
+	t.Parallel()
 	for _, block := range []bool{false, true} {
 		t.Run(map[bool]string{false: "skip", true: "block"}[block], func(t *testing.T) {
 			onFailure := ""
@@ -284,6 +327,7 @@ func TestMessageSendingTimeout(t *testing.T) {
 // A handler without the conversation grant gets the call without the
 // text, and the post goes out as it was.
 func TestMessageSendingWithoutConversation(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-7c2e"
 	r, issue := outboxRoot(t, false, "", "")
 	startDaemon(t, r.root)

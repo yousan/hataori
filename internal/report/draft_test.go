@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -152,5 +153,44 @@ func TestLoadFailureUsesExactHistoricalSession(t *testing.T) {
 	}
 	if _, _, err := Load(context.Background(), s.DB, 1, nil, testIssueURL); err != ErrNothing {
 		t.Fatalf("offline current-state semantics changed: %v", err)
+	}
+}
+
+func TestLoadWithoutPlacementMetadata(t *testing.T) {
+	for _, tc := range []struct{ machine, want string }{{"", "unknown"}, {"local", "1.2.3"}, {"worker", "unknown"}} {
+		t.Run("machine="+tc.machine, func(t *testing.T) {
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			for _, q := range []string{
+				`CREATE TABLE threads(id INTEGER PRIMARY KEY,state TEXT)`,
+				`CREATE TABLE sessions(id INTEGER PRIMARY KEY,thread_id INTEGER,agent TEXT,state TEXT)`,
+				`CREATE TABLE events(pos INTEGER PRIMARY KEY,thread_id INTEGER,time INTEGER,kind TEXT,data TEXT)`,
+				`INSERT INTO threads VALUES(1,'failed')`,
+				`INSERT INTO sessions VALUES(1,1,'test-agent','failed')`,
+				`INSERT INTO events VALUES(1,1,1,'state','{"session":1,"from":"creating","to":"failed","reason":"crashed"}')`,
+			} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.machine != "" {
+				if _, err := db.Exec(`ALTER TABLE threads ADD COLUMN machine TEXT`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`UPDATE threads SET machine=?`, tc.machine); err != nil {
+					t.Fatal(err)
+				}
+			}
+			identity := func(string) agent.ReportIdentity { return agent.ReportIdentity{Name: "test-agent", Version: "1.2.3"} }
+			for _, pos := range []uint64{0, 1} {
+				d, _, err := load(context.Background(), db, 1, pos, identity, testIssueURL)
+				if err != nil || !strings.Contains(d.Markdown, "CLI version: "+tc.want+"\n") {
+					t.Fatalf("legacy draft: %s (%v)", d.Markdown, err)
+				}
+			}
+		})
 	}
 }

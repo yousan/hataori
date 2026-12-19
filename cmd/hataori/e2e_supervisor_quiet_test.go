@@ -15,6 +15,7 @@ import (
 // for any other message, a turn is posted whole. A question such a turn
 // asks is posted.
 func TestSupervisorIsQuietToAMessageToSomeoneElse(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, _, sv := wt.start(t)
 	defer stop()

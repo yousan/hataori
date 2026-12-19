@@ -21,6 +21,7 @@ import (
 )
 
 func configurePlacement(ctx context.Context, root string, cfg *instance.Config, c *core.Core, r *runner.Runner, grants []plugin.Grant, adapters map[string]agent.Adapter) error {
+	c.SwitchCaller = restoredManagementCaller(root, cfg, c, grants)
 	enabled := len(cfg.Machines) > 1
 	for _, m := range cfg.Machines {
 		enabled = enabled || m.MaxResident > 0 || m.MaxStarting > 0 || m.MaxLoad > 0 || m.MinFreeMemoryBytes > 0 || m.MinFreeDiskBytes > 0
@@ -79,7 +80,22 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 		}
 		return control.MachineAvailability{State: "unavailable", At: time.Now(), Reason: "machine is not configured or registered"}
 	}
-	p.Caller = func(ctx context.Context, old control.Caller, scope, repo string) (control.Caller, error) {
+	p.Caller = restoredManagementCaller(root, cfg, c, grants)
+	c.Placement = p
+	r.AwayEnabled = true
+	r.AwayGrace = cfg.MachineAwayGrace
+	c.Away = &core.MachineAway{Status: r.MachineAvailability, Caller: p.Caller}
+	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
+	r.RevalidateInitial = c.RevalidateInitial
+	r.Admit = c.AdmitSession
+	r.RevalidateLaunch = c.RevalidatePlacementLaunch
+	return nil
+}
+
+// restoredManagementCaller reads the current grants, never the saved May or Scopes.
+func restoredManagementCaller(root string, cfg *instance.Config, c *core.Core, grants []plugin.Grant) func(context.Context, control.Caller, string, string) (control.Caller, error) {
+	return func(ctx context.Context, old control.Caller, scope, repo string) (control.Caller, error) {
 		refuse := func() (control.Caller, error) {
 			return control.Caller{}, fmt.Errorf("placement authorization changed: %w", control.ErrForbidden)
 		}
@@ -126,26 +142,17 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 			}
 			for _, sc := range cfg.Scopes {
 				if sc.Key == scope && (sc.Client == client || slices.ContainsFunc(sc.ShowIn, func(s string) bool { return strings.HasPrefix(s, client+":") })) {
-					return control.Caller{From: old.From, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
+					return control.Caller{Webhook: old.Webhook, From: old.From, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
 				}
 			}
 			return refuse()
 		}
 		if old.Via == "dashboard" && cfg.Dashboard != nil {
-			return dashboardCaller(cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
+			return dashboardCaller(root, cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
 		}
 		if old.Principal == control.Principal(cfg.People.Owner()) && old.Via == "" {
 			return control.Caller{Principal: old.Principal, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
 		}
 		return refuse()
 	}
-	c.Placement = p
-	r.AwayEnabled = true
-	r.AwayGrace = cfg.MachineAwayGrace
-	c.Away = &core.MachineAway{Status: r.MachineAvailability, Caller: p.Caller}
-	r.RevalidatePending = c.RevalidatePending
-	r.RevalidateInitial = c.RevalidateInitial
-	r.Admit = c.AdmitSession
-	r.RevalidateLaunch = c.RevalidatePlacementLaunch
-	return nil
 }

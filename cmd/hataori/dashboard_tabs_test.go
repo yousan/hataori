@@ -43,6 +43,7 @@ func (b *browser) click(selector string) {
 // tab and those viewed before it; hiding the tree and the details gives
 // the main area their width, and the choice survives a reload.
 func TestDashboardTabsAndPanes(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	// The fake agent's first start exits at once while its session is
 	// being created: that thread fails. Later starts run the fake agent.

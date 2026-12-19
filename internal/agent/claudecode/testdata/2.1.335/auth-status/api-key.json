@@ -1,0 +1,9 @@
+{
+  "loggedIn": true,
+  "authMethod": "api_key",
+  "apiProvider": "firstParty",
+  "analyticsDisabled": true,
+  "loginExpiresAt": null,
+  "consoleProfileSignInOffered": true,
+  "apiKeySource": "ANTHROPIC_API_KEY"
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/workerproto"
@@ -73,14 +74,20 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 		if err := r.save(); err != nil {
 			return r.fileFailure(rec, err, "clone handle could not be committed")
 		}
-		_, err = r.maker().CloneRegistered(ctx, handle, repository, func(staging string, p core.Placement) error {
-			w := workspaceRecord{Target: target, Handle: handle, Device: p.Dev, Inode: p.Inode, Repository: b.Repository, State: "cloning", Staging: staging}
-			r.state.Workspaces[workspaceKey(target, handle)] = w
-			rec.Plan = &workspacePlan{Workspace: handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
-			if err := r.save(); err != nil {
-				return err
-			}
-			return r.point("clone_before_rename")
+		maker := r.maker()
+		err = r.slow(target, func() error {
+			_, err := maker.CloneRegistered(ctx, handle, repository, func(staging string, p core.Placement) error {
+				return r.locked(func() error {
+					w := workspaceRecord{Target: target, Handle: handle, Device: p.Dev, Inode: p.Inode, Repository: b.Repository, State: "cloning", Staging: staging}
+					r.state.Workspaces[workspaceKey(target, handle)] = w
+					rec.Plan = &workspacePlan{Workspace: handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
+					if err := r.save(); err != nil {
+						return err
+					}
+					return r.point("clone_before_rename")
+				})
+			})
+			return err
 		})
 		if err != nil {
 			return r.fileFailure(rec, err, "clone failed or its publication is uncertain")
@@ -128,7 +135,8 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 			if err := r.save(); err != nil {
 				return r.fileFailure(rec, err, "fetch intent could not be committed")
 			}
-			if err := r.maker().FetchRegistered(ctx, dir, repository); err != nil {
+			maker := r.maker()
+			if err := r.slow(target, func() error { return maker.FetchRegistered(ctx, dir, repository) }); err != nil {
 				return r.fileFailure(rec, err, "fetch outcome is uncertain")
 			}
 			return r.complete(rec, workerproto.Effect{Workspace: w.Handle})
@@ -143,11 +151,12 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 		if err := r.point("remove_before_rename"); err != nil {
 			return r.fileFailure(rec, err, "removal outcome is uncertain")
 		}
-		if err := r.remover().RemoveRegistered(ctx, dir, r.trashPath(trash), r.placement(w)); err != nil {
+		remover, trashed, placed := r.remover(), r.trashPath(trash), r.placement(w)
+		if err := r.slow(target, func() error { return remover.RemoveRegistered(ctx, dir, trashed, placed) }); err != nil {
 			var refusal *workspace.Refusal
 			if errors.As(err, &refusal) {
 				tr.State = "refused"
-				return r.refuseFile(rec, "proof_refused", "worker-local removal proof refused")
+				return r.refuseFile(rec, "proof_refused", bounded("worker-local removal proof refused: "+refusalText(refusal)))
 			}
 			return r.fileFailure(rec, err, "removal outcome is uncertain")
 		}
@@ -255,13 +264,44 @@ func (r *Resident) inspectWorkspace(ctx context.Context, t workerproto.Target, h
 	if err := r.remover().Check(ctx, dir); err != nil {
 		var refusal *workspace.Refusal
 		if errors.As(err, &refusal) {
-			reasons = append(reasons, string(refusal.Reason))
+			reasons = append(reasons, bounded(refusalText(refusal)))
 		} else {
 			reasons = append(reasons, "proof unavailable")
 		}
 	}
 	return workerproto.Inspection{Workspace: handle, Identity: handle, Clean: len(reasons) == 0, Reasons: reasons}, nil
 }
+
+// refusalText names a removal refusal's reason, where it was found and its
+// detail, so a slow remote is told apart from any other refusal. The
+// workspace package already redacts credentials from the detail.
+func refusalText(ref *workspace.Refusal) string {
+	s := string(ref.Reason)
+	if ref.Repo != "" {
+		s += " in " + ref.Kind + " " + ref.Repo
+	}
+	if ref.Detail != "" {
+		s += ": " + ref.Detail
+	}
+	return s
+}
+
+// maxRefusalText is the protocol's limit on a refusal message.
+const maxRefusalText = 512
+
+// bounded cuts s to the protocol's refusal limit on a rune boundary.
+func bounded(s string) string {
+	if len(s) <= maxRefusalText {
+		return s
+	}
+	const more = "..."
+	cut := maxRefusalText - len(more)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + more
+}
+
 func (r *Resident) recoverWorkspaces() error {
 	for _, w := range r.state.Workspaces {
 		switch w.State {
@@ -276,9 +316,9 @@ func (r *Resident) recoverWorkspaces() error {
 		}
 		w, ok := r.state.Workspaces[workspaceKey(tr.Target, tr.Workspace)]
 		// Terminal trash entries are history, never current workspace authority.
-		// A restored workspace can move to a new run, and a purged place can
-		// be remade with a new inode. Active trash still requires exact identity.
-		if tr.State != "restored" && tr.State != "purged" && (!ok || w.Target != tr.Target || w.Device != tr.Device || w.Inode != tr.Inode) {
+		// A refused or restored workspace can move to a new run, and a purged
+		// place can be remade with a new inode. Active trash still requires exact identity.
+		if tr.State != "refused" && tr.State != "restored" && tr.State != "purged" && (!ok || w.Target != tr.Target || w.Device != tr.Device || w.Inode != tr.Inode) {
 			return errors.New("worker: invalid trash workspace identity")
 		}
 		switch tr.State {

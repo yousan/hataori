@@ -25,9 +25,14 @@ type actRig struct {
 	logged func() string
 }
 
-func newActRig(t *testing.T) *actRig {
+// newActRig starts the rig's daemon, whose dashboard reads clock when it
+// is not nil.
+func newActRig(t *testing.T, clock *testClock) *actRig {
 	t.Helper()
 	r := &actRig{passkeyDash: newPasskeyDash(t)}
+	if clock != nil {
+		hooksAt(t, r.root).dashboardNow = clock.now
+	}
 	r.logged = startDaemonLog(t, r.root)
 	c, err := wire.Dial(r.root)
 	if err != nil {
@@ -110,7 +115,8 @@ func (r *actRig) act(base, path string, s dashSession, body any) (int, string) {
 // and names the owner. Unknown threads and requests are 404; a request
 // without the page's Origin is refused, and a GET is not served.
 func TestDashboardActOnTheLoopbackListener(t *testing.T) {
-	r := newActRig(t)
+	t.Parallel()
+	r := newActRig(t, nil)
 	base, s := r.local(t)
 	if code, b := r.do(http.MethodGet, base, dashboard.ActMayPath, s, "", nil); code != http.StatusOK || !strings.Contains(string(b), `"may":true`) {
 		t.Fatalf("act/may for the owner: %d %s", code, b)
@@ -213,19 +219,19 @@ func TestDashboardActOnTheLoopbackListener(t *testing.T) {
 // scope, but is not the owner, gets no OpSend, OpAnswer or OpStop, is told
 // act/may false, and each call is refused by the core and logged.
 func TestDashboardActOnlyTheOwner(t *testing.T) {
+	t.Parallel()
 	dir := people.New([]people.Person{{Name: "ada"}, {Name: "grace"}}, "ada", map[string][]string{"s": {"grace"}})
-	if c := dashboardCaller(dir, []string{"s"}, false, false, "ada"); !c.May.Has(control.OpSend | control.OpAnswer | control.OpStop) {
+	if c := dashboardCaller("", dir, []string{"s"}, false, false, "ada"); !c.May.Has(control.OpSend | control.OpAnswer | control.OpStop) {
 		t.Fatalf("the owner's dashboard Caller may %v", c.May)
 	}
-	grace := dashboardCaller(dir, []string{"s"}, false, false, "grace")
+	grace := dashboardCaller("", dir, []string{"s"}, false, false, "grace")
 	if grace.May.Has(control.OpSend) || grace.May.Has(control.OpAnswer) || grace.May.Has(control.OpStop) {
 		t.Fatalf("a person who is not the owner gets %v", grace.May)
 	}
-	r := newActRig(t)
+	r := newActRig(t, nil)
 	// Only the owner may sign in today: the session is the owner's, and its
 	// Caller is the one the daemon makes for grace.
-	dashboardHook = func(c *control.Caller) { c.Principal, c.May = "grace", grace.May }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.May = "grace", grace.May }
 	base, s := r.local(t)
 	if code, b := r.do(http.MethodGet, base, dashboard.ActMayPath, s, "", nil); code != http.StatusOK || !strings.Contains(string(b), `"may":false`) {
 		t.Fatalf("act/may for grace: %d %s", code, b)
@@ -255,8 +261,9 @@ func TestDashboardActOnlyTheOwner(t *testing.T) {
 // then they work for five minutes, and answer 428 again after them. A check
 // is the session's own, and is used once.
 func TestDashboardActOnTheWebNeedsAPasskeyCheck(t *testing.T) {
-	clock := useClock(t)
-	r := newActRig(t)
+	t.Parallel()
+	clock := newClock()
+	r := newActRig(t, clock)
 	k := &softKey{rpID: webName, origin: r.web}
 	s, reg := r.webLink()
 	code, body, c := r.register(k, s, reg)
@@ -336,8 +343,9 @@ func TestDashboardActOnTheWebNeedsAPasskeyCheck(t *testing.T) {
 // a sign-in with a link, and not after: act/check then says to sign in
 // again.
 func TestDashboardActOnTheWebWithoutAPasskey(t *testing.T) {
-	clock := useClock(t)
-	r := newActRig(t)
+	t.Parallel()
+	clock := newClock()
+	r := newActRig(t, clock)
 	clock.add(2 * time.Second) // a sign-in in the second the server started counts as before it
 	s, _ := r.webLink()
 	if code, b := r.act("", dashboard.ActCheckPath, s, map[string]any{}); code != http.StatusOK || !strings.Contains(b, `"needs":"nothing"`) {

@@ -214,6 +214,16 @@ var operations = map[string]operation{
 		}
 		return api.ThreadEvents(ctx, a.ID, a.Before, a.Limit)
 	}},
+	"HostStatus": {struct{}{}, control.HostStatus{}, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
+		var fields map[string]json.RawMessage
+		if err := args(&fields); err != nil {
+			return nil, err
+		}
+		if len(fields) != 0 {
+			return nil, errors.New("HostStatus accepts no arguments")
+		}
+		return api.HostStatus(ctx)
+	}},
 	"Scopes": {scopesArgs{}, []control.ScopeInfo{}, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
 		return api.Scopes(ctx)
 	}},
@@ -327,6 +337,13 @@ var operations = map[string]operation{
 			return nil, err
 		}
 		return api.ReopenThread(ctx, a.ID)
+	}},
+	"SwitchAgent": {control.SwitchAgentRequest{}, int64(0), func(ctx context.Context, api control.API, args func(any) error) (any, error) {
+		var a control.SwitchAgentRequest
+		if err := args(&a); err != nil {
+			return nil, err
+		}
+		return api.SwitchAgent(ctx, a)
 	}},
 	"Remove": {removeArgs{}, nil, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
 		var a removeArgs

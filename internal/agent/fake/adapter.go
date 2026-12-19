@@ -85,6 +85,14 @@ const ProjectHookFile = ".project-hook-ran"
 // Adapter is the fake agent.
 type Adapter struct{ c Config }
 
+// CheckConfined reports the confinement support configured by the fixture.
+func (a *Adapter) CheckConfined(model, effort string) error {
+	if !a.c.Confines {
+		return fmt.Errorf("%s: confinement disabled", Name)
+	}
+	return nil
+}
+
 var _ agent.Adapter = (*Adapter)(nil)
 
 // New makes the fake from its config section (JSON).
@@ -113,7 +121,7 @@ func New(settings []byte) (agent.Adapter, error) {
 // Probe reports the fake installed, and logged in unless it has a config
 // directory whose login has not succeeded.
 func (a *Adapter) Probe(_ context.Context, spec agent.Spec) (agent.Health, error) {
-	h := agent.Health{Installed: true, LoggedIn: loggedIn(cmp.Or(spec.ConfigDir, a.c.ConfigDir)), Version: "fake"}
+	h := agent.Health{SharedLogin: true, Installed: true, LoggedIn: loggedIn(cmp.Or(spec.ConfigDir, a.c.ConfigDir)), Version: "fake"}
 	if !h.LoggedIn {
 		h.Detail = "not logged in"
 	}

@@ -1,0 +1,10 @@
+test-instance の agent がログアウトしています。
+設定ディレクトリ:
+[verbatim]
+example-config
+[end of verbatim]
+停止したスレッド (2 件):
+- #1 first
+- #2 second
+サインインはこちら: https://login.example.invalid/device?state=EXAMPLE
+サインイン後に表示されるコードを、12:34 UTC までにここへ送ってください。

@@ -11,10 +11,38 @@ directory, using the existing adapter confinement contract with no MCP tools.
 It never resumes or changes the failed conversation. Unsupported confinement
 is refused; there is no unrestricted fallback.
 
-Before the owner sees the result, the summary passes through the same
-closed-vocabulary scrubber as the failure reason. Unrecognized prose is
-redacted, even when that removes useful narrative. The summary is at most
-600 characters, with an explicit marker when the agent exceeds that bound.
+Before the owner sees the result, the summary passes through its own
+scrubber, not the closed-vocabulary one used for the failure reason. It
+replaces sensitive syntax with a marker (`<path>`, `<url>`, `<email>`, `<ip>`,
+`<host>`, `<id>` for 15 or more digits, `<token>` for long token-like strings,
+`<encoded>` for percent- or backslash-escaped text, `<assignment>` for
+`KEY=value`) and keeps ordinary prose. It also reduces the text to one line of
+printable characters and turns backticks into apostrophes, so the text cannot
+close the code block it is shown in. The summary is at most 600 characters,
+with an explicit marker when the agent exceeds that bound.
+
+The scrubber is deliberately broad where it can be: any word with a slash
+or a backslash (so relative Windows paths such as `src\main.go`, `.\a\b` and
+`..\a` are covered, and an apostrophe inside a word, as in `src/o'brien`,
+does not end it), any dotted word in any script (`e.g.`, `file.txt`, `v1.2.3`, `café.example`) and any run of two colons
+between hex digits (`12:30:45`) is replaced, which can make ordinary prose
+harder to read.
+
+The risk that remains is in the words. A person's name, a password written as
+a word, a short secret under 24 characters, a repository name or a host name
+without a dot has no syntax to recognize and passes through. So do look-alike
+forms of the removed syntax, such as full-width characters, `example[.]com`
+or HTML-escaped text. In a script written without spaces (Han, Kana, Hangul, Thai and
+similar), a dotted word takes the unspaced text around it
+(`サーバー例え.テストに接続` becomes one `<host>`, as does an ASCII period
+followed by such text, `Done.次へ`). The unspaced text written directly before a
+host, with any letters written against it, is removed with it, because a label
+may start in that script (`接続先は例え2.jpです` and `münchen例え2.jpです` become
+`<host>です`, and `サーバーexample.comに接続` becomes `<host>に接続`); the text
+after it is kept. The prompt asks the agent to leave such things
+out, but that is a request, not a guarantee. The owner reads the text in the
+draft before opening or submitting anything, and removes what should not be
+public. The failure reason itself keeps the stricter scrubber.
 
 The CLI's ordinary draft path remains offline and opens the original database
 read-only. `--summary` additionally reads the instance's configuration and

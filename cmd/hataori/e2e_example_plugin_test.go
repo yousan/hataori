@@ -46,6 +46,7 @@ func examplePlugin(t *testing.T) (string, string) {
 // fake agent, connects with its token, calls Threads, and reads events
 // from the position it keeps in its state directory.
 func TestExamplePluginRuns(t *testing.T) {
+	t.Parallel()
 	path, sum := examplePlugin(t)
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{{"id": "marker", "path": path, "sha256": sum, "scopes": []string{"c1"}}}
@@ -106,6 +107,7 @@ var eventLine = regexp.MustCompile(`marker: event [a-z_]+ ([0-9]+)`)
 // python3 parses it and checks each module it imports against the list of
 // its own standard library (Python 3.10 and later).
 func TestExamplePluginNeedsOnlyTheStandardLibrary(t *testing.T) {
+	t.Parallel()
 	path, _ := examplePlugin(t)
 	const check = `
 import ast, sys

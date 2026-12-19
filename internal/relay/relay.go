@@ -77,8 +77,16 @@ type Relay struct {
 	Adapters map[string]agent.Adapter // by registered name
 	// People finds the owner: only the owner's id may start a flow or give
 	// a code (design, section 4.7).
-	People  *people.Directory
-	Notify  func(Update)  // the owner's client; called from the relay's goroutines. Without one, outages start no flow
+	People *people.Directory
+	// Notify receives updates in enqueue order, outside the relay's locks.
+	// A callback may call Start or Code, but must not wait for another callback.
+	// Set it before using the relay. Without one, outages start no flow.
+	Notify func(Update)
+	// Pending updates exist only in memory; consumed entries are cleared.
+	notifyMu  sync.Mutex
+	pending   []Update
+	notifying bool
+
 	Timeout time.Duration // for the owner's code; 10 minutes when zero
 	Off     bool          // the config switched the relay off: outages do not start flows
 	Log     *slog.Logger
@@ -444,7 +452,8 @@ func (r *Relay) line(f *flow, l []byte) {
 }
 
 // finish decides a flow whose command ended. The flow stays the account's
-// current one until it is decided, so that a new one starts only after.
+// current one until its terminal update is queued. Replacement output can
+// then only be queued after that update, even if its callback is still busy.
 func (r *Relay) finish(f *flow, waitErr error) {
 	f.mu.Lock()
 	end := f.end
@@ -455,14 +464,16 @@ func (r *Relay) finish(f *flow, waitErr error) {
 	if end == "" {
 		u = r.decide(f, waitErr)
 	}
+	r.Log.Info("login relay ended", "agent", f.account.Agent, "outage", f.outage, "outcome", string(u.Done))
 	r.mu.Lock()
+	// Enqueue before releasing the account, while keeping callbacks' state
+	// queries behind the removal below. notify never waits for a callback.
+	r.notify(u)
 	if r.flows[f.account] == f {
 		delete(r.flows, f.account)
 	}
 	r.mu.Unlock()
 	close(f.exited)
-	r.Log.Info("login relay ended", "agent", f.account.Agent, "outage", f.outage, "outcome", string(u.Done))
-	r.notify(u)
 }
 
 // decide says how a command that ended by itself went, and closes the
@@ -507,7 +518,9 @@ func (r *Relay) end(account session.Login, outcome Outcome) {
 	}
 }
 
-// endFlow stops the command's whole process group and waits for it to end.
+// endFlow stops the command's whole process group and waits for its terminal
+// update to be queued, not for client callback completion. A callback can
+// therefore restart a flow without waiting for its own return.
 func (r *Relay) endFlow(f *flow, outcome Outcome) {
 	f.mu.Lock()
 	if f.done || f.end != "" {
@@ -534,7 +547,31 @@ func (r *Relay) stopAll() {
 }
 
 func (r *Relay) notify(u Update) {
-	if r.Notify != nil {
+	if r.Notify == nil {
+		return
+	}
+	r.notifyMu.Lock()
+	r.pending = append(r.pending, u)
+	if !r.notifying {
+		r.notifying = true
+		go r.deliver()
+	}
+	r.notifyMu.Unlock()
+}
+
+func (r *Relay) deliver() {
+	for {
+		r.notifyMu.Lock()
+		if len(r.pending) == 0 {
+			r.pending = nil
+			r.notifying = false
+			r.notifyMu.Unlock()
+			return
+		}
+		u := r.pending[0]
+		r.pending[0] = Update{}
+		r.pending = r.pending[1:]
+		r.notifyMu.Unlock()
 		r.Notify(u)
 	}
 }

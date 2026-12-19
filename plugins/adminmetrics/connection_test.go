@@ -5,19 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/wire/golden"
 )
 
 func TestExistingControlConnectionAndGrantedThreadPayload(t *testing.T) {
 	// Existing checked-in public protocol fixture, not a production response.
-	fixture, e := os.ReadFile("../../internal/wire/testdata/protocol/4.6/response-Threads.json")
+	messages, e := golden.Read("../../internal/wire/testdata/protocol/4.6.jsonl")
 	if e != nil {
 		t.Fatal(e)
+	}
+	fixture := messages["response-Threads.json"]
+	if len(fixture) == 0 {
+		t.Fatal("missing response-Threads.json")
 	}
 	a, b := net.Pipe()
 	defer b.Close()

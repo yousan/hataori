@@ -55,9 +55,8 @@ func TestDaemonHostInput(t *testing.T) {
 	eventually(t, "the pane's terminal in raw mode", 10*time.Second, func() bool { _, err := os.Stat(ready); return err == nil })
 	pane := tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
 
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = sock }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := newRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = sock }
 	abs, _ := filepath.Abs(root)
 	leftover := "hataori-input-" + instanceTag(abs) + "-0123456789abcdef"
 	others := []string{"hataori-input-" + instanceTag(abs+"x") + "-0123456789abcdef", "mine"}
@@ -119,6 +118,7 @@ func TestDaemonHostInput(t *testing.T) {
 
 	// host_input off: refused and logged.
 	off := newRoot(t)
+	hooksAt(t, off).hostTerms = hooksAt(t, root).hostTerms
 	setConfig(t, off, func(cfg map[string]any) { cfg["host_terminals"] = true })
 	_, loggedOff := runDaemonLog(t, off)
 	c2, err := wire.Dial(off)

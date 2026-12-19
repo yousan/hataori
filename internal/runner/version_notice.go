@@ -57,6 +57,13 @@ func (r *Runner) VersionNotices(ctx context.Context) error {
 	}
 }
 
+// UnverifiedCLI is what the owner is told when a confined launch was refused
+// because the installed CLI is not the verified one. It is data only: the
+// chat side picks and formats the text in the owner's language.
+type UnverifiedCLI struct {
+	Agent, Installed, Verified string
+}
+
 func (r *Runner) sendVersionNotices(ctx context.Context) error {
 	if r.TellOwner == nil {
 		return nil
@@ -89,8 +96,7 @@ func (r *Runner) sendVersionNotices(ctx context.Context) error {
 			return err
 		}
 		key := fmt.Sprintf("unverified-cli:%d", o.id)
-		text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread.", o.agent, o.installed, o.verified)
-		err := r.TellOwner(ctx, key, text)
+		err := r.TellOwner(ctx, key, UnverifiedCLI{Agent: o.agent, Installed: o.installed, Verified: o.verified})
 		if err != nil {
 			errs = append(errs, err)
 			continue // One unreachable service must not starve later incidents.

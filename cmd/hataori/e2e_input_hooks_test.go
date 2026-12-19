@@ -73,8 +73,7 @@ func hookRoot(t *testing.T, hooks ...[2]string) (*chatRoot, *func(string) (strin
 			"scopes": []string{"c1"}, "conversation": true}}
 	})
 	issue := new(func(string) (string, error))
-	pluginHook = func(i func(string) (string, error), _ func(string)) { *issue = i }
-	t.Cleanup(func() { pluginHook = nil })
+	hooksAt(t, r.root).plugin = func(i func(string) (string, error), _ func(string)) { *issue = i }
 	return r, issue
 }
 
@@ -175,6 +174,7 @@ func (r *chatRoot) openedThreads() int {
 // agent, writes no input event, and the thread gets one line naming the
 // plugin and the reason.
 func TestBeforeAgentRunStopsInput(t *testing.T) {
+	t.Parallel()
 	r, issue := hookRoot(t, [2]string{"before_agent_run", ""})
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -227,6 +227,7 @@ func TestBeforeAgentRunStopsInput(t *testing.T) {
 // the input event has the input as given in text and the added lines in
 // before and after. The plugin sees the input as given.
 func TestBeforePromptBuildAddsAround(t *testing.T) {
+	t.Parallel()
 	r, issue := hookRoot(t, [2]string{"before_prompt_build", ""})
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -261,6 +262,7 @@ func TestBeforePromptBuildAddsAround(t *testing.T) {
 // before_prompt_build handler that times out is skipped, and the input
 // goes on as given.
 func TestInputHookTimeouts(t *testing.T) {
+	t.Parallel()
 	r, issue := hookRoot(t, [2]string{"before_agent_run", "300ms"}, [2]string{"before_prompt_build", "300ms"})
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -298,6 +300,7 @@ func TestInputHookTimeouts(t *testing.T) {
 // Start and a Send given again with their keys after the restart run no
 // hook, and the agent gets each once.
 func TestRestartRunsNoHookTwice(t *testing.T) {
+	t.Parallel()
 	r, issue := hookRoot(t, [2]string{"before_agent_run", ""}, [2]string{"before_prompt_build", ""})
 	stop := runDaemon(t, r.root)
 	r.connected(t)
@@ -363,6 +366,7 @@ func TestRestartRunsNoHookTwice(t *testing.T) {
 // called for it, before_prompt_build is not, and the agent gets it as
 // given.
 func TestAnAnswerGetsOnlyTheGate(t *testing.T) {
+	t.Parallel()
 	r, issue := hookRoot(t, [2]string{"before_agent_run", ""}, [2]string{"before_prompt_build", ""})
 	startDaemon(t, r.root)
 	r.connected(t)

@@ -50,10 +50,11 @@ func (h *stopHooks) times(s string) int {
 // once, an hour later too, and the next turn end wakes the supervisor
 // with a digest that names only its own thread.
 func TestWakeStoppedByAPluginIsDropped(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	h := &stopHooks{word: "> STOPME", seen: map[string]int{}} // in the digest only
-	clock := coreHook
-	coreHook = func(c *core.Core) { clock(c); c.Hooks = h }
+	clock := hooksAt(t, wt.r.root).core
+	hooksAt(t, wt.r.root).core = func(c *core.Core) { clock(c); c.Hooks = h }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	a, pos := wt.worker(t, owner, "c1", "a", "reply STOPME")

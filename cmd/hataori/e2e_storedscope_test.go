@@ -40,7 +40,7 @@ func TestStoredScopeDaemonPolicyRoundTrip(t *testing.T) {
 		t.Fatalf("%+v %v %v", saved, made, err)
 	}
 	st.Close()
-	sessions := supervisors(t)
+	sessions := supervisors(t, r.root)
 	stop := runDaemon(t, r.root)
 	r.connected(t)
 	s := sessions.Load()

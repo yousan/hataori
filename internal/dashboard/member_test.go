@@ -69,6 +69,9 @@ func (f *memberBrowserFixture) resetServer() {
 	web, _ := url.Parse("https://dashboard.example.test")
 	f.s = &Server{now: func() time.Time { return f.now }, key: bytes.Repeat([]byte{7}, 32), links: map[[32]byte]link{}, linkTTL: DefaultLinkTTL, mux: http.NewServeMux(), requestContext: context.Background(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), serving: true, webServing: true}
 	f.s.local = &listener{way: control.WayLocal, base: local, ttl: time.Hour}
+	// This server models one that has already accepted a local connection.
+	f.s.localAccepted = make(chan struct{})
+	close(f.s.localAccepted)
 	f.s.web = &listener{way: control.WayWeb, base: web, ttl: time.Hour}
 	f.s.For = func(person string) (control.API, bool) {
 		if person != "ada" {
@@ -366,7 +369,10 @@ func TestMemberBrowserWebReadinessRequiresAnObservedAcceptLoop(t *testing.T) {
 	if s.MemberReady(control.WayWeb) {
 		t.Fatal("merely bound web listener reported serving")
 	}
-	if _, e := s.NewMemberLink(context.Background(), g, control.WayWeb); e == nil {
+	// A member link waits, bounded, for the web listener to serve.
+	waitCtx, stopWait := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stopWait()
+	if _, e := s.NewMemberLink(waitCtx, g, control.WayWeb); e == nil {
 		t.Fatal("unserved web listener minted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
