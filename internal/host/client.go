@@ -216,9 +216,9 @@ func Screen(stateDir string, from uint64) ([]byte, uint64) {
 }
 
 // keptSince returns the terminal log kept in stateDir after its first from
-// bytes, and its length.
+// bytes, and its length, compressed or not (ReadKept).
 func keptSince(stateDir string, from uint64) ([]byte, uint64) {
-	b, err := os.ReadFile(filepath.Join(stateDir, TerminalLog))
+	b, err := ReadKept(filepath.Join(stateDir, TerminalLog))
 	if err != nil || uint64(len(b)) <= from {
 		return nil, from
 	}

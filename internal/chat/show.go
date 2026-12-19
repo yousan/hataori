@@ -321,7 +321,13 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+		reason := d.Reason
+		if d.ReasonCode != "" {
+			// Since 4.24 a failed deferred proposal names its reason by
+			// code; one written before keeps its words.
+			reason = f.proposalReason(scope, d)
+		}
+		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason)
 	}
 	not := "was not started"
 	if d.Action == "send" {
@@ -378,6 +384,24 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: f.reopenedText(e.Scope, d.Workspace, d.Conversation)}}}, nil
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
+	case "agent_switch":
+		var d struct{ Agent, State, Reason string }
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return nil, err
+		}
+		kind := agentSwitchLine(d.State)
+		if kind != agentSwitchPending && kind != agentSwitchNotApplied {
+			return nil, nil
+		}
+		language, err := f.ScopeLanguage(e.Scope)
+		if err != nil {
+			language = "en"
+		}
+		line, err := agentSwitchText(language, kind, d.Agent, d.Reason)
+		if err != nil {
+			return nil, err
+		}
+		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: line}}}, nil
 	case "session_replaced":
 		line, switched, err := f.agentSwitchedLine(ctx, e)
 		if err != nil {
@@ -443,12 +467,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	row := func(m surface.Message) []Row { return []Row{{Event: e.Pos, Conv: conv, Message: m}} }
 	switch e.Kind {
 	case "input_waiting":
-		return row(surface.Message{Text: "The message is waiting: " + d.Reason + "."}), nil
+		english := "The message is waiting: " + d.Reason + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.input_waiting", english, map[string]string{"reason": d.Reason})}), nil
 	case "input_failed":
+		// The English words stay here as the line when the catalog cannot
+		// be read; the delivery catalog's inventory points at them.
 		m := surface.Message{Text: "The input was not delivered: " + d.Reason + "."}
+		id, values := "delivery.input_failed", map[string]string{"reason": d.Reason}
 		if d.Text != "" {
 			m.Text += "\n" + d.Text
+			id, values["text"] = "delivery.input_failed_text", d.Text
 		}
+		m.Text = f.scopeText(e.Scope, id, m.Text, values)
 		if l := d.Link; l != nil && l.Client == f.Name && d.Key != "" && l.Channel == conv.Channel && l.Thread == conv.Thread {
 			m.ReplyTo = &surface.MessageRef{Conv: conv, ID: d.Key}
 		}
@@ -483,7 +513,8 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if d.Reason != "" {
 			return row(surface.Message{Text: d.Reason}), nil
 		}
-		return row(surface.Message{Text: "Placed on machine " + d.Machine + "."}), nil
+		english := "Placed on machine " + d.Machine + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.placed", english, map[string]string{"machine": d.Machine})}), nil
 	case "machine_action":
 		if d.State == "pending" {
 			return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil
