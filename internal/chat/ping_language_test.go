@@ -33,10 +33,9 @@ func callerPingEnd(t *testing.T, l *lampEvents, scope, outcome string, msg surfa
 	return pings[0]
 }
 
-// checkPingParts checks what a ping row holds apart from its text: it
-// notifies the sender once, decorates the sender's message when that is in
-// the thread, else replies to nothing, and is the ping's part. They are the
-// same in every language.
+// checkPingParts checks what a ping row holds apart from its text: it is a
+// decoration, is the ping's part, notifies the sender once, and replies to
+// the sender's message reply if replies, else to nothing.
 func checkPingParts(t *testing.T, r Row, reply surface.MessageRef, replies bool) {
 	t.Helper()
 	if r.Part != pingPart {
@@ -81,7 +80,7 @@ func TestPingLinesFollowTheScopeLanguage(t *testing.T) {
 	} {
 		t.Run(c.outcome, func(t *testing.T) {
 			msg := surface.MessageRef{Conv: lampThread, ID: "m1"}
-			plain := callerPingEnd(t, newLampEvents(t), "", c.outcome, msg)
+			plain := callerPingEnd(t, newLampEvents(t, jaScope), channel, c.outcome, msg)
 			ja := callerPingEnd(t, newLampEvents(t, jaScope), jasc, c.outcome, msg)
 			if plain.Message.Text != c.en {
 				t.Errorf("no language set: pinged with %q, want %q", plain.Message.Text, c.en)
@@ -100,14 +99,11 @@ func TestPingLinesFollowTheScopeLanguage(t *testing.T) {
 // its event's scope as in an ordinary thread.
 func TestConfinedThreadPingFollowsTheScopeLanguage(t *testing.T) {
 	for _, c := range []struct{ language, scope, want string }{
-		{"", "", "The turn failed."},
+		{"", channel, "The turn failed."},
 		{"ja", jasc, "ターンが失敗しました。"},
 	} {
 		t.Run(c.language, func(t *testing.T) {
-			l := newLampEvents(t)
-			if c.language != "" {
-				jaScope(l.f.fe)
-			}
+			l := newLampEvents(t, jaScope)
 			// svThread reads the thread's kind from the threads table: a
 			// conversation is confined, so the row is there before the turn
 			// ends.
