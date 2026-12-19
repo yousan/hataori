@@ -78,6 +78,8 @@ func TestCloneCollisionOwnedDevice(t *testing.T) {
 
 func TestCloneCollisionDetach(t *testing.T) {
 	capture := cloneDetachListing(t)
+	// The mount state a failure reports once the final check computed it.
+	const gone, stays = "not mounted: true; mount check: <nil>", "not mounted: false; mount check: <nil>"
 	for _, tc := range []struct {
 		name          string
 		exits         []int // detach of the mount path, in order
@@ -96,24 +98,25 @@ func TestCloneCollisionDetach(t *testing.T) {
 		wantOK        bool
 		wantVerified  bool
 		wantInfoCalls int
+		wantMount     string // the mount state a failure reports; empty: not checked
 	}{
 		{name: "Success", exits: []int{0}, wantOK: true},
 		{name: "BusyThenSuccess", exits: []int{16, 0}, wantOK: true},
 		{name: "BusyThenMissing", exits: []int{16, 1}, missing: true, wantOK: true, wantVerified: true},
 		{name: "BusyThenSameDevice", exits: []int{16, 1}, wantOK: true, wantVerified: true},
-		{name: "StillMounted", exits: []int{16, 1}, mounted: true},
-		{name: "MissingButImageListed", exits: []int{16, 1}, devices: []int{0}, missing: true, listed: true, listedAfter: true, wantInfoCalls: 2},
-		{name: "SameDeviceButImageListed", exits: []int{16, 1}, devices: []int{0}, listed: true, listedAfter: true, wantInfoCalls: 2},
-		{name: "MissingButInfoFailed", exits: []int{16, 1}, missing: true, infoErr: errors.New("info unavailable")},
-		{name: "MountCheckFailed", exits: []int{16, 1}, mountErr: os.ErrPermission},
-		{name: "ParentCheckFailed", exits: []int{16, 1}, parentErr: os.ErrPermission},
-		{name: "ParentMissing", exits: []int{16, 1}, parentErr: os.ErrNotExist},
-		{name: "UnknownDevice", exits: []int{16, 1}, unknownDevice: true},
+		{name: "StillMounted", exits: []int{16, 1}, mounted: true, wantMount: stays},
+		{name: "MissingButImageListed", exits: []int{16, 1}, devices: []int{0}, missing: true, listed: true, listedAfter: true, wantInfoCalls: 2, wantMount: gone},
+		{name: "SameDeviceButImageListed", exits: []int{16, 1}, devices: []int{0}, listed: true, listedAfter: true, wantInfoCalls: 2, wantMount: gone},
+		{name: "MissingButInfoFailed", exits: []int{16, 1}, missing: true, infoErr: errors.New("info unavailable"), wantMount: gone},
+		{name: "MountCheckFailed", exits: []int{16, 1}, mountErr: os.ErrPermission, wantMount: "not mounted: false; mount check: permission denied"},
+		{name: "ParentCheckFailed", exits: []int{16, 1}, parentErr: os.ErrPermission, wantMount: "not mounted: false; mount check: permission denied"},
+		{name: "ParentMissing", exits: []int{16, 1}, parentErr: os.ErrNotExist, wantMount: "not mounted: false; mount check: file does not exist"},
+		{name: "UnknownDevice", exits: []int{16, 1}, unknownDevice: true, wantMount: "not mounted: false; mount check: filesystem device identity unavailable"},
 		{name: "NoBusyEvenIfMissing", exits: []int{1}, missing: true},
 		{name: "NoBusyImageListed", exits: []int{1}, missing: true, listed: true},
 		{name: "NoBusyInfoFailed", exits: []int{1}, infoErr: errors.New("info unavailable")},
 		{name: "CannotStart", exits: []int{-1}, missing: true},
-		{name: "BoundedBusyRetries", exits: []int{16, 16, 16, 16, 16}, mounted: true},
+		{name: "BoundedBusyRetries", exits: []int{16, 16, 16, 16, 16}, mounted: true, wantMount: stays},
 		{name: "BusyExhaustedButDetached", exits: []int{16, 16, 16, 16, 16}, missing: true, wantOK: true, wantVerified: true},
 		{name: "CancelledBeforeLaterAttempt", exits: []int{16}, missing: true, cancelOnWait: true},
 		// The sequence recorded by hosted macOS runs: the busy attempt unmounted the
@@ -121,13 +124,17 @@ func TestCloneCollisionDetach(t *testing.T) {
 		{name: "RecordedImageLeftAttached", exits: []int{16, 1}, devices: []int{0}, listed: true, wantOK: true, wantVerified: true, wantInfoCalls: 2},
 		{name: "RecordedMountMissing", exits: []int{16, 1}, devices: []int{0}, missing: true, listed: true, wantOK: true, wantVerified: true, wantInfoCalls: 2},
 		{name: "DeviceDetachFailed", exits: []int{16, 1}, devices: []int{1}, listed: true, wantInfoCalls: 2},
-		{name: "DeviceDetachBusy", exits: []int{16, 1}, devices: []int{16}, listed: true, wantInfoCalls: 2},
+		// A busy device detach is retried on the same device, like a busy mount path.
+		{name: "DeviceDetachBusy", exits: []int{16, 1}, devices: []int{16, 1}, listed: true, wantInfoCalls: 2},
+		{name: "DeviceDetachBusyThenSuccess", exits: []int{16, 1}, devices: []int{16, 0}, listed: true, wantOK: true, wantVerified: true, wantInfoCalls: 2},
+		{name: "DeviceDetachBusyPastBound", exits: []int{16, 1}, devices: []int{16, 16, 16}, listed: true, wantInfoCalls: 2},
+		{name: "DeviceDetachBusyAtBound", exits: []int{16, 16, 16, 1}, devices: []int{16}, listed: true, wantInfoCalls: 2},
 		{name: "DeviceDetachWithinBound", exits: []int{16, 16, 16, 1}, devices: []int{0}, listed: true, wantOK: true, wantVerified: true, wantInfoCalls: 2},
-		{name: "NoDeviceDetachPastBound", exits: []int{16, 16, 16, 16, 1}, listed: true},
-		{name: "UnreadableListingBeforeRetry", exits: []int{16, 1}, listed: true, infoErr: errors.New("info unavailable")},
-		{name: "UnrecognizedListingBeforeRetry", exits: []int{16, 1}, listed: true, garbled: true},
-		{name: "ImageOnlyInAlias", exits: []int{16, 1}, aliasOnly: true},
-		{name: "StillMountedImageListed", exits: []int{16, 1}, mounted: true, listed: true},
+		{name: "NoDeviceDetachPastBound", exits: []int{16, 16, 16, 16, 1}, listed: true, wantMount: gone},
+		{name: "UnreadableListingBeforeRetry", exits: []int{16, 1}, listed: true, infoErr: errors.New("info unavailable"), wantMount: gone},
+		{name: "UnrecognizedListingBeforeRetry", exits: []int{16, 1}, listed: true, garbled: true, wantMount: gone},
+		{name: "ImageOnlyInAlias", exits: []int{16, 1}, aliasOnly: true, wantMount: gone},
+		{name: "StillMountedImageListed", exits: []int{16, 1}, mounted: true, listed: true, wantMount: stays},
 		{name: "StillMountedBusyThenSuccess", exits: []int{16, 16, 0}, mounted: true, listed: true, wantOK: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,7 +149,7 @@ func TestCloneCollisionDetach(t *testing.T) {
 			ctx, cancel := context.WithCancel(infoCtx)
 			defer cancel()
 			var mountAttempts, deviceAttempts, infoCalls, statCalls int
-			var waits []time.Duration
+			var waits, wantWaits []time.Duration
 			var logs, listings []string
 			listed := tc.listed
 			listing := func() string {
@@ -190,6 +197,10 @@ func TestCloneCollisionDetach(t *testing.T) {
 					}
 				default:
 					t.Fatalf("unexpected hdiutil arguments: %q", args)
+				}
+				// Every busy attempt before the last allowed one backs off before the next.
+				if attempt := mountAttempts + deviceAttempts; exit == 16 && attempt < 5 {
+					wantWaits = append(wantWaits, time.Second<<(attempt-1))
 				}
 				var err error
 				if exit != 0 {
@@ -242,17 +253,8 @@ func TestCloneCollisionDetach(t *testing.T) {
 			if attempts > 5 {
 				t.Fatalf("detach attempts = %d; want at most 5", attempts)
 			}
-			wantWaits := mountAttempts - 1
-			if tc.cancelOnWait {
-				wantWaits++
-			}
-			if len(waits) != wantWaits {
-				t.Fatalf("waits = %v; want %d waits", waits, wantWaits)
-			}
-			for i, delay := range waits {
-				if delay != time.Second<<i {
-					t.Fatalf("wait %d = %s", i, delay)
-				}
+			if fmt.Sprint(waits) != fmt.Sprint(wantWaits) {
+				t.Fatalf("waits = %v; want %v", waits, wantWaits)
 			}
 			log := strings.Join(logs, "\n")
 			if strings.Contains(log, "volume was verified detached") != tc.wantVerified {
@@ -276,6 +278,15 @@ func TestCloneCollisionDetach(t *testing.T) {
 				}
 				if tc.infoErr != nil && !strings.Contains(log, tc.infoErr.Error()) {
 					t.Fatalf("info error missing: %s", log)
+				}
+				if err != nil {
+					wantMount := tc.wantMount
+					if wantMount == "" {
+						wantMount = "mount state: not checked"
+					}
+					if !strings.Contains(log, "(timeout: "+fmt.Sprint(ctx.Err())+"; "+wantMount+"; listed: ") {
+						t.Fatalf("mount state missing or wrong, want %q: %s", wantMount, log)
+					}
 				}
 			} else if infoCalls != 0 || statCalls != 0 {
 				t.Fatal("successful detach unnecessarily inspected image or mount state")
