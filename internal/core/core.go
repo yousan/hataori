@@ -448,6 +448,9 @@ type Core struct {
 	// conversation's last turn (design, section 7.1, #676). Nil gives
 	// nothing.
 	Preface func(ctx context.Context, tx *store.Tx, thread control.ThreadID) (string, error)
+	// TurnContext supplies daemon context before an input, in the same
+	// transaction as its durable handoff; it never enters the input event.
+	TurnContext func(ctx context.Context, tx *store.Tx, session int64) (string, error)
 	// SelectFresh selects an adapter for a daemon-only, confined fresh Send.
 	// It runs in the accepted input transaction; nil keeps the current adapter.
 	SelectFresh func(context.Context, *store.Tx, control.ThreadID, int64, string) (*FreshSelection, error)
@@ -3310,6 +3313,13 @@ func (c *Core) wakeTx(ctx context.Context, tx *store.Tx, id control.ThreadID, si
 		}
 		in.Context = earlier + in.Context
 	}
+	if c.TurnContext != nil && !fresh {
+		context, err := c.TurnContext(ctx, tx, sid)
+		if err != nil {
+			return in, err
+		}
+		in.Context += context
+	}
 	line, err := inputMark(ctx, tx, id, sid, in.Outside)
 	if err != nil {
 		return in, err
@@ -3337,6 +3347,16 @@ func (c *Core) sendTx(ctx context.Context, tx *store.Tx, sid int64, in FirstInpu
 	if err != nil {
 		return 0, hand, err
 	}
+	var newContext string
+	if c.TurnContext != nil {
+		context, err := c.TurnContext(ctx, tx, sid)
+		if err != nil {
+			return 0, hand, err
+		}
+
+		newContext = context
+		earlier += context
+	}
 	var thread control.ThreadID
 	if err := tx.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id = ?`, sid).Scan(&thread); err != nil {
 		return 0, hand, err
@@ -3353,7 +3373,7 @@ func (c *Core) sendTx(ctx context.Context, tx *store.Tx, sid int64, in FirstInpu
 			return 0, hand, err
 		}
 	}
-	pending, err = pend(ctx, tx, sid, "", session.PendingInput{Input: hand, Origin: origin, Files: in.Files}, earlier)
+	pending, err = pend(ctx, tx, sid, "", session.PendingInput{Input: hand, Origin: origin, Files: in.Files, NewContext: newContext}, earlier)
 	if err == nil {
 		err = c.keepPendingAuthority(ctx, tx, pending, control.Caller{Webhook: in.Webhook, Principal: in.Principal, From: in.From, Via: in.Via}, control.OpSend)
 	}

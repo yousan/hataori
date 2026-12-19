@@ -154,6 +154,9 @@ func MarkBound(ctx context.Context, tx *Tx, thread control.ThreadID, key *string
 	return MarkConversation(ctx, tx, thread, current, sources)
 }
 
+// OutsideLinePrefix begins every OutsideLine.
+const OutsideLinePrefix = "hataori: this conversation is marked by outside text: "
+
 // OutsideLine is daemon-written context, and the notice shown with a
 // proposal. Quote source identifiers so none can impersonate this notice.
 func OutsideLine(sources []control.OutsideText) string {
@@ -164,5 +167,5 @@ func OutsideLine(sources []control.OutsideText) string {
 	for _, source := range sources {
 		names = append(names, fmt.Sprintf("%q %q", source.Kind, source.ID))
 	}
-	return "hataori: this conversation is marked by outside text: " + strings.Join(names, ", ") + ". Starts, sends and answers require a person's approval, including under act."
+	return OutsideLinePrefix + strings.Join(names, ", ") + ". Starts, sends and answers require a person's approval, including under act."
 }
