@@ -185,11 +185,8 @@ func startTmux(t *testing.T, cmd string) []string {
 		t.Skip("no tmux")
 	}
 	t.Setenv("TMUX", "")
-	dir, err := os.MkdirTemp("/tmp", "hht") // short enough for macOS Unix sockets
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	// Short enough for macOS Unix sockets; watched by the fixture monitor.
+	dir := fixtureDir(t, "hht")
 	// kill-server may return before the old server exits. A new fixture
 	// must never connect to its socket while that shutdown is in flight.
 	sock := []string{"-S", filepath.Join(dir, "s"), "-f", "/dev/null"}
@@ -347,16 +344,28 @@ func readFile(t *testing.T, name string) []byte {
 	return b
 }
 
-// A terminal that a process under a session host uses is not listed. The
-// test holds the terminal as a session host does: it keeps the controlling
-// side and starts the command on the other.
-func TestSessionHostTerminalIsLeftOut(t *testing.T) {
+// ptySleep starts sleep on a terminal of its own, which the test holds as
+// a session host does: it keeps the controlling side.
+func ptySleep(t *testing.T) *exec.Cmd {
+	t.Helper()
+	record := fixtureDir(t, "hhp")
 	cmd := exec.Command("sleep", "600")
 	m, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait(); m.Close() })
+	// It ends by hangup when the test run ends, unless the run ignores
+	// SIGHUP, as under nohup: the monitor ends it then.
+	recordFixtureProcess(t, record, cmd.Process.Pid)
+	return cmd
+}
+
+// A terminal that a process under a session host uses is not listed. The
+// test holds the terminal as a session host does: it keeps the controlling
+// side and starts the command on the other.
+func TestSessionHostTerminalIsLeftOut(t *testing.T) {
+	cmd := ptySleep(t)
 	ctx := context.Background()
 	l := &Lister{Tmux: []string{"-L", fmt.Sprintf("hataori-hostterm-none-%d", os.Getpid())}}
 	var dev string

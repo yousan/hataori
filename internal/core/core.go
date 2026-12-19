@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/handoff"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/placement"
 	"github.com/yousan/hataori/internal/session"
@@ -354,6 +355,11 @@ type Core struct {
 	// SwitchCaller rebuilds a durable request's grant from current daemon
 	// configuration. Saved May/Scopes/Limit values are never authorization.
 	SwitchCaller func(context.Context, control.Caller, string, string) (control.Caller, error)
+	// HandoffFacts tells what is known of the work of a thread whose agent
+	// an owner switches, for its handoff, as WorkerFallbacks.Facts does for
+	// a fallback move. It is told only of a thread whose workspace is on
+	// this machine. Nil tells the workspace's branch only.
+	HandoffFacts func(context.Context, FallbackThread) handoff.Facts
 
 	Subscriptions *Subscriptions
 
