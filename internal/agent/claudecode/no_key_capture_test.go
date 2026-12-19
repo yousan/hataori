@@ -45,6 +45,8 @@ func noKeyScenarios() []noKeyScenario {
 		{"trust_command_hooks", false, map[string]string{".claude/commands/x.md": noKeyCommand}},
 		{"trust_command_hooks_settings", false, map[string]string{".claude/commands/x.md": noKeyCommand, ".claude/settings.json": noKeySettings}},
 		{"trust_home", true, map[string]string{}},
+		{"trust_home_settings", true, map[string]string{".claude/settings.json": noKeySettings}},
+		{"trust_home_command_hooks", true, map[string]string{".claude/commands/x.md": noKeyCommand}},
 	}
 }
 

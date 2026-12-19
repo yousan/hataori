@@ -42,9 +42,11 @@ const secondAgent = "fake-second"
 // that a session's agent or host runs as the hataori binary, which in a
 // test is this one. One it does not run here runs the whole test suite.
 // Each of them ends with the test run that started it, also when the run
-// is killed and runs no t.Cleanup (#2252).
+// is killed and runs no t.Cleanup (#2252), and so does a copy of it that a
+// fixture marked with its run (#2937).
 func TestMain(m *testing.M) {
 	proctest.EndWithTest()
+	endWithMarkedRun()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "first-worker-tree":

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -21,11 +22,14 @@ type CapacityObservation struct {
 	LastEnded      time.Time
 }
 
-// IdleWorker describes an observed idle or asleep ordinary thread.
+// IdleWorker describes an observed idle or asleep ordinary thread. Title is
+// given only when list_threads would show the thread in full; otherwise it is
+// empty and Withheld is set (design, section 7.1, "Text by others", rule 4).
 type IdleWorker struct {
 	Thread    control.ThreadID
 	Title     string
 	LastEnded time.Time // zero means unknown, not the thread's update time
+	Withheld  bool      // the title is withheld: text from outside marks the thread, or its provenance is unknown
 }
 
 // CapacitySnapshot counts only known current activity. Unavailable or
@@ -74,7 +78,7 @@ func SnapshotCapacity(scope string, observations []CapacityObservation) Capacity
 			}
 		case control.Idle, control.Asleep:
 			if s.Turn == nil {
-				out.Workers = append(out.Workers, IdleWorker{t.ID, t.Title, o.LastEnded})
+				out.Workers = append(out.Workers, idleWorker(scope, t, o.LastEnded))
 				out.Idle++
 			}
 		}
@@ -89,4 +93,16 @@ func SnapshotCapacity(scope string, observations []CapacityObservation) Capacity
 		return 0
 	})
 	return out
+}
+
+// idleWorker gives t's title exactly when listedEntry would list t in full.
+// The marks are read from t itself, so the listing revision is a constant.
+func idleWorker(scope string, t control.ThreadInfo, ended time.Time) IdleWorker {
+	w := IdleWorker{Thread: t.ID, LastEnded: ended}
+	if e := listedEntry(context.Background(), scope, 1, t); e.Metadata != nil {
+		w.Title = e.Metadata.Title
+	} else {
+		w.Withheld = true
+	}
+	return w
 }

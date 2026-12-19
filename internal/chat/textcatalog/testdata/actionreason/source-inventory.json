@@ -284,9 +284,10 @@
     },
     {
       "id": "actionreason.proposal.deferred_changed",
+      "code": "deferred_changed",
       "path": "internal/core/deferred_proposal.go",
       "symbol": "answerProposal",
-      "statement": "outcome, reason = proposalFailed, \"deferred authorization or target changed\"",
+      "statement": "outcome, reason = proposalFailed, proposalReason{\"deferred_changed\", nil, \"deferred authorization or target changed\"}",
       "expression": "\"deferred authorization or target changed\"",
       "when": "an approved deferred proposal whose authorityTx or targetTx refused",
       "bindings": {},
@@ -295,7 +296,17 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, d.Reason)"
+          "expression": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, reason)"
+        },
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "f.proposalReason(scope, d)"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
         }
       ]
     },
@@ -372,6 +383,78 @@
       ]
     },
     {
+      "id": "actionreason.held.answer_not_accepted",
+      "code": "answer_not_accepted",
+      "path": "internal/core/away.go",
+      "symbol": "queuedRefusalReason",
+      "statement": "return heldRefusal{\"answer_not_accepted\", \"the original request no longer accepts this answer; no replacement request was answered\"}",
+      "expression": "\"the original request no longer accepts this answer; no replacement request was answered\"",
+      "when": "default",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.answer_withdrawn",
+      "code": "answer_withdrawn",
+      "path": "internal/core/away.go",
+      "symbol": "queuedRefusalReason",
+      "statement": "return heldRefusal{\"answer_withdrawn\", \"authorization or scope changed; queued answer was withdrawn\"}",
+      "expression": "\"authorization or scope changed; queued answer was withdrawn\"",
+      "when": "AnswerWithdrawn",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.pending_withdrawn",
+      "code": "pending_withdrawn",
+      "path": "internal/core/away.go",
+      "symbol": "queuedRefusalReason",
+      "statement": "return heldRefusal{\"pending_withdrawn\", \"authorization or scope changed; queued delivery was withdrawn\"}",
+      "expression": "\"authorization or scope changed; queued delivery was withdrawn\"",
+      "when": "PendingWithdrawn",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.initial_withdrawn",
+      "code": "initial_withdrawn",
+      "path": "internal/core/away.go",
+      "symbol": "queuedRefusalReason",
+      "statement": "return heldRefusal{\"initial_withdrawn\", \"authorization or scope changed; initial delivery was withdrawn\"}",
+      "expression": "\"authorization or scope changed; initial delivery was withdrawn\"",
+      "when": "InitialWithdrawn",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
+        }
+      ]
+    },
+    {
       "id": "actionreason.held.refused_notice",
       "path": "internal/chat/held_reason.go",
       "symbol": "heldRefusedNotice",
@@ -419,7 +502,7 @@
     {
       "path": "internal/core/deferred_proposal.go",
       "symbol": "answerProposal",
-      "statement": "outcome, reason, next := proposalRefused, \"\", \"refused\"",
+      "statement": "outcome, reason, next := proposalRefused, proposalReason{}, \"refused\"",
       "why": "refused by a person (or approval succeeded): no reason text; the refused/queued wrappers are owned by #1760 / PR #1768"
     },
     {
@@ -462,7 +545,7 @@
           "expression": "catalog.Render(heldReasonGeneric, language, map[string]string{})"
         }
       ],
-      "why": "a refused held action with a reason_code the chat does not know (from a newer daemon): a bounded generic reason, never a translation guessed from the stored English reason. A refusal without a code keeps its producer's words unchanged"
+      "why": "a refused queued action with a reason_code the chat does not know (from a newer daemon): a bounded generic reason, never a translation guessed from the stored English reason. A refusal without a code keeps its producer's words unchanged"
     }
   ]
 }

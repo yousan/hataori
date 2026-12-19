@@ -22,6 +22,7 @@ type historyWirePage struct {
 // decodes no number, so timestamps and nested metadata keep their exact text.
 // A failed call, a limited page, or missing or contradictory pagination fields
 // return an error rather than a page that could pass for complete history.
+// Diagnostics are fixed text and never retain response or JSON parser detail.
 // The result shares no memory with body.
 func decodeHistoryPageWire(body []byte) (historyWirePage, error) {
 	fields, err := decodeHistoryWireObject(body)
@@ -33,8 +34,13 @@ func decodeHistoryPageWire(body []byte) (historyWirePage, error) {
 		return historyWirePage{}, errors.New("slack: history page without a boolean ok")
 	}
 	if !ok {
-		if code, isString := historyWireString(fields["error"]); isString && code != "" {
-			return historyWirePage{}, fmt.Errorf("slack: history page error %q", code)
+		// Preserve the recorded codes as fixed diagnostics, never arbitrary text.
+		code, _ := historyWireString(fields["error"])
+		switch code {
+		case "thread_not_found":
+			return historyWirePage{}, errors.New(`slack: history page error "thread_not_found"`)
+		case "channel_not_found":
+			return historyWirePage{}, errors.New(`slack: history page error "channel_not_found"`)
 		}
 		return historyWirePage{}, errors.New("slack: history page error")
 	}
@@ -67,7 +73,7 @@ func decodeHistoryPageWire(body []byte) (historyWirePage, error) {
 	}
 	var messages []json.RawMessage
 	if err := json.Unmarshal(rawMessages, &messages); err != nil {
-		return historyWirePage{}, fmt.Errorf("slack: history page messages: %w", err)
+		return historyWirePage{}, errors.New("slack: history page messages are invalid")
 	}
 	page := historyWirePage{Next: next}
 	for _, message := range messages {
@@ -107,7 +113,7 @@ func historyWireNextCursor(fields map[string]json.RawMessage) (string, error) {
 func decodeHistoryWireObject(raw []byte) (map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil {
-		return nil, err
+		return nil, errors.New("invalid JSON object")
 	} else if delim, isDelim := tok.(json.Delim); !isDelim || delim != '{' {
 		return nil, errors.New("not a JSON object")
 	}
@@ -115,7 +121,7 @@ func decodeHistoryWireObject(raw []byte) (map[string]json.RawMessage, error) {
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return nil, errors.New("invalid JSON object")
 		}
 		key, isKey := tok.(string)
 		if !isKey {
@@ -123,15 +129,15 @@ func decodeHistoryWireObject(raw []byte) (map[string]json.RawMessage, error) {
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return nil, err
+			return nil, errors.New("invalid JSON object")
 		}
 		if _, repeated := fields[key]; repeated {
-			return nil, fmt.Errorf("repeated field %q", key)
+			return nil, errors.New("repeated object field")
 		}
 		fields[key] = value
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, err
+		return nil, errors.New("invalid JSON object")
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("data after the JSON object")
