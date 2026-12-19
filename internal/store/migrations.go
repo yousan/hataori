@@ -991,6 +991,9 @@ var migrations = []Migration{
 		)`,
 	)},
 	supervisorHeldResetThreadMigration,
+	{Name: "threads.closed_by_age", Up: execAll(
+		`ALTER TABLE threads ADD COLUMN closed_by_age INTEGER NOT NULL DEFAULT 0`,
+	)},
 	{Name: "supervisor_session_files", Up: execAll(
 		`CREATE TABLE supervisor_session_files (
    session_id INTEGER NOT NULL REFERENCES sessions(id),

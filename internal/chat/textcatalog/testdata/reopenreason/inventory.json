@@ -12,7 +12,7 @@
       "code": "not_closed",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "fmt.Sprintf(\"the thread is %s, not closed\", r.state)",
       "literals": [
         "the thread is %s, not closed"
@@ -26,7 +26,7 @@
       "code": "taken_in_removed",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "\"it was taken in from a person's window and removed: take the window in again\"",
       "literals": [
         "it was taken in from a person's window and removed: take the window in again"
@@ -38,7 +38,7 @@
       "code": "lookup",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "\"it answered its one question: a look-up's thread is never reopened\"",
       "literals": [
         "it answered its one question: a look-up's thread is never reopened"
@@ -50,7 +50,7 @@
       "code": "other_supervisor",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "fmt.Sprintf(\"thread %d, another supervisor thread of this scope, is open: only one is open at a time\", other)",
       "literals": [
         "thread %d, another supervisor thread of this scope, is open: only one is open at a time"
@@ -64,7 +64,7 @@
       "code": "never_started",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "\"its agent was never started\"",
       "literals": [
         "its agent was never started"
@@ -76,7 +76,7 @@
       "code": "not_a_directory",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "\"the place of its directory is taken by something that is no directory: nothing was overwritten\"",
       "literals": [
         "the place of its directory is taken by something that is no directory: nothing was overwritten"
@@ -88,7 +88,7 @@
       "code": "changed",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "\"the thread changed meanwhile\"",
       "literals": [
         "the thread changed meanwhile"
@@ -100,7 +100,7 @@
       "code": "other_supervisor",
       "case": "local",
       "path": "internal/core/reopen.go",
-      "function": "reopen",
+      "function": "reopenLocked",
       "expression": "fmt.Sprintf(\"thread %d, another supervisor thread of this scope, is open: only one is open at a time\", other)",
       "literals": [
         "thread %d, another supervisor thread of this scope, is open: only one is open at a time"
