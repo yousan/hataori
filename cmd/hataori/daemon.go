@@ -1201,6 +1201,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 			}
 		}
+		configureAnswerPolicies(fe, cfg)
 		configureDashboardChat(fe, cfg)
 		fe.AgentStatusChoices = c.SwitchChoices
 		if cfg.LoginRelay {
