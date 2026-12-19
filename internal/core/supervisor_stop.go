@@ -16,11 +16,11 @@ import (
 // of the supervisor's threads that its agent's usage limit stops: the agent
 // could only fail the turn again. It reports whether it kept it. The waker's
 // notice of the stop says why; the first wake after it carries the message,
-// with the lines of its files. For the loop guard one in the supervisor's
-// own thread is a person's message there as of when it was written
-// (supervisor_held_resets); held conversation messages retain their existing
-// no-reset behavior. The own-thread boundaries are retained across later home
-// changes so the loop guard can resolve each worker at the time it was held.
+// with the lines of its files. For the loop guard it is a person's message
+// in that thread, own or conversation, as of when it was written
+// (supervisor_held_resets, #1852, #3013). The boundaries are retained across
+// later home changes so the loop guard can resolve each worker's home at the
+// time it was held.
 //
 // The limit stops the thread while the scope's supervisor waker keeps its
 // stop (supervisor_stops), and also from the thread's turn end that failed
@@ -54,16 +54,12 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if err := c.holdTx(ctx, tx, scope, id, caller, in); err != nil {
 		return false, err
 	}
-	if control.ThreadKind(kind) != control.KindSupervisor {
-		// Held conversation messages keep their existing no-reset behavior;
-		// only an own-thread held message gets a durable reset boundary.
-		return true, nil
-	}
 	// It writes no event, so the loop guard reads it as a reset here, as of
-	// when it was written: after the last event so far (#1852).
-	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held_resets (scope, pos)
-		SELECT ?, coalesce(max(pos), 0) FROM events WHERE true
-		ON CONFLICT (scope, pos) DO NOTHING`, scope)
+	// when it was written: after the last event so far (#1852). The wake that
+	// later gives it is hataori's own input and resets nothing.
+	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held_resets (scope, pos, thread)
+		SELECT ?, coalesce(max(pos), 0), ? FROM events WHERE true
+		ON CONFLICT (scope, pos, thread) DO NOTHING`, scope, int64(id))
 	if err != nil {
 		return false, fmt.Errorf("core: send to %v: keeping it for the loop guard: %w", id, err)
 	}

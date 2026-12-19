@@ -19,19 +19,55 @@ import (
 // terminal took the keys, so the page is given it on its real attachment's
 // message handler instead. So is the web test's idle end; the loopback
 // test's end is the daemon's.
-const writeErrorFrame = `{"error":"the keys could not be written to the terminal"}`
+const writeErrorFrame = `{"error":"the keys could not be written to the terminal","failed":"keys"}`
+
+// resizeErrorFrame is what the server sends when the session's terminal
+// could not be resized (attach.go): no key was lost.
+const resizeErrorFrame = `{"error":"the terminal could not be resized","failed":"resize"}`
 
 // keepAttachSockets makes the page keep each attachment's WebSocket in
-// window.__attach, so that a test can give the page a frame on it.
+// window.__attach, so that a test can give the page a frame on it, and the
+// frames the server sent on them in window.__attachIn.
 func keepAttachSockets(b *browser) {
 	b.t.Helper()
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `window.__attach = [];
+		window.__attachIn = [];
 		window.WebSocket = class extends WebSocket {
 			constructor(url, ...rest) {
 				super(url, ...rest);
-				if (new URL(url).pathname === '/api/attach') window.__attach.push(this);
+				if (new URL(url).pathname === '/api/attach') {
+					window.__attach.push(this);
+					this.addEventListener('message', (m) => window.__attachIn.push(String(m.data)));
+				}
 			}
 		};`})
+}
+
+// checkResizeFailure has the page's attachment, which is on, answered with
+// resize errors: the server's own, for a size out of bounds, and the one
+// for a terminal that could not be resized. Neither shows the notice of
+// keys the terminal could not take, and the attachment goes on (#2913).
+func checkResizeFailure(t *testing.T, b *browser) {
+	t.Helper()
+	var sent bool
+	b.eval(`(() => {
+		const ws = window.__attach.at(-1);
+		if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+		ws.send(JSON.stringify({resize: {cols: 501, rows: 24}}));
+		return true;
+	})()`, &sent)
+	if !sent {
+		t.Fatal("no open attachment to resize out of bounds")
+	}
+	b.until("the server's resize error", `window.__attachIn.some((f) => {
+		try { const m = JSON.parse(f); return m.failed === 'resize' && typeof m.error === 'string'; } catch { return false; }
+	})`)
+	giveAttachFrame(b, resizeErrorFrame)
+	time.Sleep(500 * time.Millisecond)
+	if n := countOf(b, ".pane.active .terminal-write-notice"); n != 0 {
+		t.Fatalf("%d write notices after resize errors; want none", n)
+	}
+	b.until("still attached after the resize errors", `!!document.querySelector('[data-status-attached]')`)
 }
 
 // giveAttachFrame gives the page's last attachment frame as if the server
@@ -63,15 +99,17 @@ const writeNoticeShown = `(() => {
 })()`
 
 // checkWriteFailure gives the page the write error on its attachment, which
-// is on and has sent keys from event from on, and checks that the pane
-// shows it, that nothing is sent again, that a second failure with the
-// same words shows again after a dismissal, and that it stays through the
-// attachment's end, which end brings about, until it is dismissed.
+// is on and has sent keys from event from on, after resize errors that
+// show nothing, and checks that the pane shows it, that nothing is sent
+// again, that a second failure with the same words shows again after a
+// dismissal, and that it stays through the attachment's end, which end
+// brings about, until it is dismissed.
 func checkWriteFailure(t *testing.T, b *browser, from int, sent string, end func()) {
 	t.Helper()
 	if n := countOf(b, ".pane.active .terminal-write-notice"); n != 0 {
 		t.Fatalf("%d write notices before any write error", n)
 	}
+	checkResizeFailure(t, b)
 	giveAttachFrame(b, writeErrorFrame)
 	b.until("the write notice", writeNoticeShown)
 	// The notice only shows: no key is sent again, now or a little later.

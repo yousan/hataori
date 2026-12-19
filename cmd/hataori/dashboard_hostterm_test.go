@@ -112,6 +112,42 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 		}
 		t.Skip("no tmux")
 	}
+	// The terminal outside tmux first: a test binary that holds it, as
+	// TestFixtureCopiesEndWithTheTestBinary runs one, starts no tmux server.
+	dir := t.TempDir()
+	holder := filepath.Join(dir, "terminal-holder")
+	b, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(holder, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "pids")
+	// The cleanup comes first too: it ends the holder and its command from
+	// what they wrote, whatever got written.
+	t.Cleanup(func() {
+		for _, f := range []string{file, file + ".holder"} {
+			b, _ := os.ReadFile(f)
+			for _, w := range strings.Fields(string(b)) {
+				if pid, err := strconv.Atoi(w); err == nil && pid > 1 {
+					syscall.Kill(pid, syscall.SIGKILL) // only the processes it started
+				}
+			}
+		}
+	})
+	pid, err := startOrphanTerminal(holder, file, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
+	tty := strings.TrimSpace(string(out))
+	if tty == "" || tty == "?" || tty == "??" {
+		t.Fatalf("the terminal outside tmux has no device: %q", out)
+	}
+	outside := "/dev/" + tty
+	holdFixture("terminal-outside-tmux")
+
 	r := hostTerminalRig{socket: []string{"-L", ownTmuxServer("hataori-dash-test"), "-f", "/dev/null"}}
 	tmux := func(args ...string) string {
 		t.Helper()
@@ -147,38 +183,7 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 	}
 	r.pane, r.device = got[0], got[1]
 
-	dir := t.TempDir()
-	holder := filepath.Join(dir, "terminal-holder")
-	b, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(holder, b, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "pids")
-	// The cleanup comes first too: it ends the holder and its command from
-	// what they wrote, whatever got written.
-	t.Cleanup(func() {
-		for _, f := range []string{file, file + ".holder"} {
-			b, _ := os.ReadFile(f)
-			for _, w := range strings.Fields(string(b)) {
-				if pid, err := strconv.Atoi(w); err == nil && pid > 1 {
-					syscall.Kill(pid, syscall.SIGKILL) // only the processes it started
-				}
-			}
-		}
-	})
-	pid, err := startOrphanTerminal(holder, file, 10*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, _ := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
-	tty := strings.TrimSpace(string(out))
-	if tty == "" || tty == "?" || tty == "??" {
-		t.Fatalf("the terminal outside tmux has no device: %q", out)
-	}
-	r.outside = "/dev/" + tty
+	r.outside = outside
 	return r
 }
 
@@ -187,8 +192,12 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 // of the command on the terminal, or, when FILE is not there in time, what
 // the holder got to: the files it wrote, whether it still runs, and its
 // standard error, which holds the shell's error too if the holder never ran.
+// The holder, and its command with it, ends with the test run, also when
+// the run is killed and runs no t.Cleanup (#2937).
 func startOrphanTerminal(holder, file string, timeout time.Duration) (int, error) {
-	if out, err := exec.Command("sh", "-c", `"$0" orphan-terminal "$1" </dev/null >/dev/null 2>"$1.log" &`, holder, file).CombinedOutput(); err != nil {
+	sh := exec.Command("sh", "-c", `"$0" orphan-terminal "$1" </dev/null >/dev/null 2>"$1.log" &`, holder, file)
+	sh.Env = append(os.Environ(), runMarker())
+	if out, err := sh.CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("terminal holder: %v\n%s", err, out)
 	}
 	var holderPID, pid int
