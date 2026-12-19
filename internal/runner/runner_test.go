@@ -31,8 +31,8 @@ import (
 	"github.com/yousan/hataori/internal/store"
 )
 
-// The test binary is also `hataori host`, `hataori hook`, the fake agent and
-// a daemon that a test can kill.
+// The test binary is also `hataori host`, `hataori hook`, the fake agent,
+// a daemon that a test can kill, and what ends a test's private tmux server.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		os.Exit(host.HookMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -51,6 +51,10 @@ func TestMain(m *testing.M) {
 		case "daemon":
 			watchTestBinary(endHelper)
 			os.Exit(daemon(os.Args[3:]))
+		case tmuxServerRole:
+			if len(os.Args) == 5 {
+				os.Exit(endTmuxServer(os.Args[3], os.Args[4]))
+			}
 		}
 		os.Exit(99)
 	}

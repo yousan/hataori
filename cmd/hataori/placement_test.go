@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -97,5 +98,39 @@ func TestPlacementNeverEnabledLocalAndModeReadFailure(t *testing.T) {
 	st.Close()
 	if err := configurePlacement(ctx, root, cfg, c, r, nil, nil); err == nil {
 		t.Fatal("mode read failure silently disabled protection")
+	}
+}
+
+// Pending work also needs current grants on an implicit local-only instance;
+// placement's early return must not disable the pending-switch caller factory.
+func TestPendingAgentSwitchCallerIsRebuiltWithoutPlacement(t *testing.T) {
+	root, st := placementConfigStore(t)
+	defer st.Close()
+	cfg := &instance.Config{People: people.New(nil, "owner", nil), Drivers: map[string][]byte{"chat": nil}, Scopes: []instance.Scope{{Key: "s", Client: "chat"}}}
+	c := &core.Core{Store: st}
+	r := &runner.Runner{Store: st}
+	if err := configurePlacement(context.Background(), root, cfg, c, r, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c.Placement != nil || c.SwitchCaller == nil {
+		t.Fatal("pending caller factory requires placement mode")
+	}
+	old := control.Caller{From: "chat:person", Principal: "owner", Scopes: []string{"s", "stale"}, May: control.OpStart | control.OpSend}
+	fresh, err := c.SwitchCaller(context.Background(), old, "s", "")
+	if err != nil || len(fresh.Scopes) != 1 || fresh.Scopes[0] != "s" {
+		t.Fatalf("fresh caller: %+v %v", fresh, err)
+	}
+	delete(cfg.Drivers, "chat")
+	if _, err := c.SwitchCaller(context.Background(), old, "s", ""); !errors.Is(err, control.ErrForbidden) {
+		t.Fatalf("removed driver: %v", err)
+	}
+	cfg.Drivers["chat"] = nil
+	cfg.Scopes[0].Client = "elsewhere"
+	if _, err := c.SwitchCaller(context.Background(), old, "s", ""); !errors.Is(err, control.ErrForbidden) {
+		t.Fatalf("removed scope route: %v", err)
+	}
+	old.From = "plugin:revoked"
+	if _, err := c.SwitchCaller(context.Background(), old, "s", ""); !errors.Is(err, control.ErrForbidden) {
+		t.Fatalf("revoked plugin: %v", err)
 	}
 }
