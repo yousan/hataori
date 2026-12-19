@@ -58,6 +58,22 @@ func (r *VersionRefusal) Error() string {
 	return fmt.Sprintf("worker protocol: incompatible versions %s and %s", r.Local, r.Peer)
 }
 
+// DecodeVersionRefusal reads a peer's refusal of our hello. It is accepted only
+// when it names our version as the peer's and both versions are well formed
+// with different majors, so the refuser's version can be shown as is.
+func DecodeVersionRefusal(data []byte, ours string) (*VersionRefusal, error) {
+	var r VersionRefusal
+	if err := decode(data, &r); err != nil {
+		return nil, err
+	}
+	major, _, ok := version(r.Local)
+	pmajor, _, pok := version(r.Peer)
+	if !ok || !pok || r.Peer != ours || major == pmajor || r.Refusal.Code != "incompatible_major" {
+		return nil, refuse("invalid_message", "invalid version refusal")
+	}
+	return &r, nil
+}
+
 // Connection contains only verified binding and negotiated capabilities. It
 // cannot be constructed by decoding a peer's JSON into an exported struct.
 type Connection struct {

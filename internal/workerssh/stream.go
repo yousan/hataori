@@ -135,6 +135,11 @@ func (w *Worker) handshake(ctx context.Context, g *generation) (*Stream, error) 
 		if code == "binding" {
 			return nil, unavailable(Binding)
 		}
+		// The resident refused our major. Its version is the refusal's local
+		// one; only a well-formed incompatible refusal is reported.
+		if refusal, err := workerproto.DecodeVersionRefusal(data, local.Version); err == nil {
+			return nil, &Error{Cause: Protocol, Peer: refusal.Local}
+		}
 		return nil, unavailable(Protocol)
 	}
 	protocol, err := workerproto.Negotiate(w.config.Binding, local, peer)
@@ -142,6 +147,10 @@ func (w *Worker) handshake(ctx context.Context, g *generation) (*Stream, error) 
 		var refusal *workerproto.Refusal
 		if errors.As(err, &refusal) && refusal.Code == "binding" {
 			return nil, unavailable(Binding)
+		}
+		var version *workerproto.VersionRefusal
+		if errors.As(err, &version) {
+			return nil, &Error{Cause: Protocol, Peer: version.Peer}
 		}
 		return nil, unavailable(Protocol)
 	}

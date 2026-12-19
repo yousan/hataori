@@ -77,6 +77,60 @@ endpoint, regular file, unowned or ambiguous socket is never replaced. Shutdown
 removes only the socket inode this resident created and releases its own lock.
 It never signals a host, finishes a turn or answers a hook.
 
+## Verified installation and upgrades
+
+A compatible manual installation, as above, stays supported. `hataori worker
+install` and `hataori worker upgrade` are an optional explicit alternative,
+run by the operator on the worker itself. Neither reaches the network, reads
+`HATAORI_ROOT` or touches the worker root:
+
+```sh
+hataori worker install --prefix "$WORKER_PREFIX" --manifest release.json \
+  --signature release.sig --trust-key release.pub --artifacts ARTIFACT_DIR
+```
+
+`--prefix` is a dedicated private directory, separate from the worker root.
+`release.json` lists `format`, `version`, `worker_protocol` and one
+`{os, arch, sha256, size}` entry per platform; `ARTIFACT_DIR` holds
+`hataori-OS-ARCH` executables. The manifest's exact bytes must verify against
+the raw Ed25519 detached signature and an independently trusted 32-byte public
+key that only the worker user can change. Only this machine's OS and
+architecture is installed (`linux` or `darwin`, `amd64` or `arm64`), after its
+size and checksum match. A wrong platform, checksum, signature or a partial or
+failed copy changes nothing that is selected.
+
+Each release is kept as its own file under `versions/VERSION-SHA256`, never
+overwritten. Selection switches atomically after the new file is complete. An
+upgrade removes no earlier version: running hosts, their waiting hooks and a
+service started from an older file keep using it. Remove an old version
+manually only after no process uses it.
+
+```sh
+hataori worker run-selected --prefix "$WORKER_PREFIX" --root "$WORKER_ROOT" \
+  --main MAIN_INSTALLATION_ID --installation WORKER_INSTALLATION_ID
+```
+
+`run-selected` replaces itself with the selected versioned executable running
+`worker run`, so the resident and every host or hook it starts use that exact
+file. A selection for another platform, or one whose signature or checksum no
+longer verifies, refuses. The launcher does not compare protocol majors: the
+resident it starts negotiates with the main. A service written before an
+upgrade, even to a new major, therefore starts the new selection. To move to an
+upgrade, the operator restarts the resident service; hosts that were already
+running are kept and reattached.
+
+`hataori worker service-template --prefix "$WORKER_PREFIX" --manager
+systemd-user|launch-agent --root ... --main ... --installation ...` prints a
+user service that starts `run-selected`. The manager is never guessed; the
+command only renders text. Installing, enabling and starting the service stay
+manual. Reconnect, readiness and placement never install, upgrade, select or
+start anything on a worker.
+
+A worker running a different worker protocol major is shown away with both
+versions, for example `protocol: worker protocol 2.0 is incompatible with main
+protocol 1.4`. New work is not placed there, and its running hosts are left
+alone; upgrade the older side.
+
 ## User-service examples
 
 These are manual templates; replace identities and executable/root locations
