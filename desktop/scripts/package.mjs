@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyManifest } from '../src/manifest.mjs';
 import { stageDmgSource } from './dmg-source.mjs';
-import { attachedDevice, confirmAttached, detach } from './dmg-detach.mjs';
+import { attachedDevice, confirmAttached } from './dmg-detach.mjs';
+import { detachWithDiagnostics } from './dmg-detach-diagnostics.mjs';
 import { retryHdiutil } from './hdiutil.mjs';
 import { dmgLayout, verifyFinderLayout, writeFinderLayout } from './dmg-layout.mjs';
 
@@ -78,7 +79,9 @@ const mounted = async (image, mode, use) => {
     await confirmAttached(image, attachedDevice(stdout, mountpoint));
     await use();
   } finally {
-    await detach(mountpoint, { image });
+    await detachWithDiagnostics(mountpoint, {
+      image, phase: mode === '-readwrite' ? 'writable-layout' : 'final-readonly',
+    });
   }
 };
 // Finder keeps the window layout in the image's own root, so build a writable
