@@ -47,13 +47,21 @@ var (
 // text, URLs or the message's team field.
 //
 // The input must be exactly one JSON object with no repeated key, and so must
-// bot_profile when present. Each read field, when present, must be a nonempty
+// bot_profile when present; an escaped spelling of a key repeats it. A
+// differently cased spelling of a read key (for example "User" or "ſubtype"),
+// alone or next to the canonical key, is ambiguous and malformed: encoding/json
+// would fold it into the canonical field elsewhere. The whole input must be
+// valid UTF-8 with no unpaired surrogate escape, because encoding/json would
+// silently replace either with U+FFFD. Each read field, when present, must be a nonempty
 // string; null counts as malformed, not absent. A bot_profile whose id or
 // app_id differs from the top-level bot_id or app_id, or whose id appears
 // without a top-level bot_id, is conflicting. Any error returns zero facts.
 func decodeMessageAuthorFields(data []byte) (messageAuthorFields, error) {
+	if !interactionFieldsEncoding(data) {
+		return messageAuthorFields{}, errAuthorFieldsMalformed
+	}
 	fields, ok := decodeAuthTestObject(data)
-	if !ok {
+	if !ok || !wireKeysCanonical(fields, "subtype", "user", "bot_id", "app_id", "bot_profile") {
 		return messageAuthorFields{}, errAuthorFieldsMalformed
 	}
 	var facts messageAuthorFields
@@ -74,7 +82,7 @@ func decodeMessageAuthorFields(data []byte) (messageAuthorFields, error) {
 	}
 	if raw, present := fields["bot_profile"]; present {
 		profile, ok := decodeAuthTestObject(raw)
-		if !ok {
+		if !ok || !wireKeysCanonical(profile, "id", "app_id") {
 			return messageAuthorFields{}, errAuthorFieldsMalformed
 		}
 		facts.BotProfile = true

@@ -68,7 +68,7 @@ after(async () => {
 });
 
 for (const language of ["en", "ja"]) {
-  for (const scenario of ["retention", "dismissal", "identity"]) {
+  for (const scenario of ["retention", "dismissal", "identity", "frames"]) {
     test(`mounted write notice ${scenario} (${language})`, { timeout: 45_000 }, async () => {
       const profile = await mkdtemp(join(tmpdir(), "hataori-write-notice-chrome-"));
       try {

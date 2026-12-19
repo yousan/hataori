@@ -94,10 +94,20 @@ func (a *api) SwitchAgent(ctx context.Context, r control.SwitchAgentRequest) (in
 }
 
 // handoffFacts are what the core knows of thread id's work for its
-// handoff: the branch of a local workspace. A fact it cannot read is left
+// handoff, for a workspace on this machine: what Core.HandoffFacts tells
+// of it, or, when that is nil, its branch. A fact it cannot read is left
 // out; the switch does not depend on it.
 func (c *Core) handoffFacts(ctx context.Context, id control.ThreadID) handoff.Facts {
 	var f handoff.Facts
+	if c.HandoffFacts != nil {
+		t := FallbackThread{ID: id}
+		if err := c.Store.DB.QueryRowContext(ctx, `SELECT scope, coalesce(machine, ''), coalesce(workspace, ''), repo
+			FROM threads WHERE id = ?`, int64(id)).Scan(&t.Scope, &t.Machine, &t.Dir, &t.Repo); err != nil ||
+			t.Machine != store.LocalMachine || t.Dir == "" {
+			return f
+		}
+		return c.HandoffFacts(ctx, t)
+	}
 	if c.Workspaces == nil || c.requireLocalWorkspace(ctx, id) != nil {
 		return f
 	}
