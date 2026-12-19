@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
@@ -66,6 +67,32 @@ func (a *api) requestMarks(ctx context.Context, tx *store.Tx, id control.ThreadI
 		data["outside"] = marks
 	}
 	return err
+}
+
+// proposalMarks reads the marks stored with proposal number of thread
+// asksIn when it was made: its proposal_made event's outside. An approved
+// call gives them to the worker as its input's provenance, so the person's
+// press carries the proposing conversation's mark to the worker (design
+// section 7.1, Text by others). Marks are read from what was stored, not
+// from the proposing conversation now: a later mark there was not what the
+// person approved, and none is ever removed.
+func proposalMarks(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, asksIn control.ThreadID, number int64) ([]control.OutsideText, error) {
+	var raw sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT json_extract(data, '$.outside') FROM events
+		WHERE thread_id = ? AND kind = 'proposal_made' AND json_extract(data, '$.number') = ? ORDER BY pos LIMIT 1`, int64(asksIn), number).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !raw.Valid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("core: proposal %d marks: %w", number, err)
+	}
+	var marks []control.OutsideText
+	if err := json.Unmarshal([]byte(raw.String), &marks); err != nil {
+		return nil, fmt.Errorf("core: proposal %d marks: %w", number, err)
+	}
+	return marks, nil
 }
 
 func (a *api) markSummary(ctx context.Context, t *control.ThreadInfo) error {

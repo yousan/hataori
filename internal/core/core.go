@@ -1913,7 +1913,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key, Text: r.Input.Text, Link: r.Input.Link,
 			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files, Outside: r.Input.Outside}
 		kept := first
-		if waits || held {
+		// cut: the session's first input stands empty while the real one
+		// waits for a place or is held; a placement wait keeps it there.
+		cut := waits || held
+		if cut {
 			first = FirstInput{Dir: dir}
 		}
 		fi, _ := json.Marshal(first)
@@ -1962,8 +1965,24 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 
 		}
-		if _, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside); err != nil {
+		line, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside)
+		if err != nil {
 			return err
+		}
+		if line != "" {
+			// The first input begins with the outside line, as any later
+			// input of a marked conversation does. An input that waits for
+			// a place is a confined thread's, whose launch adds the line of
+			// the marks it has by then.
+			if !cut {
+				first.Context = line + first.Context
+				if fi, err = json.Marshal(first); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input=? WHERE id=?`, string(fi), sessionID); err != nil {
+					return err
+				}
+			}
 		}
 		d := map[string]any{"thread": thread, "session": sessionID, "repo": r.Repo,
 			"principal": string(a.caller.Principal), "model": model, "effort": effort, "kind": string(kind)}
