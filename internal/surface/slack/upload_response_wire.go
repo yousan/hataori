@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 )
 
 // Errors from the upload response readers are fixed sentinels: they never
@@ -80,9 +79,12 @@ type uploadCompletedFileWire struct {
 
 // uploadResponseObject checks recognized members before struct decoding can
 // merge duplicates or accept case aliases. Unknown service metadata stays
-// opaque, but the whole object must be one valid UTF-8 JSON value.
+// opaque, but the whole object must be one valid UTF-8 JSON value with no
+// unpaired surrogate escape anywhere, keys and nested values included:
+// encoding/json would replace those with U+FFFD and could manufacture a file
+// ID, handle or metadata value the service never sent.
 func uploadResponseObject(body []byte, names ...string) (map[string]json.RawMessage, error) {
-	if !utf8.Valid(body) || !json.Valid(body) {
+	if !interactionFieldsEncoding(body) {
 		return nil, errUploadWireMalformed
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))

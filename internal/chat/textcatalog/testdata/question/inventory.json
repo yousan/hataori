@@ -216,7 +216,7 @@
       "path": "internal/chat/show.go",
       "function": "proposalDone",
       "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
-      "source": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, d.Reason)"
+      "source": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, reason)"
     },
     {
       "id": "question.outside.notice",

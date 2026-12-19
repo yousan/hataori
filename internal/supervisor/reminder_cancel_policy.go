@@ -18,13 +18,17 @@ type reminderCancelCaller struct {
 
 // reminderCancelSnapshot is an explicit current snapshot, not a store lookup.
 // LegacyScopeOwned must identify a known legacy scope-owned record; a missing
-// owner alone does not establish that fact. PendingWake is true for any assigned
-// wake, including a held or not-yet-delivered wake. Unknown state stays ineligible.
+// owner alone does not establish that fact. OwnerHandedOver must identify that
+// the owning conversation is closed, failed or gone, so that the own thread's
+// reader gives the reminder (ownsReminder); it is never inferred from a
+// caller's claim. PendingWake is true for any assigned wake, including a held
+// or not-yet-delivered wake. Unknown state stays ineligible.
 type reminderCancelSnapshot struct {
 	Reminder         Reminder
 	Scope            string
 	OwnerThread      control.ThreadID
 	LegacyScopeOwned bool
+	OwnerHandedOver  bool
 	State            string
 	PendingWake      bool
 }
@@ -39,8 +43,8 @@ type reminderCancelEligibility struct {
 // All refusals are indistinguishable, including missing and foreign reminders.
 var errReminderCancelIneligible = errors.New("remind: reminder is not eligible for cancellation")
 
-// assessReminderCancellation is intentionally unwired and performs no reads or
-// writes. Its caller must authenticate and resolve facts before calling it.
+// assessReminderCancellation performs no reads or writes. Its caller
+// (Reminders.cancel) must authenticate and resolve facts before calling it.
 // An eventual cancellation must atomically recheck scope, ownership, state and
 // wake assignment with the update; this result cannot authorize a later write.
 func assessReminderCancellation(caller reminderCancelCaller, number int64, current *reminderCancelSnapshot) (reminderCancelEligibility, error) {
@@ -63,8 +67,15 @@ func assessReminderCancellation(caller reminderCancelCaller, number int64, curre
 		if current.OwnerThread != 0 || caller.Kind != control.KindSupervisor || caller.CurrentOwnThread != caller.Thread {
 			return refused()
 		}
-	} else if current.OwnerThread <= 0 || current.OwnerThread != caller.Thread {
+	} else if current.OwnerThread <= 0 {
 		return refused()
+	} else if current.OwnerThread != caller.Thread {
+		// A closed, failed or gone conversation's reminder wakes the own
+		// thread, which lists it with its note: the current own thread may
+		// cancel it, and nobody else.
+		if !current.OwnerHandedOver || caller.Kind != control.KindSupervisor || caller.CurrentOwnThread != caller.Thread {
+			return refused()
+		}
 	}
 	return reminderCancelEligibility{Number: number}, nil
 }

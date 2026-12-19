@@ -38,11 +38,15 @@ import (
 // person's keys and pastes, written in order, {"resize": {"cols", "rows"}},
 // the size of the page's pane in cells, and {"end": true}. A size outside
 // MinCols×MinRows to MaxCols×MaxRows is answered with an error and changes
-// nothing. When the attachment ends the server sends {"ended": "<reason>"}
-// and closes: "ended" (the page asked), "idle" (no key for the idle
-// period), "session ended" (the dashboard session expired), "agent ended"
-// (the session's host ended the attachment, as when the agent ends) or
-// "stopping" (the daemon stops).
+// nothing. A request that fails is answered with {"error": "<text>",
+// "failed": "<request>"} and the attachment goes on: "failed" is "keys" when
+// the keys could not be written, and "resize" when a size is out of bounds
+// or the terminal could not be resized. A message that is not one of the
+// attachment's is answered with an error alone. When the attachment ends
+// the server sends {"ended": "<reason>"} and closes: "ended" (the page
+// asked), "idle" (no key for the idle period), "session ended" (the
+// dashboard session expired), "agent ended" (the session's host ended the
+// attachment, as when the agent ends) or "stopping" (the daemon stops).
 // A refusal of the start sends {"refused": "<reason>"} and closes with it.
 // Closing the WebSocket ends the attachment at once.
 //
@@ -107,6 +111,7 @@ type attachOut struct {
 		Idle int64 `json:"idle"` // seconds
 	} `json:"attached,omitempty"`
 	Error   string `json:"error,omitempty"`
+	Failed  string `json:"failed,omitempty"` // the request Error answers: "keys" or "resize"
 	Ended   string `json:"ended,omitempty"`
 	Refused string `json:"refused,omitempty"`
 }
@@ -274,7 +279,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 			}
 			if z := m.Resize; z != nil {
 				if z.Cols < MinCols || z.Cols > MaxCols || z.Rows < MinRows || z.Rows > MaxRows {
-					c.send(attachOut{Error: fmt.Sprintf("a terminal of %dx%d is not given: it must be from %dx%d to %dx%d", z.Cols, z.Rows, MinCols, MinRows, MaxCols, MaxRows)})
+					c.send(attachOut{Error: fmt.Sprintf("a terminal of %dx%d is not given: it must be from %dx%d to %dx%d", z.Cols, z.Rows, MinCols, MinRows, MaxCols, MaxRows), Failed: "resize"})
 					continue
 				}
 				writing.Lock()
@@ -285,7 +290,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 				err = term.Resize(z.Cols, z.Rows)
 				writing.Unlock()
 				if err != nil {
-					c.send(attachOut{Error: "the terminal could not be resized"})
+					c.send(attachOut{Error: "the terminal could not be resized", Failed: "resize"})
 					continue
 				}
 				resized.Store(&attachSize{z.Cols, z.Rows})
@@ -305,7 +310,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 			}
 			writing.Unlock()
 			if err != nil {
-				c.send(attachOut{Error: "the keys could not be written to the terminal"})
+				c.send(attachOut{Error: "the keys could not be written to the terminal", Failed: "keys"})
 			}
 		}
 	}()

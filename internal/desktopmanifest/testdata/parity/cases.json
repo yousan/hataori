@@ -430,6 +430,30 @@
    "why": "version with a prefix"
   },
   {
+   "input": "version-dev-39-hex.manifest",
+   "why": "dev suffix of 39 hex digits"
+  },
+  {
+   "input": "version-dev-41-hex.manifest",
+   "why": "dev suffix of 41 hex digits"
+  },
+  {
+   "input": "version-dev-uppercase.manifest",
+   "why": "dev suffix with uppercase hex"
+  },
+  {
+   "input": "version-beta.manifest",
+   "why": "version with a -beta suffix"
+  },
+  {
+   "input": "version-build.manifest",
+   "why": "version with +build metadata"
+  },
+  {
+   "input": "version-trailing-newline.manifest",
+   "why": "newline at the end of the version string"
+  },
+  {
    "input": "commit-uppercase.manifest",
    "why": "uppercase commit"
   },
