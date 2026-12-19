@@ -490,7 +490,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if line := store.OutsideLine(d.Outside); line != "" {
 			reason = line + "\n" + reason
 		}
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {
@@ -505,7 +505,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
