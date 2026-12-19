@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: b1e040c0cbe8e1ff746d531334ccac2cb17b7155
+          ref: 1f8e33d841b08a06d6782b8b72101973087cb202
           path: desktop-companion
           fetch-depth: 0
           persist-credentials: false
@@ -95,7 +95,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: b1e040c0cbe8e1ff746d531334ccac2cb17b7155
+          ref: 1f8e33d841b08a06d6782b8b72101973087cb202
           path: desktop-companion
           fetch-depth: 0
           persist-credentials: false
