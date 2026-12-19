@@ -18,6 +18,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/workerproto"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 type Configuration struct {
@@ -46,6 +47,8 @@ type Options struct {
 	checkpoint            func(string) error
 	repositoryEnvironment func() []string      // isolated fixture environment; nil uses worker-local environment
 	syncUploadedFile      func(*os.File) error // test-only fsync fault injection
+	// maker, when set by a test, adjusts every workspace.Maker the resident uses.
+	maker func(workspace.Maker) workspace.Maker
 }
 
 type runRecord struct {
@@ -121,9 +124,10 @@ type Resident struct {
 	socketInfo      os.FileInfo
 	connections     map[net.Conn]bool
 	workspaceConfig WorkspaceConfig
-	idle            *sync.Cond      // signalled when a slow operation ends
-	busy            map[string]bool // targetKey of each run a slow operation holds
-	inflight        int             // slow operations running without mu
+	idle            *sync.Cond         // signalled when a slow operation ends
+	busy            map[string]bool    // targetKey of each run a slow operation holds
+	inflight        int                // slow operations running without mu
+	stopPass        context.CancelFunc // ends Serve's base retirement pass
 }
 
 func Open(path string, expected workerproto.Binding, options Options) (_ *Resident, err error) {
@@ -486,6 +490,11 @@ func (r *Resident) Close() error {
 	}
 	r.closed = true
 	r.ready = false
+	if r.stopPass != nil {
+		// A removal proof the pass is running ends now. A purge it is
+		// running cannot be cancelled, and Close waits for it below.
+		r.stopPass()
+	}
 	if r.listener != nil {
 		r.listener.Close()
 	}

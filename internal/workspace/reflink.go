@@ -40,6 +40,15 @@ func (m Maker) canReflink(stage string) bool {
 	return probe.(func() bool)()
 }
 
+// ForceReflink returns m with the reflink probe answering yes and copy used in
+// place of the file system's clone, so tests in other packages reach checkout
+// bases on any file system. Production code never calls it.
+func (m Maker) ForceReflink(copy func(dst, src string, mode os.FileMode) error) Maker {
+	m.reflinkProbe = func(string) bool { return true }
+	m.reflinkCopy = copy
+	return m
+}
+
 func probeReflink(stage string) bool {
 	dir, err := os.MkdirTemp(stage, "reflink-probe-")
 	if err != nil {
