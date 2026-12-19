@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
@@ -65,7 +66,7 @@ func TestHistoricalQuestionReplyKeepsDefaultFollowUp(t *testing.T) {
 					}
 					apply(agent.Event{Seq: 5, Kind: agent.SessionEnded, Reason: agent.BlockedAtStart})
 				}
-				in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "later"}, Author: fake.Person(owner), Text: "one more thing", ReplyTo: &q}
+				in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "later"}, Author: fake.Person(owner), Text: "one more thing", ReplyTo: &q}
 				in.Call = place == "existing" || place == "failed"
 				before := len(f.runner.handed())
 				for i := 0; i < 2; i++ {
@@ -157,7 +158,7 @@ func TestHistoricalQuestionReplyAloneDoesNotBypassMention(t *testing.T) {
 	if err := f.core.Machine.Apply(t.Context(), l.Session, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 3, Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}}}); err != nil {
 		t.Fatal(err)
 	}
-	in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "plain-old-reply"}, Author: fake.Person(owner), Text: "not a call", ReplyTo: &q}
+	in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "plain-old-reply"}, Author: fake.Person(owner), Text: "not a call", ReplyTo: &q}
 	if err := f.fe.handle(in); err != nil {
 		t.Fatal(err)
 	}

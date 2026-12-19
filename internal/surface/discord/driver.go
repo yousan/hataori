@@ -68,6 +68,7 @@ type Driver struct {
 	botID      snowflake.ID
 	token      string
 	client     rest.Client
+	restURL    string
 	identity   *identity // in front of client (identity.go)
 	gatewayURL string
 	log        *slog.Logger
@@ -140,6 +141,7 @@ func newDriver(botID snowflake.ID, token, restURL, gatewayURL string, log *slog.
 		botID:      botID,
 		token:      token,
 		client:     client,
+		restURL:    restURL,
 		identity:   who,
 		gatewayURL: gatewayURL,
 		log:        log,
@@ -389,6 +391,7 @@ func isThread(t int) bool { return t == 10 || t == 11 || t == 12 }
 
 // wireChannel is the part of a channel the driver reads.
 type wireChannel struct {
+	OwnerID  snowflake.ID `json:"owner_id"`
 	ID       snowflake.ID `json:"id"`
 	Type     int          `json:"type"`
 	ParentID snowflake.ID `json:"parent_id"`

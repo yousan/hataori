@@ -29,6 +29,7 @@ func (r *chatRoot) opened(conv surface.Conversation) int {
 // the same messages; each starts threads only in its own scopes, and
 // clones only under its own root.
 func TestTwoInstancesIgnoreEachOthersScopes(t *testing.T) {
+	t.Parallel()
 	scope := func(key string) func(map[string]any) {
 		return func(cfg map[string]any) {
 			cfg["scopes"] = []map[string]any{{"key": key, "client": fakeSurface, "enabled": true, "posters": []string{e2eHook}}}
@@ -83,6 +84,7 @@ func TestTwoInstancesIgnoreEachOthersScopes(t *testing.T) {
 // A trigger from an author who is not allowed, from a bot account, and in
 // a scope that is not enabled each start nothing and write one log line.
 func TestRefusedTriggersStartNothingAndLogOneLine(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"] = append(cfg["scopes"].([]map[string]any), map[string]any{"key": "c2", "client": fakeSurface, "enabled": false})
 	})
@@ -107,12 +109,13 @@ func TestRefusedTriggersStartNothingAndLogOneLine(t *testing.T) {
 // `hataori thread <key>` finds a thread hataori started, and tells that a
 // thread of the chat service that hataori did not start is not one.
 func TestThreadCommandTellsAHataoriThread(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" reply hi")
 	r.posted(t, th, "hi")
-	ordinary, _ := r.driver.OpenThread(nil, c1, "a thread of people")
+	ordinary, _, _ := r.driver.OpenThread(nil, c1, "a thread of people")
 	n := numberOf(t, r.root, th)
 	if code, out, _ := cli(t, "thread", "--root", r.root, n); n == "" || code != 0 || !strings.Contains(out, `"thread":"`+th.Thread+`"`) || !strings.Contains(out, `"state":`) {
 		t.Fatalf("thread %s: exit %d, %s", n, code, out)
@@ -126,6 +129,7 @@ func TestThreadCommandTellsAHataoriThread(t *testing.T) {
 // message in a running thread never reaches the agent: no input event, no
 // reply, while the same message from one of the scope's people does.
 func TestGuestInputDoesNotReachTheAgent(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -158,6 +162,7 @@ func TestGuestInputDoesNotReachTheAgent(t *testing.T) {
 // their order on the second surface starts a thread and is answered. The
 // owner's id from the first service is a guest on the second one.
 func TestAllowedPersonOnASecondSurface(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)

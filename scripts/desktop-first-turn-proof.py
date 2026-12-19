@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
 
-DESKTOP = "9bd7db3289e213ebe300c7774ca8b0758739f42d"
+# Reviewed desktop integration on main, including conversation provenance.
+DESKTOP = "b1e040c0cbe8e1ff746d531334ccac2cb17b7155"
 MAIN = "3dde8ec77e8b3a5cc2fec9a7b750c4dfc0a06df1"
 TIMEOUT = "22d8cfcc86c73b00e74c80c7631b0e4499f7140a"
 RUNNER = "internal/runner/runner.go"
@@ -17,6 +19,23 @@ RUNNER = "internal/runner/runner.go"
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+# Reproduce only the original early-return defect. Later startup prerequisites
+# (including commit-error bookkeeping and bounded-read guards) must stay intact.
+DEFERRED_START_CHECK = (
+    b"\t// Read, replay and transaction failures must not bypass the existing\n"
+    b"\t// startup deadline. The check still refuses unchecked/catching-up runs.\n"
+    b"\tdefer r.checkStart(lv)\n")
+NORMAL_START_ANCHOR = b"\tr.checkStale(lv, len(b.events) > 0)\n"
+
+
+def startup_baseline(fixed):
+    for anchor in [DEFERRED_START_CHECK, NORMAL_START_ANCHOR]:
+        if fixed.count(anchor) != 1:
+            raise ValueError("startup check anchor changed or ambiguous")
+    return fixed.replace(DEFERRED_START_CHECK, b"", 1).replace(
+        NORMAL_START_ANCHOR, b"\tr.checkStart(lv)\n" + NORMAL_START_ANCHOR, 1)
 
 
 def compose(candidate, companion, output, head):
@@ -28,9 +47,17 @@ def compose(candidate, companion, output, head):
 
     def git(*args, data=None, index=None, repo=candidate):
         extra = {"GIT_INDEX_FILE": str(index)} if index else {}
-        return subprocess.run(["git", "-C", str(repo), *args], input=data,
-                              env=env | extra, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, check=True, timeout=60).stdout
+        command = ["git", "-C", str(repo), *args]
+        try:
+            return subprocess.run(command, input=data, env=env | extra,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=60).stdout
+        except subprocess.CalledProcessError as exc:
+            print("Git command failed: " + shlex.join(command), file=sys.stderr)
+            for label, stream in [("stdout", exc.stdout), ("stderr", exc.stderr)]:
+                print(label + ":", file=sys.stderr)
+                print((stream or b"").decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
 
     for repo, expected in [(candidate, head), (companion, DESKTOP)]:
         if git("rev-parse", "HEAD", repo=repo).decode().strip() != expected:
@@ -45,13 +72,18 @@ def compose(candidate, companion, output, head):
     if not re.fullmatch(r"[0-9a-f]{40}", tree):
         raise ValueError("conflicted or unexpected composition")
 
-    patch = git("diff", TIMEOUT + "^1", TIMEOUT, "--", RUNNER)
-    if not patch or git("diff", "--name-only", TIMEOUT + "^1", TIMEOUT, "--", RUNNER).decode().splitlines() != [RUNNER]:
+    historical_patch = git("diff", TIMEOUT + "^1", TIMEOUT, "--", RUNNER)
+    if not historical_patch or git("diff", "--name-only", TIMEOUT + "^1", TIMEOUT, "--", RUNNER).decode().splitlines() != [RUNNER]:
         raise ValueError("startup diagnostic patch identity changed")
+    fixed_runner = git("show", tree + ":" + RUNNER)
+    baseline_runner = startup_baseline(fixed_runner)
     index = output / "baseline.index"
     git("read-tree", tree, index=index)
-    git("apply", "--cached", "--reverse", "-", data=patch, index=index)
+    blob = git("hash-object", "-w", "--stdin", data=baseline_runner).decode().strip()
+    git("update-index", "--cacheinfo", "100644," + blob + "," + RUNNER, index=index)
     baseline = git("write-tree", index=index).decode().strip()
+    # Hash the actual narrow control patch, not the entire historical change.
+    patch = git("diff", baseline, tree, "--", RUNNER)
     if git("diff-tree", "--no-commit-id", "--name-only", "-r", tree, baseline).decode().splitlines() != [RUNNER]:
         raise ValueError("negative control changed another path")
 
@@ -98,6 +130,7 @@ def compose(candidate, companion, output, head):
     files = {str(p.relative_to(source)): digest(p.read_bytes()) for p in sorted(source.rglob("*")) if p.is_file()}
     manifest = {"candidate": head, "main_prerequisite": MAIN, "desktop_companion": DESKTOP,
                 "tree": tree, "baseline_tree": baseline, "negative_patch_commit": TIMEOUT,
+                "negative_control": "startup-check-normal-path",
                 "negative_patch_sha256": digest(patch), "baseline_runner_sha256": digest(baseline_file.read_bytes()),
                 "source_sha256": files, "archive_sha256": digest(archive),
                 "preserved_authority_sha256": preserved,

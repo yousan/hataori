@@ -1,0 +1,17 @@
+.plugin-dashboard { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.plugin-dashboard h1 { font-size: 18px; margin: 0 0 12px; }
+.plugin-controls { display: flex; gap: 16px; flex-wrap: wrap; }
+.plugin-controls label { display: flex; align-items: center; gap: 6px; }
+.plugin-controls select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px; max-width: 240px; }
+.plugin-chart { margin: 16px 0; border: 1px solid var(--line); padding: 12px; border-radius: 4px; }
+.plugin-chart svg { width: 100%; max-height: 260px; }
+.plugin-chart polyline { stroke: var(--accent); stroke-width: 2; }
+.plugin-chart circle { fill: var(--accent); }
+.plugin-chart text { fill: var(--fg); font-size: 10px; }
+.plugin-time { color: var(--muted); font-size: 12px; }
+.plugin-chart table { width: 100%; text-align: start; border-collapse: collapse; }
+.plugin-chart th, .plugin-chart td { padding: 4px; border-bottom: 1px solid var(--line); }
+/* Only view-capable navigation needs overflow; the absent-view bar is unchanged. */
+.application-nav:has([data-plugin-tab]) { overflow-x: auto; }
+.application-nav [data-plugin-tab] { flex-shrink: 0; }
+@media (max-width: 720px) { .plugin-dashboard { padding: 8px; } .plugin-chart { padding: 6px; } }

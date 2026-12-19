@@ -57,6 +57,36 @@ func localAddress(path string) string {
 	return "local:" + filepath.Clean(path)
 }
 
+// lockMirrorKey takes the exclusive lock that serializes work on one mirror,
+// waiting until ctx ends. The state directory must exist.
+func lockMirrorKey(ctx context.Context, state, key string) (*os.File, error) {
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(state, key+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			lock.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			lock.Close()
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func unlockMirror(lock *os.File) { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }
+
 // mirror returns a source and a function that releases its lock.
 func (m Maker) mirror(ctx context.Context, repo string) (string, func()) {
 	fallback := func() (string, func()) { return repo, func() {} }
@@ -71,28 +101,17 @@ func (m Maker) mirror(ctx context.Context, repo string) (string, func()) {
 	if os.MkdirAll(state, 0o700) != nil {
 		return fallback()
 	}
-	lock, err := os.OpenFile(filepath.Join(state, key+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := lockMirrorKey(bounded, state, key)
 	if err != nil {
 		return fallback()
 	}
-	for {
-		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			lock.Close()
-			return fallback()
-		}
-		select {
-		case <-bounded.Done():
-			lock.Close()
-			return fallback()
-		case <-time.After(10 * time.Millisecond):
-		}
+	unlock := func() { unlockMirror(lock) }
+	mirrors := filepath.Join(m.Root, "mirrors")
+	mirror, err := selectedMirrorPath(state, mirrors, key)
+	if err != nil {
+		unlock()
+		return fallback()
 	}
-	unlock := func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }
-	mirror := filepath.Join(m.Root, "mirrors", key+".git")
 	run := func(args ...string) error {
 		cmd := gitCommand(bounded, args...)
 		cmd.Env = m.gitEnv()
@@ -112,7 +131,18 @@ func (m Maker) mirror(ctx context.Context, repo string) (string, func()) {
 			}
 		}
 	} else if usable() {
-		mirrorRepo{dir: mirror, env: m.gitEnv(), lock: lock}.update(bounded, repo)
+		// A lock can belong to a live manual Git that never took our flock.
+		// Recover elsewhere; never remove its lock or move its directory.
+		locked, err := mirrorLocked(bounded, mirror)
+		if err == nil && !locked {
+			mirrorRepo{dir: mirror, env: m.gitEnv(), lock: lock}.update(bounded, repo)
+			locked, err = mirrorLocked(bounded, mirror) // an update killed at its deadline
+		}
+		if err == nil && locked {
+			if next, err := m.recoverMirror(bounded, repo, state, mirrors, key, lock); err == nil {
+				mirror = next
+			}
+		}
 	}
 	// The fetch deadline may have expired. Inspect locally using the caller's context.
 	cmd := gitCommand(ctx, "--git-dir", mirror, "rev-parse", "--is-bare-repository")

@@ -3,13 +3,18 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
 func TestOutputBoundaryMigrationPreservesExistingLinks(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")
-	st, err := open(ctx, path, migrations[:len(migrations)-1])
+	boundary := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "links.output_after" })
+	if boundary < 0 {
+		t.Fatal("output boundary migration is not registered")
+	}
+	st, err := open(ctx, path, migrations[:boundary])
 	if err != nil {
 		t.Fatal(err)
 	}

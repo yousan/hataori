@@ -40,7 +40,7 @@ func mcpMain(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return exitUsage
 	}
 	m := &supervisor.MCP{
-		Dial:      func() (control.API, error) { return wire.DialToken(*root, token) },
+		Dial:      func() (control.API, error) { return wire.DialTokenWait(ctx, *root, token, 30*time.Second) },
 		Scope:     *scope,
 		OutputMax: *max,
 		Version:   version.String(),

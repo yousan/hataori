@@ -1,0 +1,14 @@
+{
+  "sequence": 7,
+  "elapsed_seconds": 1.952704,
+  "source": "ui-ready",
+  "clock": {
+    "monotonic_ns": 511406938509936,
+    "unix_ns": 1000000002076864110,
+    "read_span_ns": 2474,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "wait_click_seconds": 60.0,
+  "observe_seconds": 12
+}

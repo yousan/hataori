@@ -1,0 +1,44 @@
+{
+ "body": {
+  "accent_color": null,
+  "avatar": null,
+  "avatar_decoration_data": null,
+  "banner": null,
+  "banner_color": null,
+  "bio": "",
+  "bot": true,
+  "clan": null,
+  "collectibles": null,
+  "discriminator": "0000",
+  "display_name_styles": null,
+  "email": null,
+  "flags": 0,
+  "global_name": null,
+  "id": "1000000000000000002",
+  "locale": "en-US",
+  "mfa_enabled": true,
+  "premium_type": 0,
+  "primary_guild": null,
+  "public_flags": 0,
+  "username": "name-2",
+  "verified": true
+ },
+ "date": "2026-12-02T09:03:33Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000006",
+  "x-ratelimit-limit": "1000",
+  "x-ratelimit-remaining": "999",
+  "x-ratelimit-reset": "1796202213.005",
+  "x-ratelimit-reset-after": "0.001"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/users/@me"
+ },
+ "source": "rest",
+ "status": 200
+}

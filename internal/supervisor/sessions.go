@@ -42,8 +42,8 @@ const StartKey = "hataori-supervisor"
 // FirstInput is the first message of a supervisor's thread. Its first line
 // is the thread's title.
 const FirstInput = "Supervisor of this channel\n" +
-	"You are this channel's supervisor. Read your notes in notes/, your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, " +
-	"those that are there, and what is in docs/. " +
+	"You are this channel's supervisor. Read your index note " + NotesIndex + ", and the notes it names when you need them, not all of notes/; " +
+	"your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, those that are there; and what is in docs/. " +
 	"Then reply with one line saying you are ready, in the language your files or your instructions ask for."
 
 // DefaultEffort is the effort of a supervisor whose config names none.
@@ -66,14 +66,20 @@ type Tokens interface {
 
 // Scope is a scope's supervisor, as the config names it.
 type Scope struct {
-	Agent        string // the selected adapter; the instance default when empty
-	Model        string // the model; when empty, what the selected agent's model order gives a thread of the scope
-	Effort       string // the effort; DefaultEffort when empty
-	Instructions string // the config's instructions, last in the config's layer (ConfigLayer)
-	Repos        []Repo // the only repositories its Start may clone; none: it starts nothing
+	Agent        string                       // the selected adapter; the instance default when empty
+	Model        string                       // the model; when empty, what the selected agent's model order gives a thread of the scope
+	Effort       string                       // the effort; DefaultEffort when empty
+	Fallback     *instance.SupervisorFallback // explicit alternative for its own thread
+	Instructions string                       // the config's instructions, last in the config's layer (ConfigLayer)
+	Repos        []Repo                       // the only repositories its Start may clone; none: it starts nothing
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
 	// independently of Agent, before assembling instructions/config digests.
 	WorkerResearch ResearchCapability
+	// WorkerAgent is the agent a thread it starts runs when its start names
+	// none, and WorkerAgents every agent a start may name (core's
+	// WorkerAgents); derived like WorkerResearch.
+	WorkerAgent  string
+	WorkerAgents []string
 	// Autonomy is Watch, Propose or Act: what its token's connection may
 	// do on its own (Caller). It is read when the token is bound, at each
 	// launch and after a restart.
@@ -83,7 +89,11 @@ type Scope struct {
 	Trusted []string
 	// Limits are its budget, as the config's layer of its instructions
 	// states them; the Budget enforces them.
-	Limits Limits
+	Limits          Limits
+	QuietHoursShare *float64
+	// WindowPolicy is its provider window pace (#1813), as the config's
+	// layer states it; the Budget's Window enforces it.
+	WindowPolicy WindowPolicy
 	// RemindersMax is the most open reminders of the scope (#649), as the
 	// config's layer states it; its Reminders enforce it.
 	RemindersMax int
@@ -108,12 +118,16 @@ type Scope struct {
 // inside the daemon: to the core the threads are ordinary threads started
 // confined, and the token's connection an ordinary limited Caller.
 type Sessions struct {
-	Core    *core.Core
-	Tokens  Tokens
-	Root    string            // the instance root, for `hataori mcp --root`
-	Hataori string            // the hataori binary that runs `hataori mcp`
-	Scopes  map[string]Scope  // the scopes that name a supervisor, by key
-	Owner   control.Principal // whose Start makes the threads: the instance's owner
+	// hostSource replaces OS reads in tests; production binds the local host.
+	hostSource *hostStatusSource
+
+	Adapters map[string]agent.Adapter // loaded adapters, for local confinement and account facts
+	Core     *core.Core
+	Tokens   Tokens
+	Root     string            // the instance root, for `hataori mcp --root`
+	Hataori  string            // the hataori binary that runs `hataori mcp`
+	Scopes   map[string]Scope  // the scopes that name a supervisor, by key
+	Owner    control.Principal // whose Start makes the threads: the instance's owner
 	// Budgets are the scopes' budgets, by key: a scope's sends and starts
 	// are counted, and refused over budget, on its token's connection.
 	Budgets map[string]*Budget
@@ -132,7 +146,12 @@ type Sessions struct {
 	// Build is the running daemon's build, for the deployed read;
 	// version.ReadBuild when nil.
 	Build func() version.Build
-	Log   *slog.Logger
+	// Tell tells the instance's owner text, once for key, also across
+	// restarts (the chat front ends' TellOwner): that a live supervisor
+	// thread runs another agent than the config names (StartOne). Nil
+	// tells nobody; the mismatch is still logged.
+	Tell func(ctx context.Context, key, text string) error
+	Log  *slog.Logger
 
 	mu     sync.Mutex
 	issued map[control.ThreadID]issued // by thread: the token of its newest session
@@ -244,7 +263,6 @@ func (s *Sessions) CopyDocs(ctx context.Context, scope string, thread control.Th
 // thread's newest session, which Unconfine revokes once the session is
 // closed, is the only one of the thread that is bound.
 func (s *Sessions) bind(ctx context.Context, session int64, thread control.ThreadID, scope, stateDir string, issue bool) (string, error) {
-	api := s.API(scope, thread)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Read with the lock held: a session closed after this is unbound by
@@ -256,6 +274,16 @@ func (s *Sessions) bind(ctx context.Context, session int64, thread control.Threa
 	if state == control.Closed || state == control.Removed {
 		return "", fmt.Errorf("supervisor: session %d of thread %d is %s", session, int64(thread), state)
 	}
+	if issue {
+		if _, err := s.Core.Store.DB.ExecContext(ctx, `UPDATE sessions SET tool_key = outside_key WHERE id = ?`, session); err != nil {
+			return "", err
+		}
+	}
+	var key string
+	if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT tool_key FROM sessions WHERE id = ?`, session).Scan(&key); err != nil {
+		return "", err
+	}
+	api := s.apiOf(scope, thread, s.Scopes[scope].Autonomy, &key)
 	old, had := s.issued[thread]
 	if had && old.session > session {
 		return "", fmt.Errorf("supervisor: session %d of thread %d: a newer one, %d, has the thread's token", session, int64(thread), old.session)
@@ -320,9 +348,23 @@ func (s *Sessions) API(scope string, thread control.ThreadID) control.API {
 
 // APIOf is API with autonomy instead of the scope's.
 func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string) control.API {
-	api := s.Core.As(Caller(scope, thread, autonomy))
+	return s.apiOf(scope, thread, autonomy, nil)
+}
+
+func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string, key *string) control.API {
+	caller := Caller(scope, thread, autonomy)
+	caller.ConversationKey = key
+	sends := s.Scopes[scope].Limits.Sends
+	if sends == 0 {
+		sends = instance.DefaultSendsPerHour
+	}
+	caller.OutsideSends = sends / 2
+	if caller.OutsideSends == 0 {
+		caller.OutsideSends = -1
+	}
+	api := s.Core.As(caller)
 	if m := s.Reminders[scope]; m != nil {
-		api = m.API(api)
+		api = &reminding{API: api, m: m, origin: reminderOrigin{thread: thread, key: key, limit: caller.OutsideSends}}
 	}
 	if b := s.Budgets[scope]; b != nil {
 		api = b.API(api)
@@ -330,13 +372,21 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 	api = Repos(api, scope, s.Scopes[scope].Repos, s.Log)
 	api = &asking{API: api, core: s.Core, scope: scope, thread: thread, keys: &s.starts, log: s.Log}
 	api = Reads(api, scope, s.Scopes[scope].Repos, s.Forges, s.Scopes[scope].Trusted, s.Build, s.Log)
+	if s.Files != nil {
+		f := s.Files.API(api, scope, thread, s.Scopes[scope].Autonomy).(*filing)
+		f.key = key
+		api = f
+	}
+	// Outside the file tools, whose own thread reads give nobody text.
+	api = &reading{API: api, store: s.Core.Store, reader: thread, key: key}
 	if autonomy == Watch {
 		api = &watching{API: api, scope: scope, log: s.Log}
 	}
-	if s.Files != nil {
-		api = s.Files.API(api, scope, thread)
+	if _, ok := s.Scopes[scope]; !ok {
+		return api
 	}
-	return api
+	return &hostStatusAPI{API: api, scope: scope, thread: thread,
+		root: s.Root, source: s.hostSource, store: s.Core.Store}
 }
 
 // writeToken writes token to file, readable by this user only, and syncs it.
@@ -480,6 +530,7 @@ func (s *Sessions) StartOne(ctx context.Context, scope string) (control.ThreadID
 			s.Log.Warn("the supervisor's thread failed; close it, and the next start of the daemon opens a new one",
 				"scope", scope, "thread", int64(last))
 		}
+		s.checkAgent(ctx, scope, last)
 		return last, nil
 	case last != 0:
 		key = fmt.Sprintf("%s-after-%d", StartKey, last)
@@ -548,5 +599,14 @@ func (s *Sessions) DeferredPolicy(scope string, thread control.ThreadID) (contro
 	for _, r := range sc.Repos {
 		repos = append(repos, r.Address)
 	}
-	return Caller(scope, thread, sc.Autonomy), repos, nil
+	caller := Caller(scope, thread, sc.Autonomy)
+	sends := sc.Limits.Sends
+	if sends == 0 {
+		sends = instance.DefaultSendsPerHour
+	}
+	caller.OutsideSends = sends / 2
+	if caller.OutsideSends == 0 {
+		caller.OutsideSends = -1
+	}
+	return caller, repos, nil
 }

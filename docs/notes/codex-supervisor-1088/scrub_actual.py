@@ -40,9 +40,17 @@ def main():
     methods = {"thread/started", "turn/started", "turn/completed", "item/started",
                "item/completed", "mcpServer/startupStatus/updated", "error"}
     events = []
+    handshakes = []
     ack = None
     for line in (raw / "adapter-events.raw.jsonl").read_text().splitlines():
         row = json.loads(line)
+        result = row.get("result", {})
+        if row.get("id") == 2 and isinstance(result, dict) and isinstance(result.get("thread"), dict):
+            # Keep actual start/resume selection without hydrated history,
+            # instructions, account fields or encrypted response content.
+            selected = {k: result[k] for k in ("model", "reasoningEffort") if k in result}
+            selected["thread"] = {"id": result["thread"]["id"]}
+            handshakes.append(scrub({"id": row["id"], "result": selected}))
         if row.get("id") == 4 and row.get("result") == {}:
             ack = row
         if row.get("method") not in methods and not ("id" in row and row.get("result") == {}):
@@ -54,6 +62,11 @@ def main():
         raise SystemExit("No actual initial instruction-injection acknowledgement")
     (out / "instruction-ack.json").write_text(json.dumps(scrub(ack))+"\n")
     (out / "adapter-events.jsonl").write_text("".join(json.dumps(row)+"\n" for row in events))
+    (out / "handshake-responses.jsonl").write_text("".join(json.dumps(row)+"\n" for row in handshakes))
+    for name in ("model-contexts.jsonl", "outcome.json"):
+        if (raw / name).exists():
+            rows = [json.loads(line) for line in (raw/name).read_text().splitlines()] if name.endswith("jsonl") else [json.loads((raw/name).read_text())]
+            (out/name).write_text("".join(json.dumps(scrub(row))+"\n" for row in rows))
 
     records = []
     for line in (raw / "response-items.raw.jsonl").read_text().splitlines():

@@ -1,0 +1,44 @@
+{
+  "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+  "file": "internal/chat/login.go",
+  "entries": [
+    {"id": "login.outage.logged_out", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "fmt.Fprintf(&b, \"%s on %s is logged out.\\n\", o.agent, f.Instance)"}]},
+    {"id": "login.outage.config_dir", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "fmt.Fprintf(&b, \"Its configuration directory:\\n%s\\n\", f.verbatim(o.dir))"}]},
+    {"id": "login.outage.stopped_threads", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "fmt.Fprintf(&b, \"Stopped threads (%d):\\n\", len(o.threads))"}]},
+    {"id": "login.outage.more_threads", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "fmt.Fprintf(&b, \"…and %d more.\\n\", len(o.threads)-maxListed)"}]},
+    {"id": "login.outage.logged_in", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Logged in again.\")"}]},
+    {"id": "login.outage.no_relay", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Log the agent in again at the host.\")"}]},
+    {"id": "login.outage.sign_in", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Sign in at \" + flow.link + \"\\n\")"}]},
+    {"id": "login.outage.show_code", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Code to enter there: \" + flow.showCode + \"\\n\")"}]},
+    {"id": "login.outage.no_code_until", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Nothing to send back here: the login ends by itself once you have signed in, until \" + flow.expires.UTC().Format(\"15:04 UTC\") + \".\")"}]},
+    {"id": "login.outage.send_code_until", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Then send the code you get here, until \" + flow.expires.UTC().Format(\"15:04 UTC\") + \".\")"}]},
+    {"id": "login.outage.expired", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"The sign-in link has expired. Press the button for a new one.\")"}]},
+    {"id": "login.outage.failed", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"The login failed: \" + flow.detail + \"\\nPress the button to try again.\")"}]},
+    {"id": "login.outage.start", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "b.WriteString(\"Press the button for a sign-in link.\")"}]},
+    {"id": "login.button.new_link", "sources": [{"function": "(*FrontEnd).loginMessage", "source": "surface.Choice{Label: \"New link\", Token: k.token()}"}]},
+    {"id": "login.reply.refused", "sources": [{"function": "(*FrontEnd).LoginUpdate", "source": "reply = \"The code was refused: \" + u.Refused"}]},
+    {"id": "login.reply.logged_in", "sources": [{"function": "(*FrontEnd).LoginUpdate", "source": "reply = \"Logged in again.\""}]},
+    {"id": "login.reply.failed", "sources": [{"function": "(*FrontEnd).LoginUpdate", "source": "reply = \"The login failed: \" + u.Detail"}]},
+    {"id": "login.direct.code_not_taken", "sources": [
+      {"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"The code was not taken: \"+err.Error()) // reading the outages failed"},
+      {"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"The code was not taken: \"+err.Error()) // the relay took no code"}
+    ]},
+    {"id": "login.direct.not_waiting", "sources": [
+      {"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"Not waiting for a code.\") // no login waits"},
+      {"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"Not waiting for a code.\") // the relay is off"}
+    ]},
+    {"id": "login.direct.several_waiting", "sources": [{"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"More than one login waits for a code: send it as a reply to the message whose link you used.\")"}]},
+    {"id": "login.direct.not_a_code", "sources": [{"function": "(*FrontEnd).direct", "source": "f.postDirect(f.context(), \"That does not look like a code: a code is one word without spaces.\")"}]},
+    {"id": "login.direct.no_new_link", "sources": [{"function": "(*FrontEnd).Choice", "source": "f.postDirect(f.context(), \"No new link: \"+err.Error())"}]}
+  ],
+  "exclusions": [
+    {"function": "(*FrontEnd).loginEvent", "source": "Text: \"The agent is logged in again. Send your last message again to go on.\"", "reason": "The thread recovery notice is posted in threads, not to the owner directly; it is left to thread integration."},
+    {"function": "(*FrontEnd).loginMessage", "source": "fmt.Fprintf(&b, \"- %s\\n\", name) with name fmt.Sprintf(\"#%d\", t) or fmt.Sprintf(\"#%d %s\", d.ID, d.Title)", "reason": "List markup, thread numbers and thread titles are the same in every language; titles are user data. Examples keep these lines literal."},
+    {"function": "(*FrontEnd).loginMessage", "source": "flow.expires.UTC().Format(\"15:04 UTC\")", "reason": "The expiry time is formatted by the caller and passed as the opaque time parameter."},
+    {"function": "(*FrontEnd).loginMessage", "source": "f.verbatim(o.dir)", "reason": "The driver's verbatim markup around the configuration directory is service formatting, passed as the opaque dir parameter."},
+    {"function": "(*FrontEnd).LoginUpdate, (*FrontEnd).direct, (*FrontEnd).Choice, (*FrontEnd).postOwner, (*FrontEnd).runLogins", "source": "f.Log.Warn(...) and f.Log.Error(...) messages, and the button-ignored reasons in Choice", "reason": "Operator log lines, not chat text."},
+    {"function": "package level", "source": "errNoOwnerID = errors.New(\"the owner has no id on this service\")", "reason": "Only logged; never posted to the owner."},
+    {"function": "loginKey.token, (*FrontEnd).showOutage", "source": "const loginToken = \"login:\"; \"login.\"+strconv.FormatInt(o.id, 10)", "reason": "Button token and post key, not text."},
+    {"function": "(*FrontEnd).direct, (*FrontEnd).Choice, (*FrontEnd).LoginUpdate", "source": "err.Error(), u.Refused, u.Detail", "reason": "Error and relay details are opaque parameters (error, detail); they are never translated."}
+  ]
+}

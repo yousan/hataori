@@ -24,12 +24,14 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/dashboard"
 	"github.com/yousan/hataori/internal/forge"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/proctest"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/wire"
+	wiregolden "github.com/yousan/hataori/internal/wire/golden"
 )
 
 // secondAgent is a second name the fake agent is registered under, for an instance with two adapters.
@@ -39,7 +41,12 @@ const secondAgent = "fake-second"
 // `hataori statusline`, the login guard and the fake agent: every command
 // that a session's agent or host runs as the hataori binary, which in a
 // test is this one. One it does not run here runs the whole test suite.
+// Each of them ends with the test run that started it, also when the run
+// is killed and runs no t.Cleanup (#2252), and so does a copy of it that a
+// fixture marked with its run (#2937).
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
+	endWithMarkedRun()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "first-worker-tree":
@@ -50,7 +57,7 @@ func TestMain(m *testing.M) {
 			os.Exit(firstWorkerSleeper(os.Args[2:]))
 		case "first-worker-ssh":
 			os.Exit(firstWorkerSSHClient(os.Args[2:]))
-		case "host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
+		case "host", "report-summary-host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
 			// As main runs them: SIGINT and SIGTERM do not end the process.
 			ctx, _ := signalContext()
 			os.Exit(runCtx(ctx, os.Args[1:], os.Stdout, os.Stderr))
@@ -152,9 +159,11 @@ func newRoot(t *testing.T) string {
 func killSessions(root string) {
 	dirs, _ := filepath.Glob(filepath.Join(root, "state", "sessions", "*"))
 	for _, d := range dirs {
-		for _, f := range []string{host.PIDFile, host.HostPIDFile} {
-			proctest.Kill(filepath.Join(d, f)) // only while the pid is still the session's
-		}
+		// The host first, with the command it started and has not recorded
+		// yet (#2024); then the command, which a host that ended before
+		// may have left. Each only while the pid is still the session's.
+		proctest.KillHost(filepath.Join(d, host.HostPIDFile))
+		proctest.Kill(filepath.Join(d, host.PIDFile))
 		if sock := filepath.Dir(host.SocketPath(d)); strings.HasPrefix(filepath.Base(sock), "hataori-host-") {
 			os.RemoveAll(sock) // left outside root by a killed host
 		}
@@ -173,6 +182,7 @@ func startDaemonLog(t *testing.T, root string) func() string {
 	var log bytes.Buffer
 	var mu sync.Mutex
 	logged := func() string { mu.Lock(); defer mu.Unlock(); return log.String() }
+	serves := dashboardServes(t, root)
 	go func() { done <- runCtx(ctx, []string{"run", "--root", root}, io.Discard, lockedWriter{&mu, &log}) }()
 	t.Cleanup(func() {
 		cancel()
@@ -180,9 +190,11 @@ func startDaemonLog(t *testing.T, root string) func() string {
 		killSessions(root)
 	})
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if c, err := wire.Dial(root); err == nil {
+		if c, err := wire.Dial(root); err == nil && serves() {
 			c.Close()
 			return logged
+		} else if err == nil {
+			c.Close()
 		}
 		if time.Now().After(deadline) {
 			mu.Lock()
@@ -190,6 +202,21 @@ func startDaemonLog(t *testing.T, root string) func() string {
 			t.Fatalf("the daemon did not come up: %s", log.String())
 		}
 	}
+}
+
+// dashboardServes makes the next daemon at root show the test its
+// dashboard, and returns whether that dashboard accepts on its loopback
+// listener, or has none. The control socket can serve before the
+// dashboard's accept loop runs, and until it runs `hataori signin` is
+// refused for that listener (#1164), more often when tests run in parallel.
+func dashboardServes(t *testing.T, root string) func() bool {
+	var mu sync.Mutex
+	var s *dashboard.Server
+	var local string
+	hooksAt(t, root).dashboardServer = func(d *dashboard.Server, l string) { mu.Lock(); s, local = d, l; mu.Unlock() }
+	// The hook runs before the control socket serves: once the socket
+	// answers, no server means no dashboard.
+	return func() bool { mu.Lock(); defer mu.Unlock(); return s == nil || local == "" || s.LocalReady(local) }
 }
 
 type lockedWriter struct {
@@ -211,6 +238,7 @@ func cli(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestRunFailsWithOneLine(t *testing.T) {
+	t.Parallel()
 	bad := t.TempDir()
 	os.MkdirAll(filepath.Join(bad, "config"), 0o700)
 	os.WriteFile(filepath.Join(bad, instance.ConfigFile), []byte(`{"owner": 1}`), 0o600)
@@ -234,6 +262,7 @@ func TestRunFailsWithOneLine(t *testing.T) {
 }
 
 func TestNoDaemon(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	for _, args := range [][]string{{"threads"}, {"thread", "1"}, {"events"}, {"stop", "1"}} {
 		code, out, errOut := cli(t, append(args, "--root", root)...)
@@ -260,6 +289,7 @@ func lines(t *testing.T, out string) []map[string]any {
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	startDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -360,6 +390,7 @@ func TestCommands(t *testing.T) {
 // Production code outside cmd/ and adapter, driver or client packages must
 // depend only on interfaces and must not name particular surfaces or agents.
 func TestAdaptersOnlyUnderCmd(t *testing.T) {
+	t.Parallel()
 	const module = "github.com/yousan/hataori/"
 	// The trailing slashes keep the interface packages themselves on the
 	// core side: internal/agent is core, internal/agent/fake an adapter.
@@ -441,16 +472,23 @@ func TestAdaptersOnlyUnderCmd(t *testing.T) {
 // hataori events prints each event exactly as the protocol's golden files
 // encode it.
 func TestEventsPrintTheDocumentedSchema(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version, "event-*.json"))
-	if len(files) == 0 {
-		t.Fatal("no golden events")
+	t.Parallel()
+	messages, err := wiregolden.Read(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
+	events := 0
+	for name, b := range messages {
+		if !strings.HasPrefix(name, "event-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		events++
 		var msg struct {
 			Event json.RawMessage `json:"event"`
 		}
-		json.Unmarshal(b, &msg)
+		if err := json.Unmarshal(b, &msg); err != nil {
+			t.Fatal(err)
+		}
 		var e control.Event
 		if err := json.Unmarshal(msg.Event, &e); err != nil {
 			t.Fatal(err)
@@ -458,7 +496,10 @@ func TestEventsPrintTheDocumentedSchema(t *testing.T) {
 		var out bytes.Buffer
 		printEvent(json.NewEncoder(&out), e)
 		if got := bytes.TrimSpace(out.Bytes()); !bytes.Equal(got, msg.Event) {
-			t.Errorf("%s:\n printed %s\n golden  %s", filepath.Base(f), got, msg.Event)
+			t.Errorf("%s:\n printed %s\n golden  %s", name, got, msg.Event)
 		}
+	}
+	if events == 0 {
+		t.Fatal("no golden events")
 	}
 }

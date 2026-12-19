@@ -20,6 +20,28 @@ func (f fileResolver) Resolve(ctx context.Context, sid int64, client, key string
 	return f(ctx, sid, client, key, files)
 }
 
+func TestUnresolvedScopeFilesRefusedBeforeSendOrHold(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(map[bool]string{false: "held", true: "ready"}[ready], func(t *testing.T) {
+			f, id, sid, _ := awayFixture(t)
+			if ready {
+				awayReady(t, f, sid)
+			}
+			before := f.runner.Calls()
+			held := count(t, f.core.Store, "machine_held_actions")
+			pending := count(t, f.core.Store, "pending_inputs")
+			err := f.owner.Send(context.Background(), id, "unresolved-files",
+				control.Input{Text: "use the files", ScopeFiles: []string{"notes/brief.md"}}, control.Deliver)
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatalf("unresolved paths accepted: %v", err)
+			}
+			if f.runner.Calls() != before || count(t, f.core.Store, "machine_held_actions") != held || count(t, f.core.Store, "pending_inputs") != pending {
+				t.Fatal("unresolved paths reached delivery or durable input")
+			}
+		})
+	}
+}
+
 func TestAttachmentEventsKeepPathsPrivate(t *testing.T) {
 	for _, answer := range []bool{false, true} {
 		t.Run(map[bool]string{false: "input", true: "answer"}[answer], func(t *testing.T) {
@@ -27,7 +49,7 @@ func TestAttachmentEventsKeepPathsPrivate(t *testing.T) {
 			id, sid := f.running(t, "files")
 			path := filepath.Join(f.root, "state", "sessions", "1", "attachments", "generated-picture.png")
 			f.core.Attachments = fileResolver(func(context.Context, int64, string, string, []control.IncomingFile) ([]control.InputFile, error) {
-				return []control.InputFile{{Name: "picture.png", Path: path}}, nil
+				return []control.InputFile{{Name: "picture.png", Path: path}, {Name: "archive.zip", Reason: "unsupported file type", ReasonCode: control.SkipUnsupportedType}}, nil
 			})
 			kind := "input"
 			if answer {
@@ -44,11 +66,15 @@ func TestAttachmentEventsKeepPathsPrivate(t *testing.T) {
 			if strings.Contains(data, f.root) || !strings.Contains(data, `"path":"generated-picture.png"`) {
 				t.Fatalf("event lost name or exposed instance path: %s", data)
 			}
+			// The skip code goes with its reason; the delivered file has none (#2292).
+			if !strings.Contains(data, `{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}`) || strings.Count(data, "reason_code") != 1 {
+				t.Fatalf("event lost or invented a skip code: %s", data)
+			}
 			if err := f.core.Store.DB.QueryRow(`SELECT data FROM pending_inputs WHERE session_id=? ORDER BY id DESC LIMIT 1`, sid).Scan(&data); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(data, path) {
-				t.Fatalf("private delivery lost absolute path: %s", data)
+			if !strings.Contains(data, path) || !strings.Contains(data, `"reason_code":"attachmentreason.skip.unsupported_type"`) {
+				t.Fatalf("private delivery lost absolute path or skip code: %s", data)
 			}
 		})
 	}
@@ -87,7 +113,7 @@ func TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart(t *testing.T) {
 			if err := f.core.Store.DB.QueryRow(`SELECT data FROM events WHERE kind='input' ORDER BY pos DESC LIMIT 1`).Scan(&data); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(data, "attachments for remote workers are not enabled") || !strings.Contains(data, "picture.png") || strings.Contains(data, `"path"`) || strings.Contains(data, "service-file") {
+			if !strings.Contains(data, "attachments for remote workers are not enabled") || !strings.Contains(data, `"reason_code":"attachmentreason.skip.remote"`) || !strings.Contains(data, "picture.png") || strings.Contains(data, `"path"`) || strings.Contains(data, "service-file") {
 				t.Fatalf("remote input lost safe skip metadata: %s", data)
 			}
 			if got := f.runner.Calls(); !strings.Contains(got, "attachments for remote workers are not enabled") {

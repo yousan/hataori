@@ -35,6 +35,7 @@ func (c *codec) inputSteerAccepted(a *agent.Actions, id int) {
 		if s.steer && s.request == id {
 			c.emit(a, agent.Event{Kind: agent.InputTaken, Input: s.input.ID})
 			c.sent = append(c.sent[:i], c.sent[i+1:]...)
+			c.requeueRefusedSteers()
 			return
 		}
 	}
@@ -42,13 +43,36 @@ func (c *codec) inputSteerAccepted(a *agent.Actions, id int) {
 
 // inputSteerFailed queues a refused input for a later turn.
 func (c *codec) inputSteerFailed(a *agent.Actions, id int) {
-	for i, s := range c.sent {
+	for _, s := range c.sent {
 		if s.steer && s.request == id {
 			c.steerBlocked = c.running
-			c.queue = append([]agent.Input{s.input}, c.queue...)
-			c.sent = append(c.sent[:i], c.sent[i+1:]...)
+			s.refused = true
+			c.requeueRefusedSteers()
 			return
 		}
+	}
+}
+
+// requeueRefusedSteers waits for outstanding replies so response order cannot
+// reorder refused inputs. The sent slice retains their original arrival order.
+func (c *codec) requeueRefusedSteers() {
+	for _, s := range c.sent {
+		if s.steer && !s.refused {
+			return
+		}
+	}
+	var refused []agent.Input
+	remaining := c.sent[:0]
+	for _, s := range c.sent {
+		if s.refused {
+			refused = append(refused, s.input)
+		} else {
+			remaining = append(remaining, s)
+		}
+	}
+	c.sent = remaining
+	if len(refused) > 0 {
+		c.queue = append(refused, c.queue...)
 	}
 }
 

@@ -82,7 +82,10 @@ func (c *Core) mustWait(ctx context.Context, tx *store.Tx, scope string, id cont
 // noPlace reports whether a conversation of scope that would start a turn now
 // has to wait: no place is free, or another that may have it waits longer.
 func (c *Core) noPlace(ctx context.Context, tx *store.Tx, scope string) (bool, error) {
-	limit := c.Scopes[scope].ConversationsAtOnce
+	limit, err := c.effectiveConversationLimit(ctx, tx, scope)
+	if err != nil {
+		return true, err
+	}
 	if limit <= 0 {
 		return false, nil
 	}
@@ -381,7 +384,11 @@ func (c *Core) giveNext(ctx context.Context, scope string, not []control.ThreadI
 		if len(next) == 0 {
 			return nil
 		}
-		if len(taken) < c.Scopes[scope].ConversationsAtOnce {
+		limit, err := c.effectiveConversationLimit(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if len(taken) < limit {
 			id = next[0].thread
 			hand, err = c.give(ctx, tx, next[0])
 			return err
@@ -431,20 +438,30 @@ func (c *Core) give(ctx context.Context, tx *store.Tx, w waitingInput) (func() e
 		first, err := c.wakeTx(ctx, tx, w.thread, w.session, in, false)
 		return func() error { return c.resume(ctx, w.session, first) }, err
 	}
-	// Its first input: it starts now, in the directory its start was given.
-	var f FirstInput
-	if err := json.Unmarshal([]byte(started), &f); err != nil {
-		return nil, fmt.Errorf("core: first input of session %d: %w", w.session, err)
-	}
-	in.Dir = f.Dir
-	if err := c.Machine.ApplyTx(ctx, tx, w.session, session.Input{Kind: session.Wake}); err != nil {
+	l, err := c.firstLaunchTx(ctx, tx, w.thread, w.session, started, agent, model, effort, in)
+	if err != nil {
 		return nil, err
 	}
-	fi, _ := json.Marshal(in)
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ?, launch = 1 WHERE id = ?`, string(fi), w.session); err != nil {
-		return nil, fmt.Errorf("core: start: %w", err)
-	}
-	l := Launch{AcceptedOperation: in.AcceptedOperation, Session: w.session, Thread: w.thread, Agent: agent, Model: model, Effort: effort,
-		Principal: in.Principal, From: in.From, Key: in.Key, Input: in.Input(), Context: in.Context, Confined: true, Dir: in.Dir}
 	return func() error { return c.launch(ctx, l, "") }, nil
+}
+
+// firstLaunchTx gives in, in tx, to session sid of conversation id, whose
+// agent was never started, as its first input, and returns the launch to
+// make once tx is committed: it starts in the directory its start was given,
+// recorded in started, the session's first input.
+func (c *Core) firstLaunchTx(ctx context.Context, tx *store.Tx, id control.ThreadID, sid int64, started, agent, model, effort string, in FirstInput) (Launch, error) {
+	var f FirstInput
+	if err := json.Unmarshal([]byte(started), &f); err != nil {
+		return Launch{}, fmt.Errorf("core: first input of session %d: %w", sid, err)
+	}
+	in.Dir = f.Dir
+	if err := c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.Wake}); err != nil {
+		return Launch{}, err
+	}
+	fi, _ := json.Marshal(in)
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ?, launch = 1 WHERE id = ?`, string(fi), sid); err != nil {
+		return Launch{}, fmt.Errorf("core: start: %w", err)
+	}
+	return Launch{AcceptedOperation: in.AcceptedOperation, Session: sid, Thread: id, Agent: agent, Model: model, Effort: effort,
+		Principal: in.Principal, From: in.From, Key: in.Key, Input: in.Input(), Context: in.Context, Confined: true, Dir: in.Dir}, nil
 }

@@ -354,6 +354,7 @@ func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 // the normal density shows a thread row's second line; the live mark shows
 // the last event's position and turns off when the stream goes down.
 func TestDashboardTreeAndStatusBar(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t) // the fake agent in terminals; the page's caller sees scope s
 	stop := runDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -439,7 +440,7 @@ func TestDashboardTreeAndStatusBar(t *testing.T) {
 			want[string(x.State)]++
 		}
 		var got map[string]int
-		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
+		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]:not([data-count=attention])')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
 		var text string
 		b.eval(`document.querySelector('.counts').textContent`, &text)
 		for s, n := range want {

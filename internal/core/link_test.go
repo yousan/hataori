@@ -19,9 +19,9 @@ type clientOwner struct {
 	n    int
 }
 
-func (o *clientOwner) NewThread(_ context.Context, channel, _, _ string) (control.LinkRef, error) {
+func (o *clientOwner) NewThread(_ context.Context, channel, _, _ string) (control.LinkRef, bool, error) {
 	o.n++
-	return control.LinkRef{Client: o.name, Channel: channel, Thread: fmt.Sprint("opened-", o.n)}, nil
+	return control.LinkRef{Client: o.name, Channel: channel, Thread: fmt.Sprint("opened-", o.n)}, true, nil
 }
 
 func links(t *testing.T, f *fixture, id control.ThreadID) []control.LinkRef {

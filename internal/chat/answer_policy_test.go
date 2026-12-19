@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
@@ -82,7 +83,7 @@ func TestSupervisorAnswerPolicyMatrix(t *testing.T) {
 					}
 					got := 0
 					for i, kind := range []string{"plain", "call", "others", "both"} {
-						in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: kind}, Author: fake.Person(owner), Text: "message " + kind, Call: kind == "call" || kind == "both", OthersOnly: kind == "others"}
+						in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: kind}, Author: fake.Person(owner), Text: "message " + kind, Call: kind == "call" || kind == "both", OthersOnly: kind == "others"}
 						before := len(f.runner.all()) + len(f.runner.handed())
 						if err := f.fe.handle(in); err != nil {
 							t.Fatal(err)
@@ -106,7 +107,7 @@ func TestUnmentionedChannelInputStillAuthorizesAndOrdersWin(t *testing.T) {
 	p.RequireMention = false
 	f.fe.AnswerPolicies = map[string]AnswerPolicy{channel: p}
 	for _, author := range []surface.Author{fake.Person("guest"), fake.Bot(owner), fake.Webhook(hook)} {
-		in := surface.Inbound{Ref: surface.MessageRef{Conv: chanConv, ID: fmt.Sprint(author.Kind) + author.ID}, Author: author, Text: "secret"}
+		in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: chanConv, ID: fmt.Sprint(author.Kind) + author.ID}, Author: author, Text: "secret"}
 		if err := f.fe.handle(in); err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +119,7 @@ func TestUnmentionedChannelInputStillAuthorizesAndOrdersWin(t *testing.T) {
 	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM chat_triggers`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("stored guest text: %d, %v", n, err)
 	}
-	in := surface.Inbound{Ref: surface.MessageRef{Conv: chanConv, ID: "order"}, Author: fake.Person(owner), Text: "!go repo:file:///unused do work"}
+	in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: chanConv, ID: "order"}, Author: fake.Person(owner), Text: "!go repo:file:///unused do work"}
 	if err := f.fe.handle(in); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestMentionRequiredQuestionAcceptsOnlyItsReplyCallOrButton(t *testing.T) {
 				return false
 			})
 			for i, ref := range []*surface.MessageRef{nil, {Conv: conv, ID: "unrelated"}, {Conv: chanConv, ID: question.ID}} {
-				in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: fmt.Sprintf("ignored-%d", i)}, ReplyTo: ref, Author: fake.Person(owner), Text: "secret unrelated"}
+				in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: fmt.Sprintf("ignored-%d", i)}, ReplyTo: ref, Author: fake.Person(owner), Text: "secret unrelated"}
 				if err := f.fe.handle(in); err != nil {
 					t.Fatal(err)
 				}
@@ -212,7 +213,7 @@ func TestMentionRequiredQuestionAcceptsOnlyItsReplyCallOrButton(t *testing.T) {
 			if count != 0 {
 				t.Fatal("ignored input was stored")
 			}
-			in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "answer"}, Author: fake.Person(owner), Text: "blue"}
+			in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "answer"}, Author: fake.Person(owner), Text: "blue"}
 			switch answer {
 			case "reply":
 				in.ReplyTo = &question
@@ -382,7 +383,7 @@ func TestQuestionReplyCannotAnswerReplacementOrBecomeOrdinaryInput(t *testing.T)
 						apply(agent.Event{Seq: 4, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q2", Text: "question B?"}})
 					}
 				}
-				if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
+				if err := f.fe.handle(surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
 					t.Fatal(err)
 				}
 				if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
@@ -439,7 +440,7 @@ func TestQuestionReplyCannotAnswerReopenedHandle(t *testing.T) {
 					driver.change()
 					driver.change = nil
 				}
-				if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
+				if err := f.fe.handle(surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
 					t.Fatal(err)
 				}
 				if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
@@ -495,7 +496,7 @@ func TestQuestionReplyRunsInputGateBeforeAcceptance(t *testing.T) {
 			})
 			gate := &questionInputGate{blocked: true}
 			f.core.Hooks = gate
-			in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer"}
+			in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "reply"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer"}
 			err := f.fe.handle(in)
 			if err != nil && !errors.Is(err, control.ErrStopped) {
 				t.Fatal(err)

@@ -42,13 +42,19 @@ type Peer struct {
 	w       io.Writer
 	handler Handler
 
-	wmu     sync.Mutex // one line at a time
-	mu      sync.Mutex
-	next    uint64
-	pending map[uint64]chan message
-	err     error // the connection broke
-	done    chan struct{}
+	wmu       sync.Mutex // one line at a time
+	mu        sync.Mutex
+	next      uint64
+	pending   map[uint64]chan message
+	err       error // the connection broke
+	done      chan struct{}
+	readLimit int // trusted opt-in before serve; zero preserves existing peers
 }
+
+// SetInboundLimit bounds newline-delimited messages before JSON allocation.
+// Only the server's trusted Peered callback may opt a view-capable peer in,
+// before serve starts. It changes no token, caller or operation grant.
+func (p *Peer) SetInboundLimit(limit int) { p.readLimit = limit }
 
 func newPeer(w io.Writer, h Handler) *Peer {
 	return &Peer{w: w, handler: h, pending: map[uint64]chan message{}, done: make(chan struct{})}
@@ -132,7 +138,7 @@ func (p *Peer) Done() <-chan struct{} { return p.done }
 // handler, each in its own goroutine, so that a handler may itself send a
 // request and wait. stream, when not nil, takes over the connection for an
 // Events request.
-func (p *Peer) serve(ctx context.Context, dec *json.Decoder, stream func(request) bool) error {
+func (p *Peer) serve(ctx context.Context, dec interface{ Decode(any) error }, stream func(request) bool) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {

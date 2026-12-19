@@ -1,0 +1,11 @@
+Failure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42
+
+- Operation: turn
+- Failure reason:
+
+```text
+example failure; literal {{.thread}} and "quoted" text
+```
+
+Review the draft before filing. Nothing is submitted automatically.
+Optional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it.

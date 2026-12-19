@@ -48,9 +48,15 @@ type Adapter struct {
 	passEnv      []string
 
 	environ func() []string // the daemon's environment; os.Environ unless a test sets it
+
+	reportVersion *agent.ObservedCLIVersion
 }
 
 var _ agent.Adapter = (*Adapter)(nil)
+
+// CheckConfined accepts every model and effort: the CLI launch confines its
+// tools and inputs independently of these choices.
+func (*Adapter) CheckConfined(model, effort string) error { return nil }
 
 // New makes the adapter from its config section (JSON; may be empty).
 func New(settings []byte) (agent.Adapter, error) {
@@ -63,7 +69,7 @@ func New(settings []byte) (agent.Adapter, error) {
 		}
 	}
 	a := &Adapter{command: strings.TrimSpace(c.Command), hataori: strings.TrimSpace(c.Hataori),
-		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ}
+		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ, reportVersion: new(agent.ObservedCLIVersion)}
 	if a.command == "" {
 		a.command = "claude"
 	}
@@ -319,6 +325,11 @@ func newUUID() string {
 
 // Probe reports the installed version and whether the CLI is logged in, in
 // the configuration directory of a session started from spec. It runs only `--version` and `auth status`, which read and change nothing.
+//
+// auth status runs with --setting-sources user: the env block of the
+// project's and the local settings in its working directory can choose the
+// login kind, and that directory is the system temp directory, which others
+// can write, not the session's workspace (#2046).
 func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, error) {
 	var h agent.Health
 	out, err := a.run(ctx, spec, "--version")
@@ -329,7 +340,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	}
 	h.Installed = true
 	h.Version, _, _ = strings.Cut(strings.TrimSpace(string(out)), " ")
-	out, err = a.run(ctx, spec, "auth", "status")
+	out, err = a.run(ctx, spec, probeStatusArgs...)
 	loggedIn, jerr := ParseStatus(out)
 	if jerr != nil {
 		h.Unknown = true
@@ -339,6 +350,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 		h.Detail = "auth status: " + err.Error()
 		return h, nil
 	}
+	h.SharedLogin = err == nil && SharedLogin(out)
 	h.LoggedIn = loggedIn
 	h.Unknown = ctx.Err() != nil
 	if !loggedIn {
@@ -347,13 +359,22 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	return h, nil
 }
 
+// probeStatusArgs are the arguments of Probe's login check: auth status
+// with the user's settings only.
+var probeStatusArgs = []string{"--setting-sources", "user", "auth", "status"}
+
 func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.command, args...)
 	cmd.Env = a.loginEnv(spec)
 	cmd.Dir = os.TempDir()
-	return cmd.Output()
+	out, err := cmd.Output()
+	if err == nil && len(args) == 1 && args[0] == "--version" {
+		version, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		a.reportVersion.Store(version)
+	}
+	return out, err
 }
 
 // ForWorker excludes ambient pass_env credentials from both probes and launches.

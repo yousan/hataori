@@ -1,0 +1,37 @@
+[
+  {
+    "status": 429,
+    "reason": "Too Many Requests",
+    "attempt": 1,
+    "limit": 5,
+    "delay_seconds": 245.999798884
+  },
+  {
+    "status": 429,
+    "reason": "Too Many Requests",
+    "attempt": 1,
+    "limit": 5,
+    "delay_seconds": 527.999806097
+  },
+  {
+    "status": 429,
+    "reason": "Too Many Requests",
+    "attempt": 1,
+    "limit": 5,
+    "delay_seconds": 482.999811978
+  },
+  {
+    "status": 429,
+    "reason": "Too Many Requests",
+    "attempt": 1,
+    "limit": 5,
+    "delay_seconds": 268.999818891
+  },
+  {
+    "status": 429,
+    "reason": "Too Many Requests",
+    "attempt": 1,
+    "limit": 5,
+    "delay_seconds": 482.998817065
+  }
+]

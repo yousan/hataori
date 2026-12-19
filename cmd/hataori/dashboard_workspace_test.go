@@ -72,6 +72,7 @@ func rawGet(t *testing.T, method, base, path string, c dashSession, hostHeader, 
 // outside the caller's scopes as no thread; a git failure as an error,
 // never zeros; and nothing but GET or HEAD.
 func TestDashboardWorkspaceRoute(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t) // the page's caller sees scope s, not x
 	runDaemon(t, root)
 	c, err := wire.Dial(root)

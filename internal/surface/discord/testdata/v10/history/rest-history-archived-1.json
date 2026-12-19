@@ -1,0 +1,74 @@
+{
+ "body": {
+  "has_more": true,
+  "members": [],
+  "threads": [
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000014",
+    "last_message_id": "1000000000000000015",
+    "member_count": 1,
+    "message_count": 1,
+    "name": "[hataori test] history archived 3",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:39.691000+00:00",
+     "archived": true,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:35.709000+00:00",
+     "locked": false
+    },
+    "total_message_sent": 1,
+    "type": 11,
+    "user_limit": 0
+   },
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000012",
+    "last_message_id": "1000000000000000013",
+    "member_count": 1,
+    "message_count": 1,
+    "name": "[hataori test] history archived 2",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:31.360000+00:00",
+     "archived": true,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:27.557000+00:00",
+     "locked": false
+    },
+    "total_message_sent": 1,
+    "type": 11,
+    "user_limit": 0
+   }
+  ]
+ },
+ "date": "2026-12-02T09:03:37Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000005",
+  "x-ratelimit-limit": "10",
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1796202217.819",
+  "x-ratelimit-reset-after": "0.100"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/channels/1000000000000000004/threads/archived/public?limit=2"
+ },
+ "source": "rest",
+ "status": 200
+}

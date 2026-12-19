@@ -29,6 +29,8 @@ func (l *setupMemoryListener) Addr() net.Addr {
 }
 
 func TestSetupReadinessRequiresServingTheExactLocalListener(t *testing.T) {
+	// This fixture observes accept-loop entry only. Link issuance requires a
+	// successful connection and is exercised by the startup sign-in tests.
 	l := &setupMemoryListener{accepted: make(chan struct{}), closed: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -41,21 +43,11 @@ func TestSetupReadinessRequiresServingTheExactLocalListener(t *testing.T) {
 	if s.LocalReady(DefaultListen) {
 		t.Fatal("bound but unserved listener was ready")
 	}
-	if _, err := s.NewReadyLink(ctx, "ada", control.WayLocal); err == nil {
-		t.Fatal("bound but unserved listener minted a setup link")
-	}
-
-	if _, err := s.NewReadyLink(ctx, "ada", ""); err == nil {
-		t.Fatal("default bound local listener minted a setup link")
-	}
 	done := make(chan struct{})
 	go func() { s.Serve(ctx); close(done) }()
 	<-l.accepted
 	if !s.LocalReady(DefaultListen) || s.LocalReady("127.0.0.1:9000") {
 		t.Fatal("wrong listener/readiness observation")
-	}
-	if got, err := s.NewReadyLink(ctx, "ada", control.WayLocal); err != nil || got == "" {
-		t.Fatal("observed local server did not mint a private link")
 	}
 
 	s.Close()

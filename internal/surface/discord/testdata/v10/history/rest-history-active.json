@@ -1,0 +1,117 @@
+{
+ "body": {
+  "has_more": false,
+  "members": [
+   {
+    "flags": 1,
+    "id": "1000000000000000005",
+    "join_timestamp": "2026-12-02T09:02:57.279000+00:00",
+    "mute_config": null,
+    "muted": false,
+    "user_id": "1000000000000000002"
+   },
+   {
+    "flags": 0,
+    "id": "1000000000000000016",
+    "join_timestamp": "2026-12-02T09:02:45.612000+00:00",
+    "mute_config": null,
+    "muted": false,
+    "user_id": "1000000000000000002"
+   }
+  ],
+  "threads": [
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000016",
+    "last_message_id": "1000000000000000017",
+    "member_count": 2,
+    "message_count": 2,
+    "name": "[hataori test] history private",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:44.161000+00:00",
+     "archived": false,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:44.161000+00:00",
+     "invitable": false,
+     "locked": false
+    },
+    "total_message_sent": 2,
+    "type": 12,
+    "user_limit": 0
+   },
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000008",
+    "last_message_id": "1000000000000000009",
+    "member_count": 1,
+    "message_count": 1,
+    "name": "[hataori test] history active 2",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:17.528000+00:00",
+     "archived": false,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:17.528000+00:00",
+     "locked": false
+    },
+    "total_message_sent": 1,
+    "type": 11,
+    "user_limit": 0
+   },
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000005",
+    "last_message_id": "1000000000000000026",
+    "member_count": 2,
+    "message_count": 6,
+    "name": "[hataori test] history selected",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:16.015000+00:00",
+     "archived": false,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:16.015000+00:00",
+     "locked": false
+    },
+    "total_message_sent": 6,
+    "type": 11,
+    "user_limit": 0
+   }
+  ]
+ },
+ "date": "2026-12-02T09:03:37Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000003",
+  "x-ratelimit-limit": "1000",
+  "x-ratelimit-remaining": "999",
+  "x-ratelimit-reset": "1796202217.196",
+  "x-ratelimit-reset-after": "0.001"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/guilds/1000000000000000003/threads/active"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": "body.threads and body.members keep only the entries of the fixture channel's threads, in the order received; the entries of other channels of the server were removed before scrubbing. Every kept field is as received."
+}

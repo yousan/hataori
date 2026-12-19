@@ -18,6 +18,7 @@ import (
 // without, with each window's share used and reset time as the server
 // has them.
 func TestDashboardLimits(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	runDaemon(t, root)
 	c, err := wire.Dial(root)

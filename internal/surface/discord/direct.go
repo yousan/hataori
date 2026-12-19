@@ -192,7 +192,7 @@ func (d *Driver) press(ctx context.Context, in wireInteraction, sink surface.Sin
 		map[string]any{"type": callbackDeferUpdate}, nil, rest.WithCtx(actx))
 	cancel()
 	if err != nil {
-		d.log.Warn("discord: a button press was not acknowledged in time", "err", err)
+		d.log.Warn("discord: a button press was not acknowledged in time", "err", interactionError("acknowledge a button press", err))
 	}
 	u := in.user()
 	if u == nil {

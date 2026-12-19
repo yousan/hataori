@@ -49,14 +49,19 @@ type Driver interface {
 	// OpenThread opens a thread in parent.Channel and returns it. When
 	// parent.Thread is set, it names a message in that channel, and the
 	// thread is opened from that message; when that message has a thread
-	// already, OpenThread returns it and opens none.
-	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, error)
+	// already, OpenThread returns it and opens none. The boolean says the
+	// service identifies this driver as its creator, including a recovered
+	// earlier open. When the creator cannot be determined it is false.
+	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, bool, error)
 	// OpenDirect returns the private conversation with one person, given
 	// by the person's id on the service.
 	OpenDirect(ctx context.Context, who string) (Conversation, error)
 	// Post posts m. key makes the post safe to repeat where the service
 	// supports it. A post that fails with ErrRefused is given up; with any
-	// other error it is posted again later. When a post that became several
+	// other error it is posted again later. When split into several posts,
+	// all text is retained and Verbatim blocks remain literal in every part;
+	// only the last part has Choices, and its reference is returned on success.
+	// When a post that became several
 	// messages failed after the first, the first is returned with the error.
 	Post(ctx context.Context, conv Conversation, key string, m Message) (MessageRef, error)
 	// Edit replaces a posted message.
@@ -84,6 +89,14 @@ type Driver interface {
 // nil, it costs the service nothing.
 type Identified interface {
 	CheckIdentity(ctx context.Context) error
+}
+
+// DecorationDriver returns rate limits to the durable sender instead of
+// retrying a disposable update inside the driver. Other drivers may use their
+// ordinary Post and Edit methods. Retryable errors may expose RetryAfter.
+type DecorationDriver interface {
+	PostDecoration(context.Context, Conversation, string, Message) (MessageRef, error)
+	EditDecoration(context.Context, MessageRef, Message) error
 }
 
 // ThreadPrivacy is implemented by a Driver that can determine whether an
@@ -335,7 +348,11 @@ type Arg struct {
 
 // Message says what to show, not how.
 type Message struct {
+	AttachmentNotice string // short notice to retain when complete text is attached
+	AttachmentText   string // finished attachment fallback text, when supplied by the producer
+
 	Text    string
+	Links   []Link // optional navigation, never a submitted action
 	Files   []File
 	Choices []Choice    // rendered as buttons or a menu; each carries an opaque token
 	Multi   bool        // several Choices may be chosen at once; needs Limits.MultiSelect
@@ -415,3 +432,7 @@ func Lookup(name string) (Factory, bool) { return drivers.Lookup(name) }
 
 // Names returns the names of the registered drivers.
 func Names() []string { return drivers.Names() }
+
+// ProgressFormatter gives quiet progress text the service's presentation.
+// Final answers and prompts never pass through it.
+type ProgressFormatter interface{ ProgressText(string) string }

@@ -120,9 +120,9 @@ func (f fixedTerms) View(context.Context, string, []int) (control.HostView, bool
 // plugin's events are read from, and no file under the root, where the
 // database and the chat outbox are. A session that is a thread's names it.
 func TestWindowReportsStayInMemory(t *testing.T) {
-	hostTermsSource = fixedTerms{{Device: "/dev/pts/9", Process: "claude", Tmux: &control.TmuxPane{Pane: "%7", Session: "work", Window: "0", Index: "0"}}}
-	t.Cleanup(func() { hostTermsSource = nil })
+	t.Parallel()
 	root := newRoot(t)
+	hooksAt(t, root).hostTermsSource = fixedTerms{{Device: "/dev/pts/9", Process: "claude", Tmux: &control.TmuxPane{Pane: "%7", Session: "work", Window: "0", Index: "0"}}}
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = true })
 	startDaemon(t, root)
 	c, err := wire.Dial(root)

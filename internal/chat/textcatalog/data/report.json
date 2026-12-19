@@ -1,0 +1,51 @@
+[
+  {
+    "id": "report.offer",
+    "en": "Failure report available ({{.count}} failures). Latest thread: {{.thread}}\n\n{{.draft}}\nReview the draft before filing. Nothing is submitted automatically.",
+    "ja": "失敗レポートを作成できます（失敗 {{.count}} 件）。最新のスレッド: {{.thread}}\n\n{{.draft}}\n送信前に下書きを確認してください。自動では送信されません。",
+    "params": [
+      "count",
+      "thread",
+      "draft"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "report.review_draft",
+    "en": "Review issue draft",
+    "ja": "Issue の下書きを確認",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "report.summary_offer",
+    "en": "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it.",
+    "ja": "\n任意の要約: 最近のスレッドイベントを設定済みのエージェントに送信し、エージェントの利用枠を消費します。明示的に依頼した場合のみ実行します。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "report.request_summary",
+    "en": "Request agent summary",
+    "ja": "エージェントに要約を依頼",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "report.summary_success",
+    "en": "Requested agent summary for {{.thread}}. Review before filing; nothing is submitted automatically.\n\n{{.draft}}",
+    "ja": "依頼した {{.thread}} のエージェント要約です。送信前に確認してください。自動では送信されません。\n\n{{.draft}}",
+    "params": [
+      "thread",
+      "draft"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "report.summary_failure",
+    "en": "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer.",
+    "ja": "レポートの要約を完了できませんでした。何も送信されていません。明示的に再試行するには、案内に記載されたスレッド番号を使い、hataori report THREAD --summary を実行してください。",
+    "params": [],
+    "kind": "text"
+  }
+]

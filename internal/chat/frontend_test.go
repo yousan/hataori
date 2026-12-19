@@ -161,7 +161,7 @@ func newFront(t *testing.T, ws workspaces, opts ...func(*FrontEnd)) *front {
 	d := fake.New()
 	r := &starts{}
 	fe := &FrontEnd{Name: "chat", Driver: d, Trigger: "!go", People: testPeople(), Log: lg,
-		Outbox: &Outbox{Store: st, Client: "chat", Driver: d, Log: lg, Retry: 5 * time.Millisecond},
+		Outbox: &Outbox{Store: st, Client: "chat", Driver: d, People: testPeople(), Log: lg, Retry: 5 * time.Millisecond},
 		Scopes: map[string]Scope{channel: {Enabled: true}, "off": {}}}
 	c := &core.Core{Store: st, Machine: &session.Machine{Store: st}, Log: lg, Agent: "agent", Runner: r, Workspaces: ws,
 		People: testPeople(),
@@ -267,7 +267,7 @@ type failStart struct {
 }
 
 func (s failStart) Start(ctx context.Context, r control.StartRequest) (control.ThreadID, error) {
-	if _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
+	if _, _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
 		return 0, err
 	}
 	return 0, errors.New("stopped")
@@ -318,6 +318,11 @@ func TestTriggerAfterALostThreadAnswerOpensOneThread(t *testing.T) {
 	}
 	if l := f.runner.all(); len(l) != 1 || l[0].Thread != f.threadAt(t, ths[0].Opened) {
 		t.Fatalf("started %+v, want one start in %s", l, ths[0].Opened.Thread)
+	}
+	var opened bool
+	var since int64
+	if err := f.core.Store.DB.QueryRow(`SELECT opened, since FROM links WHERE thread = ?`, ths[0].Opened.Thread).Scan(&opened, &since); err != nil || !opened || since != 0 {
+		t.Fatalf("recovered client thread: opened %v, since %d, error %v", opened, since, err)
 	}
 }
 

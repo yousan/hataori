@@ -21,6 +21,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// DefaultProbeTimeout bounds one main probe of a worker (health, then
+// inventory) when Options leaves ProbeTimeout unset.
+const DefaultProbeTimeout = 2 * time.Second
+
 type Options struct {
 	// capture is used only by isolated fixture capture tests, never production logs.
 	capture func(Cause, []byte)
@@ -91,7 +95,7 @@ func New(ctx context.Context, options Options) (*Pool, error) {
 		options.ConnectTimeout = 10 * time.Second
 	}
 	if options.ProbeTimeout == 0 {
-		options.ProbeTimeout = 2 * time.Second
+		options.ProbeTimeout = DefaultProbeTimeout
 	}
 	if options.ProbeInterval == 0 {
 		options.ProbeInterval = 3 * time.Second

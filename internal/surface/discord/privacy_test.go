@@ -3,7 +3,8 @@ package discord
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -96,9 +97,11 @@ func TestPrivateOptInDoesNotAcceptInvalidCapturedThreadMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			f := &chat.FrontEnd{Name: "discord", Driver: d, Outbox: &chat.Outbox{Store: st}, AnswerPolicies: map[string]chat.AnswerPolicy{conv.Channel: {PrivateThreads: true}}}
-			if err := f.CheckScopedLink(t.Context(), control.LinkRef{Client: "discord", Channel: conv.Channel, Thread: conv.Thread}, control.KindConversation, conv.Channel); !errors.Is(err, control.ErrForbidden) {
-				t.Fatalf("invalid %s accepted under opt-in: %v", bad, err)
+			f := &chat.FrontEnd{Name: "discord", Driver: d, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Outbox: &chat.Outbox{Store: st}, AnswerPolicies: map[string]chat.AnswerPolicy{conv.Channel: {PrivateThreads: true}}}
+			if err := f.CheckScopedLink(t.Context(), control.LinkRef{Client: "discord", Channel: conv.Channel, Thread: conv.Thread}, control.KindConversation, conv.Channel); err == nil {
+				// Unknown privacy is refused: main keeps it retryable
+				// rather than a confirmed-private ErrForbidden.
+				t.Fatalf("invalid %s accepted under opt-in", bad)
 			}
 		})
 	}

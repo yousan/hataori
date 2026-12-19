@@ -1,7 +1,10 @@
+import { workspaceNotice } from "./cache";
+import { MachineStatus } from "./MachineStatus";
+import { stateSince, threadStateName, visibleState } from "./machine";
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { ScopeInfo, ThreadInfo } from "./api";
 import { type Key, lang, t } from "./catalog";
-import { age, displayTitle, fullTitle, scopeLabel, stateName } from "./format";
+import { age, displayTitle, fullTitle, scopeLabel } from "./format";
 import { type OpenInChat, type Show, shows } from "./show";
 import type { Workspace } from "./workspaces";
 
@@ -41,7 +44,7 @@ const columns: { col: Column; head: Key }[] = [
 
 // readable is the workspace of a thread when it could be read.
 function readable(w: Workspace | undefined) {
-  return w && w !== "unreadable" ? w : undefined;
+  return w?.data;
 }
 
 // contextPct is a thread's context use in percent, or null when the agent
@@ -66,28 +69,29 @@ function hasValue(c: Column, x: ThreadInfo, w: Workspace | undefined): boolean {
       return !!readable(w)?.branch;
     case "changes":
     case "unpushed":
-      return !!readable(w);
+      return !!w;
     case "last":
       return !!x.last;
   }
   return true; // state, number, age: every thread has them
 }
 
-function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column>; order: readonly Column[] }) {
-  const { x, w, now, selected, onOpen, shown, order } = props;
+function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column>; order: readonly Column[]; compact: boolean }) {
+  const { x, w, now, selected, onOpen, shown, order, compact } = props;
   const ws = readable(w);
   const pct = contextPct(x);
   const cell = (c: Column, td: ReactNode) => (shown.has(c) ? td : null);
+  const preview = (text: string) => compact ? <span className="cell-preview">{text}</span> : text;
   const row = (
     <tr
       className={selected ? "selected" : undefined}
       data-thread={x.id}
-      data-state={x.state}
+      data-state={visibleState(x)}
       aria-current={selected ? "true" : undefined}
       onClick={() => onOpen(x.id)}
     >
       <td data-col="state">
-        <span className={`dot state-${x.state}`} title={stateName(x.state)} />
+        <span className={`dot state-${visibleState(x)}`} title={threadStateName(x)} />
       </td>
       <td data-col="number">
         <button
@@ -105,7 +109,7 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       {cell(
         "title",
         <td data-col="title" className="cell-title" title={fullTitle(x) || undefined}>
-          {displayTitle(x) || dash()}
+          {preview(displayTitle(x) || dash())}
         </td>,
       )}
       {cell(
@@ -114,8 +118,10 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
           {t("table.agentModel", { agent: x.agent || dash(), model: x.model || dash() })}
         </td>,
       )}
-      <td data-col="age" data-since={x.updated}>
-        {t("table.stateAge", { state: stateName(x.state), age: age(x.updated, now) })}
+      <td data-col="age" data-since={stateSince(x)}>
+        {t("table.stateAge", { state: threadStateName(x), age: age(stateSince(x), now) })}
+        <MachineStatus x={x} now={now} />
+        {workspaceNotice(x, w, now) && <span className="cached" data-workspace-unavailable="">{workspaceNotice(x, w, now)}</span>}
       </td>
       {cell(
         "context",
@@ -146,13 +152,16 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       )}
       {cell(
         "changes",
-        <td data-col="changes">{ws ? t("table.changesValue", { added: ws.added, removed: ws.removed, files: ws.uncommitted }) : dash()}</td>,
+        <td data-col="changes" title={ws?.filters_disabled ? t("workspace.filtersDisabled") : undefined}>
+          {ws ? t("table.changesValue", { added: ws.added, removed: ws.removed, files: ws.uncommitted }) : dash()}
+          {ws?.filters_disabled ? t("workspace.filterMark") : null}
+        </td>,
       )}
       {cell("unpushed", <td data-col="unpushed">{ws ? numbers.format(ws.unpushed) : dash()}</td>)}
       {cell(
         "last",
         <td data-col="last" className="cell-last" title={x.last || undefined}>
-          {x.last || dash()}
+          {preview(x.last || dash())}
         </td>,
       )}
     </tr>
@@ -212,7 +221,7 @@ export function AllThreads({ threads, workspaces, now, selected, onOpen, show, o
             </th>
           </tr>
           {l.map((x) => (
-            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} order={heads.map(c => c.col)} />
+            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} order={heads.map(c => c.col)} compact={compact} />
           ))}
         </tbody>
       ))}

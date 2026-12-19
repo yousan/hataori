@@ -1,0 +1,10 @@
+agent on test-instance is logged out.
+Its configuration directory:
+[verbatim]
+example-config
+[end of verbatim]
+Stopped threads (2):
+- #1 first
+- #2 second
+Sign in at https://login.example.invalid/device?state=EXAMPLE
+Then send the code you get here, until 12:34 UTC.

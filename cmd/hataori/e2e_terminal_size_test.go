@@ -20,6 +20,7 @@ import (
 // No session runs when the daemon stops, and the daemon listens on a new
 // address each time: the page signs in again after each start.
 func TestSessionTerminalSize(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	stop := runDaemon(t, root)
 	c, err := wire.Dial(root)

@@ -19,6 +19,7 @@ import (
 // hataori binary is this test binary. It must print the session's own
 // status line and exit, not run the test suite.
 func TestStatusLineCommandRunsHere(t *testing.T) {
+	t.Parallel()
 	dir, state := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
 		t.Fatal(err)

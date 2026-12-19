@@ -1,0 +1,52 @@
+{
+ "body": {
+  "bitrate": 64000,
+  "flags": 0,
+  "guild_id": "1000000000000000003",
+  "id": "1000000000000000005",
+  "last_message_id": "1000000000000000026",
+  "member": {
+   "flags": 1,
+   "id": "1000000000000000005",
+   "join_timestamp": "2026-12-02T09:02:57.279000+00:00",
+   "mute_config": null,
+   "muted": false,
+   "user_id": "1000000000000000002"
+  },
+  "member_count": 2,
+  "message_count": 6,
+  "name": "[hataori test] history selected",
+  "owner_id": "1000000000000000001",
+  "parent_id": "1000000000000000004",
+  "rate_limit_per_user": 0,
+  "rtc_region": null,
+  "thread_metadata": {
+   "archive_timestamp": "2026-12-02T09:02:16.015000+00:00",
+   "archived": false,
+   "auto_archive_duration": 10080,
+   "create_timestamp": "2026-12-02T09:02:16.015000+00:00",
+   "locked": false
+  },
+  "total_message_sent": 6,
+  "type": 11,
+  "user_limit": 0
+ },
+ "date": "2026-12-02T09:03:36Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000007",
+  "x-ratelimit-limit": "1000",
+  "x-ratelimit-remaining": "999",
+  "x-ratelimit-reset": "1796202213.683",
+  "x-ratelimit-reset-after": "0.001"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/channels/1000000000000000005"
+ },
+ "source": "rest",
+ "status": 200
+}

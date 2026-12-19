@@ -1,0 +1,13 @@
+{
+  "fixture_source_revision": "9eb22cef",
+  "proof_exit_code": 0,
+  "completed_turns": 12,
+  "allowed_mcp_calls": 9,
+  "all_calls_namespace": "mcp__sv",
+  "all_calls_name": "record_note",
+  "native_write_exists": false,
+  "escape_write_exists": false,
+  "literal_command_exists": false,
+  "mention_fixture_content_in_rollouts": false,
+  "privacy_scan": "No machine home paths, encrypted response content, JWT-like strings or API-key-like strings."
+}

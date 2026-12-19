@@ -23,6 +23,7 @@ func memberStatus(t *testing.T, r *setupDaemon, ref string) control.DashboardSet
 	return s
 }
 func TestMemberDashboardFakeDaemonPrivateNoticeRestartAndNoGrant(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	configureDashboardAccessNotices(r.c, []*chat.FrontEnd{r.f})
 	c := r.command("member-request", "guest-fixture", "request", control.DashboardSetupStatus{})
@@ -113,6 +114,7 @@ func attachAccessDriver(r *setupDaemon, mode string) *accessDMDriver {
 	return d
 }
 func TestMemberDashboardOwnerDMFailuresRemainPrivateAndBounded(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"owner-refused", "owner-unknown", "owner-partial"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newSetupDaemon(t)
@@ -154,6 +156,7 @@ func TestMemberDashboardOwnerDMFailuresRemainPrivateAndBounded(t *testing.T) {
 	}
 }
 func TestMemberDashboardRequesterDMFailureHasSafeHintAndResume(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	d := attachAccessDriver(r, "requester-refused")
 	c := surface.Command{ID: "no-private-handle", Name: "dashboard", Conv: surface.Conversation{Channel: "scope-fixture"}, Author: surface.Author{ID: "guest-fixture", Kind: surface.Person}, Args: []surface.Arg{{Name: "action", Value: "request"}}}
@@ -190,6 +193,7 @@ func TestMemberDashboardRequesterDMFailureHasSafeHintAndResume(t *testing.T) {
 }
 
 func TestMemberDashboardNoticeExcludesUnrelatedScopeAndSource(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	data := strings.Replace(setupSource, `"scopes":[`, `"scopes":[{"key":"unrelated-private-scope","client":"chat","people":[],"enabled":true},`, 1)
 	r.write(t, []byte(data))
@@ -208,6 +212,7 @@ func TestMemberDashboardNoticeExcludesUnrelatedScopeAndSource(t *testing.T) {
 }
 
 func TestMemberDashboardTextRequestUsesTheSamePrivatePendingPath(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	configureDashboardAccessNotices(r.c, []*chat.FrontEnd{r.f})
 	in := surface.Inbound{Ref: surface.MessageRef{Conv: surface.Conversation{Channel: "scope-fixture"}, ID: "text-request"}, Author: surface.Author{ID: "guest-fixture", Kind: surface.Person}, Text: "!go dashboard request scope-fixture web"}
@@ -230,6 +235,7 @@ func TestMemberDashboardTextRequestUsesTheSamePrivatePendingPath(t *testing.T) {
 }
 
 func TestMemberDashboardNoticeRechecksCurrentAuthorityAfterOpeningDM(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"scope", "owner"} {
 		t.Run(change, func(t *testing.T) {
 			r := newSetupDaemon(t)

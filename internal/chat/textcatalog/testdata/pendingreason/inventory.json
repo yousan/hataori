@@ -1,0 +1,52 @@
+{
+  "sha": "a5f1fcd3c08934f34bc528b2b728464b3a694f26",
+  "sources": [
+    {
+      "id": "pendingreason.machine_unavailable",
+      "code": "machine_unavailable",
+      "path": "internal/core/away.go",
+      "symbol": "hold",
+      "literal": "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.",
+      "occurrences": 1,
+      "facts": [
+        {
+          "name": "actions wait for reconciliation",
+          "en": "accepted actions wait for reconciliation",
+          "ja": "受け付けた操作は、状態の照合が済むまで待機します"
+        },
+        {
+          "name": "a pending stop has not stopped anything",
+          "en": "No pending stop has stopped anything.",
+          "ja": "保留中の停止は、まだ何も停止していません"
+        }
+      ],
+      "consumer": {
+        "path": "internal/chat/show.go",
+        "symbol": "rowsFor",
+        "condition": "d.State == \"pending\"",
+        "expression": "surface.Message{Text: f.pendingNotice(e.Scope, d)}",
+        "why": "the machine_action pending notice renders explicit codes through pendingReasonText in the scope language; legacy uncoded reasons remain opaque"
+      }
+    }
+  ],
+  "fallbacks": [
+    {
+      "id": "pendingreason.unknown",
+      "why": "a pending notice with a code this version does not know (from a newer daemon): a bounded generic line that shows neither the code nor the producer's words and claims nothing has completed"
+    }
+  ],
+  "excluded_families": [
+    {
+      "family": "actionreason",
+      "why": "refused held actions (actionreason.held.*, #1962 / PR #2276) and proposal failures; a pending notice is not a refusal"
+    },
+    {
+      "family": "delivery",
+      "why": "placement and delivery notices (#1792); the placement event's own reason is not the held-action pending notice"
+    },
+    {
+      "family": "command",
+      "why": "placement and status wrappers of commands (command.status.*); not the machine_action event"
+    }
+  ]
+}

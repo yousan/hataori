@@ -712,10 +712,15 @@ func (c *conn) askRunning(ctx context.Context) error {
 		}
 	}
 	defer cn.Close()
+	stopCancel := context.AfterFunc(ctx, func() { cn.Close() })
+	defer stopCancel()
 	cn.SetDeadline(time.Now().Add(10 * time.Minute)) // the other one may still wait for a passphrase
 	fmt.Fprintln(cn, reqOpen)
 	reply, err := bufio.NewReader(cn).ReadString('\n')
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fail("the hataori connect that runs for %s did not answer: %v", c.opts.Target, err)
 	}
 	if reply = strings.TrimSpace(reply); reply != repOK {

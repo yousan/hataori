@@ -152,7 +152,7 @@ func TestLinkThreadsOnTheReleasedDatabase(t *testing.T) {
 		"chat_outbox":   `SELECT ` + outboxCols + ` FROM chat_outbox ORDER BY id`,
 		"chat_inbound":  `SELECT * FROM chat_inbound ORDER BY client, channel, thread`,
 		"chat_cursors":  `SELECT * FROM chat_cursors ORDER BY client`,
-		"chat_triggers": `SELECT * FROM chat_triggers ORDER BY client, channel, message`,
+		"chat_triggers": `SELECT client, channel, message, text, received_at, thread FROM chat_triggers ORDER BY client, channel, message`,
 		"inbox":         `SELECT * FROM inbox ORDER BY key`,
 		"sessions":      `SELECT ` + sessionCols + ` FROM sessions ORDER BY id`,
 		"turns":         `SELECT id, session_id, started_by, trigger, started_at, ended_at, status, reason, background FROM turns ORDER BY id`,
@@ -361,7 +361,7 @@ func TestRelease226KeepsItsCursors(t *testing.T) {
 	unchanged := map[string]string{
 		"chat_inbound":  `SELECT * FROM chat_inbound ORDER BY client, channel, thread`,
 		"chat_cursors":  `SELECT * FROM chat_cursors ORDER BY client`,
-		"chat_triggers": `SELECT * FROM chat_triggers ORDER BY client, channel, message`,
+		"chat_triggers": `SELECT client, channel, message, text, received_at, thread FROM chat_triggers ORDER BY client, channel, message`,
 		"chat_outbox":   `SELECT ` + outboxCols + ` FROM chat_outbox ORDER BY id`,
 		"links":         `SELECT id, thread_id, client, channel, thread, made_by, created_at FROM links ORDER BY id`,
 	}

@@ -39,6 +39,8 @@ type deferredPeer struct {
 	closePeer    func() error
 	ordinary     int
 	ordinaryData [][]byte
+	// fault runs once, at the next capability query, before it is answered.
+	fault func()
 }
 
 func (p *deferredPeer) listen(t *testing.T, dir string) {
@@ -100,6 +102,15 @@ func (p *deferredPeer) serve(c net.Conn) {
 		}
 		if dec.Decode(&req) != nil {
 			return
+		}
+		if req.Op == "input-capability" {
+			p.mu.Lock()
+			fault := p.fault
+			p.fault = nil
+			p.mu.Unlock()
+			if fault != nil {
+				fault()
+			}
 		}
 		p.mu.Lock()
 		reply := map[string]any{"ok": true}
@@ -246,7 +257,7 @@ func deferredNativeScenario(t *testing.T, scenario string) (before [][]byte, com
 }
 
 func TestDeferredRecovery(t *testing.T) {
-	for _, boundary := range []string{"accepted", "frozen", "lost-reply", "reserved", "reserved-action", "reserved-held", "holder-preference", "unsupported-remote", "unsupported-held", "unsupported-codec", "unsupported-adapter", "unsupported-old", "ack-uncommitted", "ack-committed", "refused", "absent-active", "late-action", "cached-ack-failure"} {
+	for _, boundary := range []string{"accepted", "frozen", "lost-reply", "reserved", "reserved-action", "reserved-held", "holder-preference", "unsupported-remote", "unsupported-held", "unsupported-codec", "unsupported-adapter", "unsupported-old", "ack-uncommitted", "ack-committed", "refused", "absent-active", "late-action", "cached-ack-failure", "freeze-read-failure", "freeze-commit-failure", "absent-read-failure"} {
 		t.Run(boundary, func(t *testing.T) {
 			ctx := context.Background()
 			before, _, response, started, user, ended, text := deferredNative(t)
@@ -269,7 +280,7 @@ func TestDeferredRecovery(t *testing.T) {
 			r.RevalidatePending = c.RevalidatePending
 			r.RevalidateInitial = c.RevalidateInitial
 			for _, q := range []string{
-				`UPDATE threads SET state='idle',repo='repo' WHERE id=1`,
+				`UPDATE threads SET state='idle',repo='repo',workspace='fixture-worker' WHERE id=1`,
 				`UPDATE sessions SET state='idle' WHERE id=1`,
 				`INSERT INTO workspaces(id,thread_id,path,remote,state) VALUES(1,1,'fixture-worker','repo','ready')`,
 				`INSERT INTO threads(id,scope,key,started_by,state,confined,kind,created_at,updated_at) VALUES(2,'s','sv','owner','running',1,'supervisor',0,0)`,
@@ -328,9 +339,10 @@ func TestDeferredRecovery(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if boundary == "accepted" || boundary == "frozen" || boundary == "absent-active" || boundary == "late-action" {
+			freezeFault := boundary == "freeze-read-failure" || boundary == "freeze-commit-failure"
+			if boundary == "accepted" || boundary == "frozen" || boundary == "absent-active" || boundary == "late-action" || freezeFault || boundary == "absent-read-failure" {
 				r.point = func(point string) {
-					if ((boundary == "accepted" || boundary == "late-action") && point == "before pending dispatch") || ((boundary == "frozen" || boundary == "absent-active") && point == "deferred frozen") {
+					if ((boundary == "accepted" || boundary == "late-action" || freezeFault) && point == "before pending dispatch") || ((boundary == "frozen" || boundary == "absent-active" || boundary == "absent-read-failure") && point == "deferred frozen") {
 						panic("fixture daemon stops")
 					}
 				}
@@ -401,6 +413,39 @@ func TestDeferredRecovery(t *testing.T) {
 					}
 				}
 			}
+			// A failed read or commit while freezing, or in the recheck before
+			// the first attempt, decides nothing. The fault is injected after
+			// the pending recheck passed, as the original receiver is reached.
+			var restore func()
+			undecided := func(sql, undo string) {
+				p.mu.Lock()
+				p.fault = func() {
+					if _, e := r.Store.DB.Exec(sql); e != nil {
+						t.Error(e)
+					}
+				}
+				p.mu.Unlock()
+				restore = func() {
+					if _, e := r.Store.DB.Exec(undo); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			switch boundary {
+			case "freeze-read-failure", "absent-read-failure":
+				undecided(`ALTER TABLE requests RENAME COLUMN state TO state_unreadable`, `ALTER TABLE requests RENAME COLUMN state_unreadable TO state`)
+			case "freeze-commit-failure":
+				undecided(`CREATE TRIGGER fixture_fail_freeze BEFORE UPDATE OF written ON pending_inputs BEGIN SELECT RAISE(ABORT,'fixture freeze commit failure'); END`, `DROP TRIGGER fixture_fail_freeze`)
+			}
+			kept := func(want string) {
+				t.Helper()
+				got, e := api.DeferredSend(ctx, control.DeferredSendRequest{Action: "inspect", Number: queued.Number})
+				if e != nil || got.State != want || p.count() != 0 {
+					t.Fatalf("undecided fault changed the record: %+v %v writes=%d", got, e, p.count())
+				}
+				restore()
+				restore = nil
+			}
 			for range 2 {
 				// Rebuild the actual codec from committed retained reads, restore
 				// Written correlation, commit new output, then reconcile and hand
@@ -418,13 +463,28 @@ func TestDeferredRecovery(t *testing.T) {
 				}
 				r.handOverWritten(lv)
 				readCommit()
-				if e = r.reconcileDeferred(lv); e != nil {
+				e = r.reconcileDeferred(lv)
+				if boundary == "absent-read-failure" && restore != nil {
+					kept("handoff")
+					if e == nil {
+						t.Fatal("undecided recheck reported success")
+					}
+					continue // the next poll reconciles it again
+				}
+				if e != nil {
 					t.Fatal(e)
 				}
 				if e = r.Store.DB.QueryRow(`SELECT coalesce(max(id),0) FROM pending_inputs WHERE session_id=1`).Scan(&lv.upTo); e != nil {
 					t.Fatal(e)
 				}
 				r.handOverPending(lv)
+				if freezeFault && restore != nil {
+					kept("accepted")
+					if !lv.warmPending {
+						t.Fatal("undecided freeze did not reconstruct the held input")
+					}
+					continue // the next poll freezes it again
+				}
 				if boundary == "absent-active" || boundary == "late-action" {
 					if p.count() != 0 {
 						t.Fatal("native busy recovery wrote the absent frozen request")
@@ -534,6 +594,9 @@ func TestDeferredRecovery(t *testing.T) {
 						t.Fatalf("later durable input stranded after receipt completion: writes=%d written=%d horizon=%d", p.ordinaryCount(), written, lv.upTo)
 					}
 				}
+			}
+			if restore != nil {
+				t.Fatal("the undecided fault was never reached")
 			}
 			if p.count() != 1 {
 				t.Fatalf("physical fixture writes %d", p.count())

@@ -16,6 +16,7 @@ import (
 // proof of design section 4.6. Every other potentially destructive call must
 // explain why it cannot touch a workspace, even in docs or a nested module.
 func TestRemovalsAreAllowListed(t *testing.T) {
+	t.Parallel()
 	const list = "testdata/removals.txt"
 	data, err := os.ReadFile(list)
 	if err != nil {

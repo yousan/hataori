@@ -37,9 +37,9 @@ export function useChannelFilter(me: Me | null, layout: ChatLayout[] | null, sco
   }
   const options = useMemo(() => channelOptions(layout, scopes, threads), [layout, scopes, threads]);
   const ready = layout !== null && scopes !== null && threads !== null;
-  const preference = useMemo(() => ready ? reconcileChannels(current.preference, options) : current.preference, [ready, current.preference, options]);
+  const preference = useMemo(() => ready ? reconcileChannels(current.preference, options, layout) : current.preference, [ready, current.preference, options, layout]);
   const selected = selectedChannels(preference, options);
-  // Remove revoked/stale keys only after a complete permitted layout read.
+  // Prune stale channels only for clients included in this permitted read.
   useEffect(() => {
     if (!ready || saved.key !== key || saved.identity !== identity || JSON.stringify(saved.preference) === JSON.stringify(preference)) return;
     const kept = writeChannelPreference(storage(), key, preference);
@@ -47,7 +47,7 @@ export function useChannelFilter(me: Me | null, layout: ChatLayout[] | null, sco
   }, [ready, saved, key, identity, preference]);
 
   const change = (p: ChannelPreference) => {
-    const next = ready ? reconcileChannels(p, options) : p;
+    const next = ready ? reconcileChannels(p, options, layout) : p;
     const kept = writeChannelPreference(storage(), key, next);
     setSaved({ key, identity, preference: next, query: current.query, memoryOnly: !kept });
   };

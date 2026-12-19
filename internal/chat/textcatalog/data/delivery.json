@@ -1,0 +1,72 @@
+[
+  {
+    "id": "delivery.input_waiting",
+    "en": "The message is waiting: {{.reason}}.",
+    "ja": "メッセージは待機中です: {{.reason}}。",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.input_failed",
+    "en": "The input was not delivered: {{.reason}}.",
+    "ja": "入力を配信できませんでした: {{.reason}}。",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.input_failed_text",
+    "en": "The input was not delivered: {{.reason}}.\n{{.text}}",
+    "ja": "入力を配信できませんでした: {{.reason}}。\n{{.text}}",
+    "params": [
+      "reason",
+      "text"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.placed",
+    "en": "Placed on machine {{.machine}}.",
+    "ja": "マシン {{.machine}} に配置しました。",
+    "params": [
+      "machine"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.supervisor_now",
+    "en": "The supervisor is now in thread {{.thread}}.",
+    "ja": "スーパーバイザーは現在スレッド {{.thread}} にいます。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.supervisor_now_link",
+    "en": "The supervisor is now in thread {{.thread}}: {{.link}}.",
+    "ja": "スーパーバイザーは現在スレッド {{.thread}} にいます: {{.link}}。",
+    "params": [
+      "thread",
+      "link"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.private_conversation",
+    "en": "Conversations with the supervisor are disabled in private chat threads.",
+    "ja": "非公開のチャットスレッドではスーパーバイザーとの会話は無効です。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "delivery.login_restored",
+    "en": "The agent is logged in again. Send your last message again to go on.",
+    "ja": "エージェントが再ログインしました。続けるには、最後のメッセージをもう一度送信してください。",
+    "params": [],
+    "kind": "text"
+  }
+]

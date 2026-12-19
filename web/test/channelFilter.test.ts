@@ -69,7 +69,7 @@ test("preferences are person/listener scoped, reconcile stale keys, and reset on
   assert.equal(writeChannelPreference(storage, a, p), true);
   assert.ok(!JSON.stringify([...data]).includes("fixture-a"));
   assert.deepEqual(readChannelPreference(storage, b), allChannels());
-  assert.deepEqual(reconcileChannels(readChannelPreference(storage, a), options), { preset: "custom", selected: ["scope:build"], favorites: ["scope:build"] });
+  assert.deepEqual(reconcileChannels(readChannelPreference(storage, a), options, layout), { preset: "custom", selected: ["scope:build"], favorites: ["scope:build"] });
   assert.equal(writeChannelPreference(storage, b, { ...allChannels(), preset: "served" }), true);
   assert.equal(writeChannelPreference(storage, a, null), true);
   assert.deepEqual(readChannelPreference(storage, a), allChannels());
@@ -95,4 +95,76 @@ test("narrow projection retains attention, order and source data without changin
   assert.deepEqual(channelList(threads, new Set(), new Map([[1, {}]]))?.map((x) => x.id), [1, 3]);
   assert.equal(channelList(null, new Set(), new Map()), null);
   assert.equal(JSON.stringify(threads), before);
+});
+
+test("stored unserved selections and favorites survive missing client layouts", async () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+  const key = (await channelPreferenceKey({ person: "fixture-owner", way: "web" }))!;
+  const preference = { preset: "custom" as const, selected: ["chan:fixture/lobby"], favorites: ["chan:fixture/lounge"] };
+  const recorded: ChatLayout[] = [{ client: "fixture", groups: [{ id: "work", channels: [
+    { id: "lobby", threads: [] }, { id: "lounge", threads: [] },
+  ] }] }];
+  for (const missing of [[], [{ client: "other", groups: [] }]] as ChatLayout[][]) {
+    writeChannelPreference(storage, key, preference);
+    for (const read of [missing, recorded]) {
+      const options = channelOptions(read, [], []);
+      writeChannelPreference(storage, key, reconcileChannels(readChannelPreference(storage, key), options, read));
+      assert.deepEqual(readChannelPreference(storage, key), preference);
+      assert.deepEqual([...selectedChannels(readChannelPreference(storage, key), options)], read === recorded ? ["chan:fixture/lobby"] : []);
+    }
+  }
+});
+
+test("only recorded clients lose stale channel keys while unreadable scopes are pruned", () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+  const keys = ["chan:fixture/lobby", "chan:fixture/gone", "chan:absent/keep", "scope:revoked"];
+  writeChannelPreference(storage, "fixture-key", { preset: "custom", selected: keys, favorites: keys });
+  writeChannelPreference(storage, "fixture-key", reconcileChannels(readChannelPreference(storage, "fixture-key"), options, layout));
+  assert.deepEqual(readChannelPreference(storage, "fixture-key"), {
+    preset: "custom", selected: ["chan:fixture/lobby", "chan:absent/keep"], favorites: ["chan:fixture/lobby", "chan:absent/keep"],
+  });
+  const empty = [{ client: "absent", groups: [] }];
+  writeChannelPreference(storage, "fixture-key", reconcileChannels(readChannelPreference(storage, "fixture-key"), channelOptions(empty, [], []), empty));
+  assert.deepEqual(readChannelPreference(storage, "fixture-key"), {
+    preset: "custom", selected: ["chan:fixture/lobby"], favorites: ["chan:fixture/lobby"],
+  });
+});
+
+test("custom checkbox edits keep absent-client selections through storage and layout return", async () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+  const key = (await channelPreferenceKey({ person: "fixture-owner", way: "web" }))!;
+  const scopes = [{ key: "build" }, { key: "deploy" }];
+  const missing: ChatLayout[] = [{ client: "other", groups: [] }];
+  const available = channelOptions(missing, scopes, []);
+  writeChannelPreference(storage, key, {
+    preset: "custom", selected: ["chan:fixture/lobby", "chan:fixture/gone", "scope:build"], favorites: ["chan:fixture/lobby"],
+  });
+  const read = (currentLayout: ChatLayout[]) => {
+    const options = channelOptions(currentLayout, scopes, []);
+    writeChannelPreference(storage, key, reconcileChannels(readChannelPreference(storage, key), options, currentLayout));
+    return readChannelPreference(storage, key);
+  };
+  read(missing);
+  // Exercise the selector's toggle -> hook reconciliation -> persistent write.
+  // Selecting another visible option and deselecting one must both retain the
+  // custom keys that cannot currently be displayed.
+  for (const toggle of ["scope:deploy", "scope:build"]) {
+    const next = toggleChannel(readChannelPreference(storage, key), available, toggle);
+    writeChannelPreference(storage, key, reconcileChannels(next, available, missing));
+    const saved = readChannelPreference(storage, key);
+    assert.ok(saved.selected.includes("chan:fixture/lobby"));
+    assert.ok(saved.selected.includes("chan:fixture/gone"));
+    assert.deepEqual(saved.favorites, ["chan:fixture/lobby"]);
+  }
+  assert.deepEqual([...selectedChannels(readChannelPreference(storage, key), available)], ["scope:deploy"]);
+  const returned = read(layout);
+  assert.deepEqual(new Set(returned.selected), new Set(["chan:fixture/lobby", "scope:deploy"]));
+  assert.deepEqual(returned.favorites, ["chan:fixture/lobby"]);
+  // Switching from a preset does not resurrect its inactive custom selection.
+  const fromServed = toggleChannel({ ...returned, preset: "served", selected: ["chan:absent/old-custom"] }, available, "scope:build");
+  assert.deepEqual(fromServed.selected, ["scope:deploy"]);
+  assert.deepEqual([...selectedChannels(returned, channelOptions(layout, scopes, []))], ["chan:fixture/lobby", "scope:deploy"]);
 });

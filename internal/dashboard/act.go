@@ -79,7 +79,7 @@ func (s *Server) actRoutes() {
 }
 
 // actPaths are the routes that take a POST from the page to act.
-var actPaths = []string{ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath}
+var actPaths = []string{ChannelNamePath, ConversationLimitPath, TrustWithdrawalPath, ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath}
 
 // mayAct reports whether the session's person may give threads input from
 // the dashboard: the daemon answers from the rule that gives their Caller
@@ -319,8 +319,8 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), actTimeout)
 	defer cancel()
 	a := api(r)
-	// A close names no session to the core: as the chat's button does, make
-	// sure that the thread still waits for this choice.
+	// Check the displayed choice before dispatch. The mutation also checks the
+	// expected session atomically, since a retry may replace it after this read.
 	t, err := a.Thread(ctx, req.Thread, 0, 0)
 	if err != nil {
 		s.actAnswer(w, err)
@@ -336,7 +336,11 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 	case control.StartWithoutSettings:
 		err = a.StartWithoutSettings(ctx, req.Thread, req.Session)
 	case control.StartClosed:
-		err = a.CloseThread(ctx, req.Thread)
+		if closer, ok := a.(control.BlockedStartCloser); ok {
+			err = closer.CloseBlockedStart(ctx, req.Thread, req.Session)
+		} else {
+			err = hsession.ErrRefused
+		}
 	default:
 		http.Error(w, "choice is required: trusted, without project settings or closed", http.StatusBadRequest)
 		return
@@ -351,12 +355,23 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 // notBlocked is the answer to a choice that a start does not wait for.
 const notBlocked = "the thread no longer waits for this choice: nothing was changed"
 
+// RefusedHeader names, on a refused stop, why when the page needs to know
+// more than the status: RefusedNotRunning for a turn that was no longer
+// running, which therefore ended before the refusal.
+const (
+	RefusedHeader     = "Hataori-Refused"
+	RefusedNotRunning = "turn-not-running"
+)
+
 // actAnswer answers a send, an answer or a stop: 204, or the refusal with its
 // reason and its status.
 func (s *Server) actAnswer(w http.ResponseWriter, err error) {
 	if err == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if errors.Is(err, hsession.ErrRefused) {
+		w.Header().Set(RefusedHeader, RefusedNotRunning)
 	}
 	code, reason := actStatus(err)
 	if code == http.StatusInternalServerError {

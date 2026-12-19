@@ -29,6 +29,8 @@ import (
 // RemoteMachine is configured authority, never populated from worker output.
 // Open verifies the pinned binding independently on each new connection.
 type RemoteMachine struct {
+	SharedLogin func(context.Context, string, string) bool
+
 	Failed            func(error)
 	Connection        func() Connection
 	Status            func() control.MachineAvailability
@@ -198,7 +200,8 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 		return agent.Spec{}, errors.New("runner: confined sessions must stay local")
 	}
 	var machine string
-	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine); err != nil {
+	var repo string
+	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine,repo FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine, &repo); err != nil {
 		return agent.Spec{}, err
 	}
 	if err := r.reserveRun(ctx, id); err != nil {
@@ -245,6 +248,12 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 		if _, err := r.Store.DB.ExecContext(ctx, `UPDATE session_machine_runs SET phase='starting' WHERE session_id=? AND run=?`, id, remote.Target.Run); err != nil {
 			return agent.Spec{}, err
 		}
+	}
+	if len(r.RepositoryEnv[repo]) != 0 {
+		// Worker configuration is worker-local authority. The protocol
+		// deliberately refuses caller-supplied environment; expose the
+		// unsupported repository override without logging names or values.
+		r.Log.Warn("repository environment is not applied on a remote machine", "session", id, "thread", int64(thread), "machine", machine)
 	}
 	m, err := remote.Request("start", "start-"+remote.Target.Run, workerproto.Start{Admission: r.Remotes[machine].Admission, AgentConfig: workerproto.AgentConfig{Agent: name, Config: config}, Holder: "own", Workspace: workspace, Model: spec.Model, Effort: spec.Effort, Resume: spec.ResumeID, NoProjectSettings: spec.NoProjectSettings})
 	if err != nil {
@@ -401,28 +410,27 @@ func (r *Runner) inheritWorkspace(ctx context.Context, id int64, workspace strin
 // actRemote persists the exact effect before sending it. The main's written
 // input marker is already durable. Replay rebuilds codecs without this method.
 func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result error) {
+	// Only an unsuccessful remote observation/effect invalidates the machine.
+	// Local validation and journal failures say nothing about its connection.
+	var remoteFailure bool
 	if r.AwayEnabled && !r.sessionChecked(lv.id) {
 		failed(true) // readiness refused before any effect was journaled or sent
 		return core.ErrMachineUnchecked
 	}
 	defer func() {
-		if result != nil && r.AwayEnabled {
-			key, err := r.sessionMachine(lv.id)
-			if err == nil {
-				if m := r.Remotes[key]; m.Failed != nil {
-					m.Failed(result)
-				}
-			}
-			r.noteRemoteReadFailure(lv)
+		if result != nil && remoteFailure && r.AwayEnabled {
+			r.noteRemoteFailure(lv, result)
 		}
 	}()
 	remote, ok := lv.io.(*machineio.Remote)
 	if !ok {
+		remoteFailure = true
 		return errors.New("runner: remote effect transport is unavailable")
 	}
 	ctx := context.Background()
 	info, err := remote.Info(ctx)
 	if err != nil {
+		remoteFailure = true
 		failed(true)
 		return err
 	}
@@ -471,6 +479,7 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
+			remoteFailure = !actionOnlyFailure(err)
 			var nothing *holder.NotSent
 			failed(errors.As(err, &nothing))
 			return err
@@ -502,30 +511,79 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
+			remoteFailure = !actionOnlyFailure(err)
 			return err
 		}
 	}
 	return nil
 }
 
+// actionOnlyFailure reports an error that ends one action and says nothing
+// about the machine's connection: a failure proven to precede the effect RPC,
+// or the worker's own complete refusal of this effect, durably recorded. A
+// refusal whose code describes the worker or the connection itself, or one
+// joined with a failure to record it, still counts against the machine so its
+// recovery reconciles the action.
+func actionOnlyFailure(err error) bool {
+	var local *localMachineActionError
+	if errors.As(err, &local) {
+		return true
+	}
+	// Only machineEffectFor's bare refusal: anything joined to it is a later
+	// local failure that leaves the action unresolved.
+	nothing, ok := err.(*holder.NotSent)
+	if !ok {
+		return false
+	}
+	refused, ok := nothing.Err.(*machineio.Refused)
+	if !ok {
+		return false
+	}
+	switch refused.Code {
+	case "unavailable", "binding", "incompatible_major", "invalid_message":
+		return false
+	}
+	return true
+}
+
+// localMachineActionError marks failures proven to precede the effect RPC.
+// It is deliberately distinct from NotSent, which also wraps transport errors.
+// Once an RPC is attempted, receipt/persistence ambiguity remains conservative.
+type localMachineActionError struct{ error }
+
+func (e *localMachineActionError) Unwrap() error { return e.error }
+
 func (r *Runner) machineEffect(ctx context.Context, id int64, remote *machineio.Remote, m workerproto.Message, inputs ...string) error {
 	return r.machineEffectFor(ctx, &live{id: id}, remote, m, inputs...)
 }
 
 func (r *Runner) machineEffectFor(ctx context.Context, lv *live, remote *machineio.Remote, m workerproto.Message, inputs ...string) error {
+	inputJSON, _ := json.Marshal(inputs)
+	if _, err := workerproto.Encode(m); err != nil {
+		// This is definite no-write proof, just as an encoded refusal from
+		// Call was before the local check. Retire the matching accepted answer
+		// atomically without inventing a journaled or delivered effect.
+		var resolution error
+		if len(inputs) > 0 {
+			resolution = r.recordActionResolution(lv, 0, string(inputJSON), "refused", false)
+			if errors.Is(resolution, core.ErrMachineUnchecked) {
+				resolution = nil
+			}
+		}
+		return &localMachineActionError{errors.Join(&holder.NotSent{Err: err}, resolution)}
+	}
 	id := lv.id
 	b, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return &localMachineActionError{err}
 	}
-	inputJSON, _ := json.Marshal(inputs)
 	_, err = r.Store.DB.ExecContext(ctx, `INSERT INTO session_machine_actions(session_id,run,operation,key,request,state,inputs) VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(session_id,run,operation,key) DO NOTHING`, id, remote.Target.Run, m.Op, m.Key, string(b), string(inputJSON))
 	if err != nil {
-		return &holder.NotSent{Err: err}
+		return &localMachineActionError{&holder.NotSent{Err: err}}
 	}
 	var action int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT id FROM session_machine_actions WHERE session_id=? AND run=? AND operation=? AND key=?`, id, remote.Target.Run, m.Op, m.Key).Scan(&action); err != nil {
-		return &holder.NotSent{Err: err}
+		return &localMachineActionError{&holder.NotSent{Err: err}}
 	}
 	_, err = remote.Effect(ctx, m)
 	state := "complete"
@@ -543,7 +601,10 @@ func (r *Runner) machineEffectFor(ctx context.Context, lv *live, remote *machine
 		if errors.Is(resolution, core.ErrMachineUnchecked) {
 			resolution = nil
 		}
-		return errors.Join(err, resolution)
+		if resolution != nil {
+			return errors.Join(err, resolution)
+		}
+		return err
 	}
 	if _, e := r.Store.DB.ExecContext(ctx, `UPDATE session_machine_actions SET state=? WHERE session_id=? AND run=? AND operation=? AND key=?`, state, id, remote.Target.Run, m.Op, m.Key); e != nil {
 		return errors.Join(err, e)
