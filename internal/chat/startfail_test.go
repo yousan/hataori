@@ -535,7 +535,7 @@ func TestAReplacedSessionsFailureIsNotShown(t *testing.T) {
 			}
 			f.showing(t)
 			ended(f, t, id, 1, "failure", "login")
-			last := failureLine("login")
+			last := "The turn failed: the agent is not logged in."
 			f.postedUntil(t, id, last)
 			if c.reason == "cannot resume" {
 				want = append(want, ReplacedLine)
