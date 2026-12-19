@@ -990,6 +990,7 @@ var migrations = []Migration{
 			accepted_at INTEGER NOT NULL DEFAULT 0
 		)`,
 	)},
+	supervisorHeldResetThreadMigration,
 	{Name: "threads.closed_by_age", Up: execAll(
 		`ALTER TABLE threads ADD COLUMN closed_by_age INTEGER NOT NULL DEFAULT 0`,
 	)},

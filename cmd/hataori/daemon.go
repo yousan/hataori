@@ -268,7 +268,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		keys = append(keys, s.Key)
 	}
 	sort.Strings(keys)
-	maker := workspace.Maker{Root: abs}
+	maker := workspace.Maker{Root: abs, Log: lg}
 	// The only way the daemon removes a workspace (design, section 4.6).
 	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
@@ -283,6 +283,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
+	// An owner's switch hands off what a fallback move does (#2932).
+	c.HandoffFacts = fallbackFacts(maker, forges, lg)
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
 			c.LocalAgents = machine.Agents
@@ -769,7 +771,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		fbCtx, fbCancel := context.WithCancel(ctx)
 		fbDone := make(chan struct{})
 		defer func() { fbCancel(); <-fbDone }()
-		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		fb := &core.WorkerFallbacks{Core: c, Facts: c.HandoffFacts, Log: lg}
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)
@@ -947,6 +949,15 @@ func purgePass(ctx context.Context, rm workspace.Remover, lg *slog.Logger) {
 		}
 		if err != nil {
 			lg.Error("trash purge", "err", err)
+		}
+		// Obsolete reflink checkout bases go through the same complete removal
+		// proof and trash retention, away from workspace creation.
+		retired, err := rm.RetireBases(ctx)
+		for _, b := range retired {
+			lg.Info("checkout base retired", "base", b)
+		}
+		if err != nil {
+			lg.Warn("checkout base retirement", "err", err)
 		}
 		select {
 		case <-ctx.Done():
