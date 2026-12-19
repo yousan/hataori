@@ -18,6 +18,7 @@ import (
 // The test binary is also the session host: `<test binary> host-role <dir>`
 // runs host.Run, as `hataori host` does.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "host-role" {
 		if err := host.Run(os.Args[2]); err != nil {
 			os.Exit(1)

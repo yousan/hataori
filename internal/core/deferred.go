@@ -590,9 +590,17 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	caller.RefuseBusy = true
 	caller.OrdinaryOnly = true
 	caller.Via = control.ViaDeferred
+	// An approved proposal's marks, as stored with it, mark the worker's
+	// conversation with this input; an instruction never proposed has none.
+	var outside []control.OutsideText
+	if r.Proposal != 0 {
+		if outside, err = proposalMarks(ctx, d.Core.Store.DB, r.issuer, r.Proposal); err != nil {
+			return err // decided nothing: the record waits for the next dispatch
+		}
+	}
 	a := d.Core.As(caller).(*api)
 	a.deferredID = r.Number
-	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text}, control.Refuse, &sendGuard{deferred: r.Number})
+	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text, Outside: outside}, control.Refuse, &sendGuard{deferred: r.Number})
 	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) || isReadFailure(err) {
 		return nil
 	}

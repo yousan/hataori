@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,13 +26,25 @@ import (
 // is not one it knows, with every file trusted too, which must not make it
 // answer.
 func TestTrustDialogsOf2_1_346(t *testing.T) {
-	dirs, err := filepath.Glob("testdata/2.1.346/trust_*")
-	if err != nil || len(dirs) < 41 {
+	replayLiveTrustRuns(t, "2.1.346", 41)
+}
+
+// replayLiveTrustRuns replays every trust_* capture of version, of which
+// there are at least, as TestTrustDialogsOf2_1_346 says.
+func replayLiveTrustRuns(t *testing.T, version string, least int) {
+	dirs, err := filepath.Glob(filepath.Join("testdata", version, "trust_*"))
+	if err != nil || len(dirs) < least {
 		t.Fatalf("captures %v: %v", dirs, err)
 	}
 	keyNames := map[string]string{`"\x1b[B"`: "down", `"\r"`: "enter"}
 	for _, d := range dirs {
 		name := filepath.Base(d)
+		if strings.HasPrefix(name, "trust_dir_hooks_") {
+			continue // #855 changes the historical refusal reason; TestDirectoryHooksExactTrust replays these
+		}
+		if _, err := os.Stat(filepath.Join(d, "metadata.json")); err == nil {
+			continue // no-input captures record no keys or events; TestCollectNoKeyTrust and TestDirectoryHooksExactTrust replay them
+		}
 		if strings.HasPrefix(name, "trust_mcp_") {
 			continue // no event is recorded for them; TestMCPServerDialogFailsTheStart replays them
 		}
@@ -49,7 +62,7 @@ func TestTrustDialogsOf2_1_346(t *testing.T) {
 			if len(recorded) > 0 {
 				spec = agent.Spec{}
 			}
-			keys, events := replayTrustOf(t, "2.1.346", name, spec)
+			keys, events := replayTrustOf(t, version, name, spec)
 			if keys != strings.Join(wantKeys, " ") {
 				t.Fatalf("keys %q; the live run sent %q", keys, wantKeys)
 			}

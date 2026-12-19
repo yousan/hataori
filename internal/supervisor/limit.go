@@ -558,8 +558,9 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	return out, rows.Err()
 }
 
-// carriedOutside reads the outside sources of the held messages the stored
-// wake key carries, for a wake stored by an earlier run.
+// carriedOutside reads the outside sources of the held messages and the
+// marks of the reminders the stored wake key carries, for a wake stored by
+// an earlier run: it is sent marked as it was made.
 func (r *waking) carriedOutside(ctx context.Context, key string) ([]control.OutsideText, error) {
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT outside FROM supervisor_held WHERE scope = ? AND wake = ? ORDER BY id`, r.w.Scope, key)
 	if err != nil {
@@ -583,7 +584,17 @@ func (r *waking) carriedOutside(ctx context.Context, key string) ([]control.Outs
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
 	}
-	return heldOutside(held), nil
+	reminders, err := r.carriedReminderOutside(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	out := heldOutside(held)
+	for _, source := range reminders {
+		if !slices.Contains(out, source) {
+			out = append(out, source)
+		}
+	}
+	return out, nil
 }
 
 // carriesHeld marks the held messages a wake about to be stored carries.

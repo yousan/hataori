@@ -323,9 +323,10 @@ func (h *host) stream(c *net.UnixConn, enc *json.Encoder, req request, read func
 }
 
 // KeptTerminal returns the terminal log kept in stateDir, as the last host
-// there left it, for a person to look at. It is nil when there is none.
+// there left it, for a person to look at, compressed or not (ReadKept). It
+// is nil when there is none.
 func KeptTerminal(stateDir string) []byte {
-	b, _ := os.ReadFile(filepath.Join(stateDir, TerminalLog))
+	b, _ := ReadKept(filepath.Join(stateDir, TerminalLog))
 	return b
 }
 

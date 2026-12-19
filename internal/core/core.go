@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/handoff"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/placement"
 	"github.com/yousan/hataori/internal/session"
@@ -176,6 +177,15 @@ type Remover interface {
 	// the workspace was not removed; a refusal of the proof implements
 	// RemovalRefusal.
 	Remove(ctx context.Context, dir string) (trash string, err error)
+}
+
+// Records compresses the records a removed thread's sessions keep, and
+// puts them back as they were for a reopen. Neither call touches a session
+// whose records are already in the form asked for, and either finishes what
+// an earlier one that a crash stopped began.
+type Records interface {
+	CompressRecords(ctx context.Context, sessionID int64) error
+	ExpandRecords(ctx context.Context, sessionID int64) error
 }
 
 // Restorer brings back the directory of a removed or closed thread for a
@@ -342,6 +352,15 @@ type AgentDefaults struct{ Model, Effort string }
 // Core is the core of one instance. It has no operations of its own: use
 // As to get an API bound to a caller.
 type Core struct {
+	// SwitchCaller rebuilds a durable request's grant from current daemon
+	// configuration. Saved May/Scopes/Limit values are never authorization.
+	SwitchCaller func(context.Context, control.Caller, string, string) (control.Caller, error)
+	// HandoffFacts tells what is known of the work of a thread whose agent
+	// an owner switches, for its handoff, as WorkerFallbacks.Facts does for
+	// a fallback move. It is told only of a thread whose workspace is on
+	// this machine. Nil tells the workspace's branch only.
+	HandoffFacts func(context.Context, FallbackThread) handoff.Facts
+
 	Subscriptions *Subscriptions
 
 	// Attachments resolves authorized service references. Nil reports them as
@@ -411,6 +430,9 @@ type Core struct {
 	// Restorer takes a removed thread's workspace back from trash, or makes
 	// it again, for a reopen; nil refuses a reopen that needs either.
 	Restorer Restorer
+	// Records compresses a removed thread's session records and expands
+	// them for a reopen; nil leaves them as they are.
+	Records Records
 	// Hooks runs the plugins' handlers on the input hook points (design,
 	// section 7.3) inside Start and Send, before the input is accepted.
 	// Nil: there are none, and input is not held up.
@@ -544,6 +566,8 @@ func (c *Core) AsFresh(caller control.Caller) control.API {
 var ErrAwake = errors.New("the thread is not asleep")
 
 type api struct {
+	switchReplay int64 // daemon-only row of an input held behind a switch
+
 	deferredID   int64 // daemon-only dispatch; never restored from caller provenance
 	heldReplay   bool
 	heldActionID int64
@@ -1889,7 +1913,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key, Text: r.Input.Text, Link: r.Input.Link,
 			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files, Outside: r.Input.Outside}
 		kept := first
-		if waits || held {
+		// cut: the session's first input stands empty while the real one
+		// waits for a place or is held; a placement wait keeps it there.
+		cut := waits || held
+		if cut {
 			first = FirstInput{Dir: dir}
 		}
 		fi, _ := json.Marshal(first)
@@ -1938,8 +1965,24 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 
 		}
-		if _, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside); err != nil {
+		line, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside)
+		if err != nil {
 			return err
+		}
+		if line != "" {
+			// The first input begins with the outside line, as any later
+			// input of a marked conversation does. An input that waits for
+			// a place is a confined thread's, whose launch adds the line of
+			// the marks it has by then.
+			if !cut {
+				first.Context = line + first.Context
+				if fi, err = json.Marshal(first); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input=? WHERE id=?`, string(fi), sessionID); err != nil {
+					return err
+				}
+			}
 		}
 		d := map[string]any{"thread": thread, "session": sessionID, "repo": r.Repo,
 			"principal": string(a.caller.Principal), "model": model, "effort": effort, "kind": string(kind)}
@@ -2744,7 +2787,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	if err := a.ordinaryOnly(ctx, "Send", scope, id); err != nil {
 		return err
 	}
-	if key != "" {
+	if key != "" || a.switchReplay != 0 {
 		// One Send of a key at a time, so that the key's check below and the
 		// transaction that takes it see the same.
 		defer a.c.locks.lock("send:" + scope + "\x00" + key)()
@@ -2754,11 +2797,14 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		return err
 	}
 	if propose {
+		if a.switchReplay != 0 {
+			return ErrForbidden
+		}
 		// A mark changes authorization for new calls, not the identity of an
 		// input already accepted under this scope's safe-to-repeat key.
-		if key != "" {
+		if key != "" || a.switchReplay != 0 {
 			var accepted bool
-			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&accepted); err != nil {
+			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, a.sendReceiptKey(scope, key, guard)).Scan(&accepted); err != nil {
 				return err
 			}
 			if accepted {
@@ -2775,8 +2821,27 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 		return a.proposeSend(ctx, scope, id, key, in)
 	}
-	if held, err := a.hold(ctx, id, "send", key, "", heldAction{Input: in, Busy: busy}); err != nil || held {
-		return err
+	if a.switchReplay == 0 && guard == nil && !a.fresh {
+		var held bool
+		err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
+			var err error
+			held, err = a.holdSwitchSendTx(ctx, tx, id, key, in)
+			return err
+		})
+		if err != nil || held {
+			return err
+		}
+	}
+	if a.switchReplay != 0 {
+		// Keep the switch queue's private receipt and row across an outage;
+		// moving it into the old machine queue would reuse its admission key.
+		if err := a.c.requireCheckedMachine(ctx, id); err != nil {
+			return err
+		}
+	} else {
+		if held, err := a.hold(ctx, id, "send", key, "", heldAction{Input: in, Busy: busy}); err != nil || held {
+			return err
+		}
 	}
 	if err := a.subscriptionThread(ctx, "Send", scope, id); err != nil {
 		return err
@@ -2798,6 +2863,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		sid         int64
 		pending     int64
 		accepted    bool
+		switchHeld  bool
 		interrupt   bool
 		waits       bool       // it waits for a place (GiveWaiting)
 		running     int64      // the turn it waits for the end of, when it interrupts
@@ -2813,6 +2879,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	// between the Busy decision and the input.
 	take := func(tx *store.Tx) error {
 		accepted, interrupt, waits, wake = false, false, false, false
+		switchHeld = false
 		pending, running, answer, begin = 0, 0, "", nil
 		selected, replacement = nil, nil
 		var state control.State
@@ -2839,9 +2906,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		if in.Link, err = a.c.ownLink(ctx, tx, id, in.Link, a.caller.From); err != nil {
 			return err
 		}
-		if key != "" {
+		if key != "" || a.switchReplay != 0 {
 			data, _ := json.Marshal(map[string]any{"thread": id, "session": sid, "text": in.Text})
-			ok, err := tx.Accept(ctx, sendInboxKey(scope, key, guard), data)
+			ok, err := tx.Accept(ctx, a.sendReceiptKey(scope, key, guard), data)
 			if err == nil && !ok && guard != nil {
 				guard.repeated = true
 			}
@@ -2896,6 +2963,32 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("core: request: %w", err)
+			}
+		}
+		if a.switchReplay != 0 {
+			if err := a.c.switchInputLink(ctx, tx, id, scope, given.Link, a.switchReplay); err != nil {
+				return err
+			}
+			var first string
+			if err := tx.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=?`, sid).Scan(&first); err != nil {
+				return err
+			}
+			if first != "" {
+				return ErrBusy
+			}
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pending_agent_switches WHERE thread_id=?)`, int64(id)).Scan(&pending); err != nil {
+				return err
+			}
+			if pending {
+				return ErrBusy
+			}
+		}
+		if a.switchReplay == 0 && guard == nil && question == "" && !a.fresh {
+			switchHeld, err = a.holdSwitchInputTx(ctx, tx, id, key, given)
+			if err != nil || switchHeld {
+				accepted = switchHeld
+				return err
 			}
 		}
 		if state == control.Running {
@@ -3040,8 +3133,8 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				}
 				if replacement != nil {
 					sid = replacement.Session
-					if key != "" {
-						_, err = tx.ExecContext(ctx, `UPDATE inbox SET data=json_set(data,'$.session',?) WHERE key=?`, sid, sendInboxKey(scope, key, guard))
+					if key != "" || a.switchReplay != 0 {
+						_, err = tx.ExecContext(ctx, `UPDATE inbox SET data=json_set(data,'$.session',?) WHERE key=?`, sid, a.sendReceiptKey(scope, key, guard))
 					}
 					return err
 				}
@@ -3085,9 +3178,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		if commitFailed {
 			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			var exists bool
-			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&exists)
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, a.sendReceiptKey(scope, key, guard)).Scan(&exists)
 			cancel()
-			keep = key == "" || qerr != nil || exists
+			keep = key == "" && a.switchReplay == 0 || qerr != nil || exists
 		}
 		copiesDone(keep)
 	}()
@@ -3129,10 +3222,16 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 	}
 	if errors.Is(err, errOutsideChanged) {
+		if a.switchReplay != 0 {
+			return ErrForbidden
+		}
 		return a.proposeSend(ctx, scope, id, key, given)
 	}
 	if err != nil || !accepted {
 		return err
+	}
+	if switchHeld {
+		return nil
 	}
 	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
 		a.c.held.taken(id)
@@ -3304,9 +3403,9 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if a.c.Hooks == nil {
 		return in, false, nil
 	}
-	if key != "" {
+	if key != "" || a.switchReplay != 0 {
 		var n int
-		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, sendInboxKey(scope, key, guard)).Scan(&n); err != nil {
+		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, a.sendReceiptKey(scope, key, guard)).Scan(&n); err != nil {
 			return in, false, fmt.Errorf("core: send key: %w", readFailed(err))
 		}
 		if n > 0 {

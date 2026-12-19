@@ -62,3 +62,20 @@ func pendingReasonText(code pendingReason, language string) (string, error) {
 	}
 	return catalog.Render(id, language, map[string]string{})
 }
+
+// pendingNotice renders coded notices in the thread's scope language.
+// Legacy events retain their opaque reason, without classifying its prose.
+func (f *FrontEnd) pendingNotice(scope string, d eventData) string {
+	if d.ReasonCode == "" {
+		return d.Reason
+	}
+	language, err := f.ScopeLanguage(scope)
+	if err != nil {
+		language = "en"
+	}
+	if text, err := pendingReasonText(pendingReason(d.ReasonCode), language); err == nil {
+		return text
+	}
+	// The embedded catalog is checked by tests; this is not reached.
+	return "An accepted machine action is waiting."
+}

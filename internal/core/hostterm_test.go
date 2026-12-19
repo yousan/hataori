@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,23 +112,11 @@ func TestHostScreenReadsATmuxPane(t *testing.T) {
 	}
 	t.Setenv("TMUX", "")
 	ctx := context.Background()
-	sock := []string{"-L", fmt.Sprintf("hataori-core-test-%d", os.Getpid()), "-f", "/dev/null"}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmux := func(args ...string) error {
-		out, err := exec.Command("tmux", slices.Concat(sock, args)...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("tmux %v: %v: %s", args, err, out)
-		}
-		return nil
-	}
-	if err := tmux("new-session", "-d", "-s", "hataori-test", "-x", "80", "-y", "24", "-c", dir,
-		"sh -c 'echo hataori-screen-line; exec sleep 600'"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { tmux("kill-server") })
+	sock := startScreenTmux(t, dir).sock
 
 	f := newFixture(t, fakeOwner{})
 	f.core.HostTerms = &hostterm.Lister{Tmux: sock}
@@ -172,4 +159,13 @@ func TestHostScreenReadsATmuxPane(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// startScreenTmux starts the private tmux server of
+// TestHostScreenReadsATmuxPane: one pane in dir that prints a line and
+// sleeps.
+func startScreenTmux(t *testing.T, dir string) *coreTmux {
+	t.Helper()
+	return startCoreTmux(t, "-d", "-s", "hataori-test", "-x", "80", "-y", "24", "-c", dir,
+		"sh -c 'echo hataori-screen-line; exec sleep 600'")
 }

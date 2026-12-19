@@ -445,9 +445,14 @@ func (o *Outbox) drain(ctx context.Context, conv surface.Conversation) {
 	}
 }
 
+// pendingRows reads conv's pending rows in posting order. It names the
+// partial pending index: without it the planner walks every retained row
+// of the client in the unique index, to save the sort of the few pending
+// rows, and the drain does that on each pass while it holds the store's
+// only connection (#2541).
 func (o *Outbox) pendingRows(ctx context.Context, conv surface.Conversation) ([]pending, error) {
 	rows, err := o.Store.DB.QueryContext(ctx, `SELECT id, event, part, message, decoration, failures, link, hook, hook_text FROM chat_outbox
-		WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
+		INDEXED BY chat_outbox_pending WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
 		o.Client, conv.Channel, conv.Thread)
 	if err != nil {
 		return nil, err
@@ -582,7 +587,7 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 			return failedPost
 		}
 	}
-	if r.decoration && r.failures+1 >= o.MaxFailures && (!meta.Card || o.cardBehind(ctx, conv, r)) {
+	if r.decoration && r.failures+1 >= o.MaxFailures && (!meta.Card || errors.Is(err, surface.ErrRefused) || o.cardBehind(ctx, conv, r)) {
 		o.Log.Warn("chat outbox: dropping a decoration", "key", k, "failures", r.failures+1, "err", err)
 		return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state = 'dropped', failures = failures + 1 WHERE id = ?`, r.id)
 	}
@@ -1065,8 +1070,8 @@ func (o *Outbox) record(ctx context.Context, ok outcome, id int64, q string, arg
 	return ok
 }
 
-// cardBehind permits dropping a failed initial decoration only when ordinary
-// output is waiting behind it. A lone card retains the latest turn state.
+// cardBehind permits dropping a temporarily failed initial decoration when
+// ordinary output is waiting behind it. A lone card retains the latest turn state.
 func (o *Outbox) cardBehind(ctx context.Context, conv surface.Conversation, r pending) bool {
 	var n int
 	err := o.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND state='pending' AND decoration=0 AND (event>? OR (event=? AND part>?))`, o.Client, conv.Channel, conv.Thread, r.event, r.event, r.part).Scan(&n)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,14 @@ type Reminder struct {
 
 	// Listing policy only; the original note remains available for due delivery.
 	listOrigin ReminderOriginProvenance
+	// The marks stored with it from the turn that set it, as far as they
+	// read: the wake that gives it carries them. Any origin not known to be
+	// clean keeps it out of a wake with anything else (markedReminders).
+	outside []control.OutsideText
 }
+
+// marked reports whether r was set by a turn not known to be clean.
+func (r Reminder) marked() bool { return r.listOrigin != ReminderOriginClean }
 
 // Reminders are one scope's reminders, kept in the store: each wakes the
 // supervisor's thread that set it once, at the time it was set for, or the
@@ -242,19 +250,21 @@ func reminderThreadKind(ctx context.Context, tx *store.Tx, scope string, id cont
 
 // cancel cancels reminder id. A session cancels one that its thread set
 // only, and the own thread also one set before reminders kept their
-// thread; any other is refused as one that is not there, so that nothing
-// of another thread's reminder shows. With no thread (Remind), any of the
+// thread and one of a closed, failed or gone conversation, which wakes it;
+// any other is refused as one that is not there, so that nothing of
+// another thread's reminder shows. With no thread (Remind), any of the
 // scope's.
 func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (control.RemindAnswer, error) {
 	var due int64
 	err := m.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		var (
-			owner sql.NullInt64
-			state string
-			wake  sql.NullString
+			owner     sql.NullInt64
+			state     string
+			wake      sql.NullString
+			ownReader bool // the own thread's reader gives it (ownsReminder)
 		)
-		err := tx.QueryRowContext(ctx, `SELECT due, thread, state, wake FROM supervisor_reminders WHERE scope = ? AND id = ?`,
-			m.Scope, id).Scan(&due, &owner, &state, &wake)
+		err := tx.QueryRowContext(ctx, `SELECT due, thread, state, wake, `+ownsReminder+` FROM supervisor_reminders r WHERE scope = ? AND id = ?`,
+			0, m.Scope, id).Scan(&due, &owner, &state, &wake, &ownReader)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -281,7 +291,7 @@ func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (
 			var current *reminderCancelSnapshot
 			if found {
 				current = &reminderCancelSnapshot{Reminder: Reminder{Number: id}, Scope: m.Scope, OwnerThread: control.ThreadID(owner.Int64),
-					LegacyScopeOwned: !owner.Valid, State: state, PendingWake: wake.Valid}
+					LegacyScopeOwned: !owner.Valid, OwnerHandedOver: owner.Valid && ownReader, State: state, PendingWake: wake.Valid}
 			}
 			if _, err := assessReminderCancellation(caller, id, current); err != nil {
 				mine := found && state == reminderOpen && (owner.Valid && owner.Int64 == int64(from.thread) ||
@@ -331,6 +341,7 @@ func (m *Reminders) open(ctx context.Context, target control.ThreadID) (mine, ot
 		}
 		r.Due = time.UnixMilli(ms)
 		r.listOrigin = storedReminderOrigin(outside.String)
+		r.outside = storedReminderMarks(outside.String)
 		if its {
 			mine = append(mine, r)
 		} else {
@@ -404,6 +415,58 @@ func (r *waking) reminded(ctx context.Context) error {
 		return nil
 	}
 	return r.attempt(ctx)
+}
+
+// markedReminders splits due into the reminders set by a clean turn and
+// those set by a marked one, each in order. Text that a marked turn brings
+// is given in a wake of its own (design §7.1, "Text by others", rule 4).
+func markedReminders(due []Reminder) (clean, marked []Reminder) {
+	for _, d := range due {
+		if d.marked() {
+			marked = append(marked, d)
+		} else {
+			clean = append(clean, d)
+		}
+	}
+	return clean, marked
+}
+
+// remindersOutside returns the marks stored with the reminders, each once,
+// in order: the wake that gives them is marked with them.
+func remindersOutside(due []Reminder) []control.OutsideText {
+	var out []control.OutsideText
+	for _, d := range due {
+		for _, source := range d.outside {
+			if !slices.Contains(out, source) {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
+}
+
+// carriedReminderOutside reads the marks of the reminders the stored wake
+// key carries, for a wake stored by an earlier run.
+func (r *waking) carriedReminderOutside(ctx context.Context, key string) ([]control.OutsideText, error) {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT outside FROM supervisor_reminders WHERE scope = ? AND wake = ? ORDER BY due, id`, r.w.Scope, key)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: the reminders of the wake being sent: %w", err)
+	}
+	defer rows.Close()
+	var due []Reminder
+	for rows.Next() {
+		var d Reminder
+		var outside sql.NullString
+		if err := rows.Scan(&outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the reminders of the wake being sent: %w", err)
+		}
+		d.outside = storedReminderMarks(outside.String)
+		due = append(due, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("supervisor: the reminders of the wake being sent: %w", err)
+	}
+	return remindersOutside(due), nil
 }
 
 // errReminder is returned in the transaction that stores a wake when one
@@ -567,6 +630,21 @@ func storedReminderOrigin(raw string) ReminderOriginProvenance {
 		return ReminderOriginMarked
 	}
 	return ReminderOriginClean
+}
+
+// storedReminderMarks reads the originating turn's retained marks for its
+// due delivery. A value that does not read carries no mark; its reminder is
+// still not known to be clean (storedReminderOrigin), so it is still given in
+// a wake of its own.
+func storedReminderMarks(raw string) []control.OutsideText {
+	if storedReminderOrigin(raw) == ReminderOriginClean {
+		return nil
+	}
+	var marks []control.OutsideText
+	if err := json.Unmarshal([]byte(raw), &marks); err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(marks, func(m control.OutsideText) bool { return m == control.OutsideText{} })
 }
 
 // projectOpenReminders is the list boundary. Its structured results retain no

@@ -129,6 +129,31 @@ func MarkConversation(ctx context.Context, tx *Tx, thread control.ThreadID, key 
 	return err
 }
 
+// MarkBound marks the conversation BoundMarks reads: the launch's when key
+// is set, otherwise the thread's current one. As MarkConversation, it must
+// run inside the transaction that commits before the text is given.
+func MarkBound(ctx context.Context, tx *Tx, thread control.ThreadID, key *string, sources []control.OutsideText) error {
+	if key != nil {
+		return MarkConversation(ctx, tx, thread, *key, sources)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT outside_key FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`, int64(thread))
+	if err != nil {
+		return err
+	}
+	current, found := "", false
+	if rows.Next() {
+		found = true
+		err = rows.Scan(&current)
+	}
+	if err = errorsClose(rows, err); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("thread %d has no conversation to mark", thread)
+	}
+	return MarkConversation(ctx, tx, thread, current, sources)
+}
+
 // OutsideLine is daemon-written context, and the notice shown with a
 // proposal. Quote source identifiers so none can impersonate this notice.
 func OutsideLine(sources []control.OutsideText) string {
