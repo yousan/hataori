@@ -479,6 +479,9 @@ type Cleanup struct {
 	// of a thread closed for longer is removed, through the same proof as
 	// hataori remove; "remove_closed_after". Zero, when absent: off.
 	RemoveClosedAfter time.Duration
+	// CloseAsleepAfter closes ordinary worker threads asleep longer than this.
+	// Zero, when absent: off.
+	CloseAsleepAfter time.Duration
 	// CheckTimeout bounds one removal check, the fetch of every remote's
 	// refs included; "check_timeout", DefaultCheckTimeout when absent.
 	CheckTimeout time.Duration
@@ -492,12 +495,13 @@ const DefaultTrashRetention = 7 * 24 * time.Hour
 const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
-	UnreadableIgnore []string `json:"unreadable_ignore"`
-	Disposable       []string `json:"disposable"`
-	TrashRetention   string   `json:"trash_retention"`
-	OtherRoots       []string `json:"other_roots"`
-	RemoveClosed     string   `json:"remove_closed_after"`
-	CheckTimeout     string   `json:"check_timeout"`
+	UnreadableIgnore []string        `json:"unreadable_ignore"`
+	Disposable       []string        `json:"disposable"`
+	TrashRetention   string          `json:"trash_retention"`
+	OtherRoots       []string        `json:"other_roots"`
+	RemoveClosed     string          `json:"remove_closed_after"`
+	CloseAsleep      json.RawMessage `json:"close_asleep_after"`
+	CheckTimeout     string          `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -1120,6 +1124,18 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 			return c, fmt.Errorf("config: key %q: %q is not an absolute path", key, r)
 		}
 		c.OtherRoots = append(c.OtherRoots, filepath.Clean(r))
+	}
+	if f.CloseAsleep != nil {
+		var value string
+		if err := json.Unmarshal(f.CloseAsleep, &value); err != nil || string(f.CloseAsleep) == "null" {
+			return c, fmt.Errorf("config: key %q: expected a positive Go duration string", "cleanup.close_asleep_after")
+		}
+		r := strings.TrimSpace(value)
+		d, err := time.ParseDuration(r)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"720h\"", "cleanup.close_asleep_after", r)
+		}
+		c.CloseAsleepAfter = d
 	}
 	if r := strings.TrimSpace(f.RemoveClosed); r != "" {
 		d, err := time.ParseDuration(r)

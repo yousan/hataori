@@ -1802,7 +1802,10 @@ func (r *Runner) warm(lv *live) []agent.HookReply {
 		lv.warmPending = true
 		return nil
 	}
-	r.pauseIO(lv, nil)
+	// Replay may have no retained bytes for the source that failed. Keep its
+	// pause until a new read and commit succeed; warmPending reports whether
+	// reconstruction itself still needs to be retried.
+	lv.warmPending = false
 	return replies
 }
 
@@ -2046,7 +2049,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.warmPending {
 		lv.codec = lv.adapter.NewCodec(lv.spec)
 		lv.replayReplies = r.warm(lv)
-		if lv.readErr != nil {
+		if lv.warmPending {
 			if r.confirmedGone(lv) {
 				r.exit(lv)
 				r.finishSessionCatchup(lv)
@@ -2057,6 +2060,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		if lv.remote && !lv.catchingUp {
 			if err := r.reconcileMachineActions(lv); err != nil {
 				r.pauseIO(lv, err)
+				lv.warmPending = true
 				return true
 			}
 		}
