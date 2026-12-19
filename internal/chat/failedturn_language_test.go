@@ -31,8 +31,8 @@ func scopeLanguage(language string) func(*FrontEnd) {
 
 // A failed turn's one line reads in the language of the event's scope:
 // the catalog's Japanese in a scope set to ja, English in a scope with no
-// language and in a scope whose language is set elsewhere. With no
-// language set anywhere, every line is byte-identical to the English the
+// language, also when another scope is set to ja. With no language set
+// anywhere, every line is byte-identical to the English the
 // lines were before (#3003), with and without the provider's detail. The
 // unknown reason and the detail are passed through as they are, the
 // detail on its own line after the line, in both languages.

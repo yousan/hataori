@@ -652,8 +652,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 				return nil, err
 			}
 			if who != "" {
-				// The person's name is passed through as it is, in the
-				// language of the event's scope (#3003).
+				// The name is inserted as it is.
 				return row(surface.Message{Text: f.scopeText(e.Scope, "thread.stopped", "Stopped by "+who+".", map[string]string{"who": who})}), nil
 			}
 			return row(surface.Message{Text: failureDetail(f.failureLine(e.Scope, d.Reason), d.Detail)}), nil
@@ -722,11 +721,8 @@ func (f *FrontEnd) stoppedBy(ctx context.Context, outcome, reason string, turn i
 	return who, err
 }
 
-// failureLine is the one line a failed turn gets, in the language of the
-// event's scope (#3003): the reason words map to fixed lines here, and
-// only the language of the line changes. The English words are the
-// fallback: they are the line when the scope's language or the embedded
-// catalog cannot be read, and the reason is passed through as it is.
+// failureLine is the one line a failed turn gets, in the language of scope.
+// A reason word without its own line is inserted as it is.
 func (f *FrontEnd) failureLine(scope, reason string) string {
 	switch reason {
 	case "unavailable":
