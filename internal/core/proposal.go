@@ -373,6 +373,13 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	if !(ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")) {
 		return record(proposalRefused, proposalReason{}, false, approved, state)
 	}
+	// The proposing conversation's marks, as stored with the proposal,
+	// mark the worker's conversation with this input. Read before
+	// the approval is stored, so a failed read decides nothing.
+	outside, err := proposalMarks(ctx, a.c.Store.DB, thread, number)
+	if err != nil {
+		return err
+	}
 	// Stored before the call: what the call does is this approval's,
 	// whatever answer comes after a daemon that died before the outcome.
 	var linkJSON any
@@ -404,7 +411,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	sender.approver = &approver
 	switch action {
 	case "send":
-		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments}, control.Refuse,
+		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, control.Refuse,
 			&sendGuard{proposal: true, question: question})
 	case "start":
 		if a.c.ApprovedStart != nil {
@@ -414,7 +421,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		var id control.ThreadID
 		id, err = sender.start(ctx, control.StartRequest{Machine: call.Machine, Key: key, Scope: scope, Repo: call.Repo, Agent: call.Agent,
-			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments}, Research: call.Research}, control.KindOrdinary, nil)
+			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, Research: call.Research}, control.KindOrdinary, nil)
 		if id != 0 {
 			// The thread is made; a launch that failed is the thread's own
 			// failure, which its events show.
