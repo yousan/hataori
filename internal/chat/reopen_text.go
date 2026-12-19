@@ -8,7 +8,7 @@ import (
 	"github.com/yousan/hataori/internal/chat/textcatalog"
 )
 
-//go:embed textcatalog/data/thread.json textcatalog/data/delivery.json
+//go:embed textcatalog/data/thread.json textcatalog/data/delivery.json textcatalog/data/file.json
 var threadTextFiles embed.FS
 
 var loadThreadText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
@@ -27,8 +27,8 @@ func (f *FrontEnd) scopeLine(scope, id, english string) string {
 	return f.scopeText(scope, id, english, nil)
 }
 
-// scopeText is scopeLine for an entry of the thread or delivery catalog
-// with the parameters values.
+// scopeText is scopeLine for an entry of the thread, delivery or file
+// catalog with the parameters values.
 func (f *FrontEnd) scopeText(scope, id, english string, values map[string]string) string {
 	language, err := f.ScopeLanguage(scope)
 	if err != nil {

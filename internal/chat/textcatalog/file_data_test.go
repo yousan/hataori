@@ -207,7 +207,7 @@ func fileProducerNotices(t *testing.T) map[string]ast.Expr {
 }
 
 // fileNoticeCall is the producer's call that renders one notice from this
-// family, f.fileNotice(scope, id, english, values): the entry's ID, its
+// family, f.scopeText(scope, id, english, values): the entry's ID, its
 // English words as the fallback, and its parameters. Only the English words
 // are evaluated here; fileNoticeArgs checks the ID and the parameters
 // against the entry.
@@ -217,7 +217,7 @@ func fileNoticeCall(expr ast.Expr) (*ast.CallExpr, bool) {
 		return nil, false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "fileNotice" || len(call.Args) != 4 {
+	if !ok || sel.Sel.Name != "scopeText" || len(call.Args) != 4 {
 		return nil, false
 	}
 	return call, true

@@ -57,16 +57,16 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 			}
 		}
 		if rootErr != nil {
-			notices = append(notices, f.fileNotice(e.Scope, "file.place_unchecked", "File "+name+" was not posted: its place cannot be checked.", map[string]string{"name": name}))
+			notices = append(notices, f.scopeText(e.Scope, "file.place_unchecked", "File "+name+" was not posted: its place cannot be checked.", map[string]string{"name": name}))
 			continue
 		}
 		real, ok := within(p, roots, confined)
 		if !ok && confined {
-			notices = append(notices, f.fileNotice(e.Scope, "file.outside_confined_dir", "File "+name+" was not posted: only files in this thread's directory are posted.", map[string]string{"name": name}))
+			notices = append(notices, f.scopeText(e.Scope, "file.outside_confined_dir", "File "+name+" was not posted: only files in this thread's directory are posted.", map[string]string{"name": name}))
 			continue
 		}
 		if !ok {
-			notices = append(notices, f.fileNotice(e.Scope, "file.outside_roots", "File "+name+" was not posted: it is outside the workspace and the session's directory.", map[string]string{"name": name}))
+			notices = append(notices, f.scopeText(e.Scope, "file.outside_roots", "File "+name+" was not posted: it is outside the workspace and the session's directory.", map[string]string{"name": name}))
 			continue
 		}
 		// What is posted is a copy taken now, so the file cannot be
@@ -74,10 +74,10 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 		copied, n, err := f.copyFile(real, roots, confined, copyName, lim.MaxFileBytes)
 		switch {
 		case errors.Is(err, errTooBig):
-			notices = append(notices, f.fileNotice(e.Scope, "file.over_size_limit", fmt.Sprintf("File %s was not posted: %s is over the limit of %s.", name, size(n), size(lim.MaxFileBytes)), map[string]string{"name": name, "size": size(n), "limit": size(lim.MaxFileBytes)}))
+			notices = append(notices, f.scopeText(e.Scope, "file.over_size_limit", fmt.Sprintf("File %s was not posted: %s is over the limit of %s.", name, size(n), size(lim.MaxFileBytes)), map[string]string{"name": name, "size": size(n), "limit": size(lim.MaxFileBytes)}))
 		case err != nil:
 			f.Log.Warn("chat: a file the agent handed over cannot be read", "file", p, "err", err)
-			notices = append(notices, f.fileNotice(e.Scope, "file.unreadable", "File "+name+" was not posted: it cannot be read.", map[string]string{"name": name}))
+			notices = append(notices, f.scopeText(e.Scope, "file.unreadable", "File "+name+" was not posted: it cannot be read.", map[string]string{"name": name}))
 		default:
 			files = append(files, surface.File{Name: name, Path: copied})
 		}
