@@ -670,7 +670,7 @@ func (l lister) openListing(ts []control.ThreadInfo, now time.Time) string {
 	for _, t := range ts {
 		switch {
 		case t.State == control.Closed, t.State == control.Removed,
-			t.State == control.Asleep && now.Sub(t.Updated) >= listAsleep:
+			t.State == control.Asleep && !t.Restricted && now.Sub(t.Updated) >= listAsleep:
 			others[t.State]++
 		default:
 			open = append(open, t)
@@ -700,6 +700,10 @@ func (l lister) openListing(ts []control.ThreadInfo, now time.Time) string {
 // (design, section 7.1, "Text by others", rule 4).
 func (l lister) listThreads(b *strings.Builder, ts []control.ThreadInfo) {
 	for _, t := range ts {
+		if t.Restricted {
+			fmt.Fprintf(b, "#%d %s %s\n", t.ID, t.Kind, t.State)
+			continue
+		}
 		e := listedEntry(l.ctx, l.scope, l.revision, t)
 		m := e.Metadata
 		if m == nil {

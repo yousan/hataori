@@ -33,9 +33,9 @@ const startWait = 3 * time.Minute
 
 // ReopenLine follows ClosedLine in the reply to the owner's message in a
 // closed thread, above the Reopen button. It, ReopenedLine, RestoredLine,
-// RemadeLine and NewConversationLine are the English of their thread
-// catalog entries, which are shown in the language of the thread's scope
-// (scopeLine).
+// RemadeLine, NewConversationLine, ReplacedLine and StartedAgainLine are
+// the English of their thread catalog entries, which are shown in the
+// language of the thread's scope (scopeLine).
 const ReopenLine = "Reopen it, and this message is sent to the agent."
 
 // ReopenedLine starts the line every link of a reopened thread gets.
@@ -51,11 +51,13 @@ const (
 	// NewConversationLine: the next message starts a new conversation.
 	NewConversationLine = "The earlier conversation is not there, so the next message starts a new one in the same directory; the agent is told that this chat thread holds the earlier exchange."
 	// ReplacedLine is what a thread gets when the agent no longer has its
-	// conversation (the session_replaced event; see replacedLine).
+	// conversation (the session_replaced event; see replacedLine). It is the
+	// English of thread.reopen.replaced_conversation.
 	ReplacedLine = "The agent no longer has this thread's conversation, so a new one starts in the same directory; the agent is told that this chat thread holds the earlier exchange."
 	// StartedAgainLine is what a thread gets whose wake files blocked, once
 	// a choice starts it again. It does not say what the agent is told: a
-	// thread woken without a message gets no earlier exchange.
+	// thread woken without a message gets no earlier exchange. It is the
+	// English of thread.reopen.started_again.
 	StartedAgainLine = "The thread starts again in a new conversation, in the same directory."
 )
 

@@ -410,7 +410,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			return nil, err
 		}
 		if !switched {
-			line, err = r.replacedLine(ctx, e)
+			line, err = r.replacedLine(ctx, e, f)
 		}
 		if err != nil || line == "" {
 			return nil, err
@@ -490,7 +490,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if line := store.OutsideLine(d.Outside); line != "" {
 			reason = line + "\n" + reason
 		}
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {
@@ -505,7 +505,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
@@ -776,12 +776,13 @@ func (r *reader) turnKey(ctx context.Context, e control.Event) (key, by string, 
 	return r.turn[e.Thread], r.by[e.Thread], err
 }
 
-// replacedLine is the line e, a session_replaced event, gets: ReplacedLine,
-// or, when a choice started the thread again after files blocked its start
-// (#590), StartedAgainLine if the session blocked had run a turn, and so had
-// a conversation, and no line if it had not: there is nothing to say beyond
+// replacedLine is the line e, a session_replaced event, gets, in the
+// language of its scope (scopeLine): ReplacedLine, or, when a choice
+// started the thread again after files blocked its start (#590),
+// StartedAgainLine if the session blocked had run a turn, and so had a
+// conversation, and no line if it had not: there is nothing to say beyond
 // what chosenRows says.
-func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, error) {
+func (r *reader) replacedLine(ctx context.Context, e control.Event, f *FrontEnd) (string, error) {
 	var d struct {
 		Session int64
 		Reason  string
@@ -790,7 +791,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	switch control.StartChoice(d.Reason) {
 	case control.StartTrusted, control.StartWithoutSettings:
 	default:
-		return ReplacedLine, nil
+		return f.scopeLine(e.Scope, "thread.reopen.replaced_conversation", ReplacedLine), nil
 	}
 	ran := false
 	err := r.scan(ctx, e.Thread, e.Pos, func(ev control.Event) {
@@ -799,7 +800,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	if err != nil || !ran {
 		return "", err
 	}
-	return StartedAgainLine, nil
+	return f.scopeLine(e.Scope, "thread.reopen.started_again", StartedAgainLine), nil
 }
 
 // repoOf returns the repository of thread id.
