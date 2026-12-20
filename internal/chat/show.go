@@ -275,34 +275,46 @@ type eventData struct {
 	ReasonParams map[string]string `json:"reason_params"`
 }
 
-// proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which agent, model and effort, and its text.
-func proposalText(d eventData) string {
+// proposalText is how a supervisor's proposal is put to a person, in the
+// language of scope: what it would do, where, and with which agent, model,
+// effort and machine. The values and the outside-text line are shown as they
+// are. The English words are the text when the catalog cannot be read; the
+// question catalog's inventory points at them.
+func (f *FrontEnd) proposalText(scope string, d eventData) string {
 	var with []string
 	if d.Agent != "" {
-		with = append(with, "agent "+d.Agent)
+		with = append(with, f.questionText(scope, "question.setting.agent", "agent "+d.Agent, map[string]string{"agent": d.Agent}))
 	}
 	if d.Model != "" {
-		with = append(with, "model "+d.Model)
+		with = append(with, f.questionText(scope, "question.setting.model", "model "+d.Model, map[string]string{"model": d.Model}))
 	}
 	if d.Effort != "" {
-		with = append(with, "effort "+d.Effort)
+		with = append(with, f.questionText(scope, "question.setting.effort", "effort "+d.Effort, map[string]string{"effort": d.Effort}))
 	}
 	if d.Machine != "" {
-		with = append(with, "machine "+d.Machine)
+		with = append(with, f.questionText(scope, "question.setting.machine", "machine "+d.Machine, map[string]string{"machine": d.Machine}))
 	}
-	what := fmt.Sprintf("start a thread in %s", d.Repo)
-	if d.Research {
-		what = fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo)
+	var what string
+	switch {
+	case d.Action == "send" && d.Deferred != 0:
+		what = f.questionText(scope, "question.target.deferred",
+			fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target),
+			map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
+	case d.Action == "send":
+		what = f.questionText(scope, "question.target.send",
+			fmt.Sprintf("send to thread %d", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+	case d.Research:
+		what = f.questionText(scope, "question.target.research",
+			fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
+	default:
+		what = f.questionText(scope, "question.target.start",
+			fmt.Sprintf("start a thread in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
 	}
-	if d.Action == "send" {
-		what = fmt.Sprintf("send to thread %d", d.Target)
-		if d.Deferred != 0 {
-			what = fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target)
-		}
-		if d.Question != "" {
-			what += ", as the answer to its open question"
-		}
+	if d.Action == "send" && d.Question != "" {
+		what += f.questionText(scope, "question.target.answer_suffix", ", as the answer to its open question", map[string]string{})
 	}
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
@@ -312,6 +324,13 @@ func proposalText(d eventData) string {
 		text = line + "\n" + text
 	}
 	return text
+}
+
+// proposalHeading is the heading of a proposal's confirmation in the language
+// of scope, with proposalText shown verbatim.
+func (f *FrontEnd) proposalHeading(scope string, d eventData) string {
+	target := f.verbatim(f.proposalText(scope, d))
+	return f.questionText(scope, "question.proposal.heading", fmt.Sprintf("Proposal %d of the supervisor:\n%s", d.Number, target), map[string]string{"proposal": strconv.FormatInt(d.Number, 10), "target": target})
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
@@ -512,7 +531,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, f.proposalHeading(e.Scope, d), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":

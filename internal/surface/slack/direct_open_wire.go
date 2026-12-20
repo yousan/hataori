@@ -89,9 +89,10 @@ func (r directOpenWireRequest) form() url.Values {
 // successful transport, HTTP 200, a literal ok=true with no error field, and a
 // channel object whose id is a nonempty string. no_op and already_open must be
 // booleans where present and are reported only as observed. Any other
-// outcome, including incomplete, trailing or ambiguous JSON and a duplicated
-// key, returns a zero result and an error. Errors from a cancelled or expired
-// context stay visible to errors.Is; no other cause text is kept.
+// outcome, including incomplete, trailing or ambiguous JSON, duplicated keys
+// or case aliases of read fields, returns a zero result and an error. Errors
+// from a cancelled or expired context stay visible to errors.Is; no other
+// cause text is kept.
 func decodeDirectOpenResponse(req directOpenWireRequest, result directOpenHTTPResult) (directOpenWireResult, error) {
 	if !directOpenWireUser(req.user) {
 		return directOpenWireResult{}, errDirectOpenUser
@@ -108,7 +109,7 @@ func decodeDirectOpenResponse(req directOpenWireRequest, result directOpenHTTPRe
 		return directOpenWireResult{}, errDirectOpenStatus
 	}
 	top, ok := directOpenWireObject(result.Body)
-	if !ok {
+	if !ok || !wireKeysCanonical(top, "ok", "error", "channel", "no_op", "already_open") {
 		return directOpenWireResult{}, errDirectOpenMalformed
 	}
 	// API errors arrive with HTTP 200 and ok=false; only a literal true is
@@ -131,7 +132,7 @@ func decodeDirectOpenResponse(req directOpenWireRequest, result directOpenHTTPRe
 		return directOpenWireResult{}, errDirectOpenIdentity
 	}
 	channel, ok := directOpenWireObject(raw)
-	if !ok {
+	if !ok || !wireKeysCanonical(channel, "id") {
 		return directOpenWireResult{}, errDirectOpenMalformed
 	}
 	if out.Channel, ok = directOpenWireString(channel, "id"); !ok {
