@@ -311,7 +311,7 @@ func (a *api) holdSwitchSendTx(ctx context.Context, tx *store.Tx, id control.Thr
 	if state == control.Closed || state == control.Removed || state == control.Failed {
 		return false, ErrClosed
 	}
-	if questionOpen(state) && !a.caller.NoAnswer {
+	if questionOpen(state) && !a.caller.AnswersNoQuestion() {
 		var open bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE session_id=? AND state='open')`, sid).Scan(&open); err != nil {
 			return false, err
