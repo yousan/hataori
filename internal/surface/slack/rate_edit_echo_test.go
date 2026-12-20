@@ -31,11 +31,8 @@ const (
 	// rateEditExcludedSeq is envelope 00026's recording sequence.
 	rateEditExcludedSeq = 26
 
-	// The out-of-order pair, by recording sequence: envelope 00153 carries
-	// "rate test 29" and arrives before envelope 00155, which carries
-	// "rate test 28".
-	rateEditFirstSeq       = 153
-	rateEditSecondSeq      = 155
+	// The out-of-order pair: envelope 00153 carries "rate test 29" and
+	// arrives before envelope 00155, which carries "rate test 28".
 	rateEditFirstText      = "[hataori test] rate test 29"
 	rateEditSecondText     = "[hataori test] rate test 28"
 	rateEditFirstPrevious  = "[hataori test] rate test 28"
@@ -273,9 +270,7 @@ func TestRateEditEchoCorpus(t *testing.T) {
 	if excluded != 1 {
 		t.Fatalf("found %d envelope 00026 frames in the run; want 1 to exclude", excluded)
 	}
-	if echoes := rateEditEchoes(t); len(echoes) != rateEditEchoCount {
-		t.Fatalf("found %d echoes; want %d", len(echoes), rateEditEchoCount)
-	}
+	rateEditEchoes(t) // fails on any number but rateEditEchoCount
 }
 
 // Each echo decodes to an edit observation whose current text is one captured
@@ -364,45 +359,30 @@ func TestRateEditEchoAuthor(t *testing.T) {
 // the request order.
 func TestRateEditEchoArrivalOrder(t *testing.T) {
 	workspace, _, _, _ := rateEditOwnBot(t)
-	bySeq := map[int]rateEditFrame{}
-	for _, echo := range rateEditEchoes(t) {
-		bySeq[echo.seq] = echo
+	echoes := rateEditEchoes(t)
+	arrived := map[string]int{} // each echo's place in arrival order, by capture
+	for i, echo := range echoes {
+		arrived[echo.name] = i
 	}
-	first, ok := bySeq[rateEditFirstSeq]
-	if !ok {
-		t.Fatalf("envelope %d is not among the rate-loop echoes", rateEditFirstSeq)
+	first, okFirst := arrived[rateEditFirstName]
+	second, okSecond := arrived[rateEditSecondName]
+	if !okFirst || !okSecond || first >= second {
+		t.Fatalf("%s (place %d, %v) does not arrive before %s (place %d, %v)",
+			rateEditFirstName, first, okFirst, rateEditSecondName, second, okSecond)
 	}
-	second, ok := bySeq[rateEditSecondSeq]
-	if !ok {
-		t.Fatalf("envelope %d is not among the rate-loop echoes", rateEditSecondSeq)
-	}
-	if first.name != rateEditFirstName || second.name != rateEditSecondName {
-		t.Fatalf("envelopes %d and %d are not the recorded %s and %s",
-			first.seq, second.seq, rateEditFirstName, rateEditSecondName)
-	}
-	if first.seq >= second.seq {
-		t.Fatalf("envelope %d arrived at recording position %s, envelope %d at %s",
-			first.seq, first.name, second.seq, second.name)
-	}
-	// The later request's echo arrived first: 00153 carries "rate test 29"
-	// while 00155 carries "rate test 28" as its current text.
-	if first.text != rateEditFirstText || second.text != rateEditSecondText {
-		t.Fatalf("arrival texts changed: %d carries %q, %d carries %q",
-			first.seq, first.text, second.seq, second.text)
-	}
-	if first.previous != rateEditFirstPrevious || second.previous != rateEditSecondPrevious {
-		t.Fatalf("previous texts changed: %d previous %q, %d previous %q",
-			first.seq, first.previous, second.seq, second.previous)
-	}
-	// Both still decode correctly: each observation's current text is its own
-	// echo's recorded text, never that echo's previous text.
-	for _, echo := range []rateEditFrame{first, second} {
-		text := rateEditObserve(t, workspace, echo).Edit.Current.Text
-		if text != echo.text {
-			t.Fatalf("envelope %d: decoded current text %q; want %q", echo.seq, text, echo.text)
+	for _, tc := range []struct {
+		echo           rateEditFrame
+		text, previous string
+	}{
+		{echoes[first], rateEditFirstText, rateEditFirstPrevious},
+		{echoes[second], rateEditSecondText, rateEditSecondPrevious},
+	} {
+		if tc.echo.text != tc.text || tc.echo.previous != tc.previous {
+			t.Fatalf("%s carries %q after %q; want %q after %q",
+				tc.echo.name, tc.echo.text, tc.echo.previous, tc.text, tc.previous)
 		}
-		if text == echo.previous {
-			t.Fatalf("envelope %d: decoded current text is its previous text", echo.seq)
+		if got := rateEditObserve(t, workspace, tc.echo).Edit.Current.Text; got != tc.text {
+			t.Fatalf("%s: decoded current text %q; want %q", tc.echo.name, got, tc.text)
 		}
 	}
 }
