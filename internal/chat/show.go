@@ -315,12 +315,9 @@ func proposalText(d eventData) string {
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it, posted in a thread of scope. Its words are the question
-// catalog's, in the language of scope (ScopeLanguage); the English below is
-// the line when the language or the embedded catalog cannot be read, and
-// the question family's inventory points at it. Principal, proposal,
-// thread, deferred and outcome are inserted once, as the event has them,
-// and a coded reason is proposalReason's.
+// came of it, posted in a thread of scope, in its language. The English
+// words are the text when the catalog cannot be read; the question
+// catalog's inventory points at them.
 func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
