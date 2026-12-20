@@ -490,18 +490,23 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if line := store.OutsideLine(d.Outside); line != "" {
 			reason = line + "\n" + reason
 		}
-		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
+		// Here and below, the English words are the text when the catalog
+		// cannot be read; the question catalog's inventory points at them.
+		heading := f.questionText(e.Scope, "question.interrupt.confirm", fmt.Sprintf("Interrupt thread %d?", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+		return row(f.confirmationMessage(e.Scope, d.Request, heading, reason)), nil
 	case "approval_answered":
+		values := map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10)}
 		var text string
 		switch d.Outcome {
 		case "interrupted":
-			text = fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.interrupted", fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target), values)
 		case "ended":
-			text = fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.ended", fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target), values)
 		case "not_interrupted":
-			text = fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.not_interrupted", fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target), values)
 		case "refused":
-			text = fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.refused", fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target), values)
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
