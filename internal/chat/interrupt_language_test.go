@@ -68,7 +68,8 @@ func TestInterruptLinesFollowTheScopesLanguage(t *testing.T) {
 			if want := heading[tc.lang] + "\n" + d.Verbatim(reason); got != want {
 				t.Errorf("heading:\n got %q\nwant %q", got, want)
 			}
-			for outcome, want := range outcomes[tc.lang] {
+			for outcome, lines := range outcomes {
+				want := lines[tc.lang]
 				data := `{"request":"approval-1","allow":true,"outcome":"` + outcome + `","target":42,"principal":"boss"}`
 				if got := interruptRow(t, f, channel, "approval_answered", data).Message.Text; got != want {
 					t.Errorf("%s:\n got %q\nwant %q", outcome, got, want)
