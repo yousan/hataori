@@ -652,9 +652,10 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 				return nil, err
 			}
 			if who != "" {
-				return row(surface.Message{Text: "Stopped by " + who + "."}), nil
+				// The name is inserted as it is.
+				return row(surface.Message{Text: f.scopeText(e.Scope, "thread.stopped", "Stopped by "+who+".", map[string]string{"who": who})}), nil
 			}
-			return row(surface.Message{Text: failureDetail(failureLine(d.Reason), d.Detail)}), nil
+			return row(surface.Message{Text: failureDetail(f.failureLine(e.Scope, d.Reason), d.Detail)}), nil
 		}
 	}
 	return nil, nil
@@ -720,21 +721,22 @@ func (f *FrontEnd) stoppedBy(ctx context.Context, outcome, reason string, turn i
 	return who, err
 }
 
-// failureLine is the one line a failed turn gets.
-func failureLine(reason string) string {
+// failureLine is the one line a failed turn gets, in the language of scope.
+// A reason word without its own line is inserted as it is.
+func (f *FrontEnd) failureLine(scope, reason string) string {
 	switch reason {
 	case "unavailable":
-		return "The turn failed: the provider is unavailable."
+		return f.scopeText(scope, "thread.failure.unavailable", "The turn failed: the provider is unavailable.", nil)
 	case "limit":
-		return "The turn failed: the usage limit was reached."
+		return f.scopeText(scope, "thread.failure.limit", "The turn failed: the usage limit was reached.", nil)
 	case "login":
-		return "The turn failed: the agent is not logged in."
+		return f.scopeText(scope, "thread.failure.login", "The turn failed: the agent is not logged in.", nil)
 	case "crashed":
-		return "The turn failed: the agent crashed."
+		return f.scopeText(scope, "thread.failure.crashed", "The turn failed: the agent crashed.", nil)
 	case "":
-		return "The turn failed: error."
+		return f.scopeText(scope, "thread.failure.error", "The turn failed: error.", nil)
 	}
-	return "The turn failed: error (" + reason + ")."
+	return f.scopeText(scope, "thread.failure.unknown", "The turn failed: error ("+reason+").", map[string]string{"reason": reason})
 }
 
 // isTrigger reports whether key is a trigger message this front end
