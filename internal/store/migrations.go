@@ -1023,6 +1023,8 @@ var migrations = []Migration{
    UNIQUE (client, channel)
   )`,
 	)},
+	workerEffortMigration,
+	workerEffortSourcesMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
