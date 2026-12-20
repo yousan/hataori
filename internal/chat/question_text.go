@@ -19,6 +19,26 @@ var loadQuestionText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 	return textcatalog.Load(files)
 })
 
+// questionText renders a question catalog entry in the language of scope
+// (ScopeLanguage), with the parameters values. english is its English words,
+// which the tests pin to the entry: it is the line when the language or the
+// embedded catalog cannot be read.
+func (f *FrontEnd) questionText(scope, id, english string, values map[string]string) string {
+	language, err := f.ScopeLanguage(scope)
+	if err != nil {
+		return english
+	}
+	catalog, err := loadQuestionText()
+	if err != nil {
+		return english
+	}
+	text, err := catalog.Render(id, language, values)
+	if err != nil {
+		return english
+	}
+	return text
+}
+
 // questionEnd is the line under a question of scope that ended: answered
 // with answer, or withdrawn. It is in the language of scope
 // (ScopeLanguage). The answer is inserted once, as it is. The line is a

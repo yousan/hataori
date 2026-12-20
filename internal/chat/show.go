@@ -314,6 +314,69 @@ func proposalText(d eventData) string {
 	return text
 }
 
+// proposalTextInScope is proposalText in the language of scope: the target
+// and the settings come from the question catalog, with the English words
+// of proposalText as the fallback for each entry, so a scope with no
+// language set renders byte for byte as proposalText. The repository,
+// numbers, setting values, the outside-text line and the final question
+// mark stay as the event stored them.
+func (f *FrontEnd) proposalTextInScope(scope string, d eventData) string {
+	var with []string
+	if d.Agent != "" {
+		with = append(with, f.questionText(scope, "question.setting.agent", "agent "+d.Agent, map[string]string{"agent": d.Agent}))
+	}
+	if d.Model != "" {
+		with = append(with, f.questionText(scope, "question.setting.model", "model "+d.Model, map[string]string{"model": d.Model}))
+	}
+	if d.Effort != "" {
+		with = append(with, f.questionText(scope, "question.setting.effort", "effort "+d.Effort, map[string]string{"effort": d.Effort}))
+	}
+	if d.Machine != "" {
+		with = append(with, f.questionText(scope, "question.setting.machine", "machine "+d.Machine, map[string]string{"machine": d.Machine}))
+	}
+	var what string
+	switch {
+	case d.Action == "send" && d.Deferred != 0:
+		what = f.questionText(scope, "question.target.deferred",
+			fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target),
+			map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
+	case d.Action == "send":
+		what = f.questionText(scope, "question.target.send",
+			fmt.Sprintf("send to thread %d", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+	case d.Research:
+		what = f.questionText(scope, "question.target.research",
+			fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
+	default:
+		what = f.questionText(scope, "question.target.start",
+			fmt.Sprintf("start a thread in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
+	}
+	if d.Action == "send" && d.Question != "" {
+		what += f.questionText(scope, "question.target.answer_suffix", ", as the answer to its open question", map[string]string{})
+	}
+	if len(with) > 0 {
+		what += " (" + strings.Join(with, ", ") + ")"
+	}
+	text := what + "?"
+	if line := store.OutsideLine(d.Outside); line != "" {
+		text = line + "\n" + text
+	}
+	return text
+}
+
+// proposalHeading is the confirmation heading for a proposal of scope:
+// the question catalog's heading, with the target of
+// proposalTextInScope shown verbatim. A scope with no language set renders
+// byte for byte as before the catalog.
+func (f *FrontEnd) proposalHeading(scope string, d eventData) string {
+	target := f.verbatim(f.proposalTextInScope(scope, d))
+	return f.questionText(scope, "question.proposal.heading",
+		fmt.Sprintf("Proposal %d of the supervisor:\n%s", d.Number, f.verbatim(proposalText(d))),
+		map[string]string{"proposal": strconv.FormatInt(d.Number, 10), "target": target})
+}
+
 // proposalDone is the line that says how a proposal was decided, and what
 // came of it, posted in a thread of scope.
 func (f *FrontEnd) proposalDone(scope string, d eventData) string {
@@ -503,7 +566,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
+		return row(f.confirmationMessage(d.Request, f.proposalHeading(e.Scope, d), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
