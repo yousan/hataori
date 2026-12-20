@@ -20,10 +20,12 @@ type lampEvents struct {
 	pos uint64
 	// The thread's conversations at the next event; lampThread if none.
 	convs []surface.Conversation
+	// The scope of the next event's control.Event; empty for none.
+	scope string
 }
 
-func newLampEvents(t *testing.T) *lampEvents {
-	f := newFront(t, workspaces{})
+func newLampEvents(t *testing.T, opts ...func(*FrontEnd)) *lampEvents {
+	f := newFront(t, workspaces{}, opts...)
 	return &lampEvents{t: t, f: f, r: &reader{
 		api:  f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpRead}),
 		lamp: map[control.ThreadID]*lampState{}, lampKnown: map[control.ThreadID]bool{}}}
@@ -40,7 +42,7 @@ func (l *lampEvents) send(kind string, data map[string]any) []Row {
 	if convs == nil {
 		convs = []surface.Conversation{lampThread}
 	}
-	rows, err := l.f.fe.lamps(context.Background(), l.r, control.Event{Pos: l.pos, Thread: 1, Kind: control.EventKind(kind), Data: b}, convs)
+	rows, err := l.f.fe.lamps(context.Background(), l.r, control.Event{Pos: l.pos, Thread: 1, Scope: l.scope, Kind: control.EventKind(kind), Data: b}, convs)
 	if err != nil {
 		l.t.Fatal(err)
 	}
