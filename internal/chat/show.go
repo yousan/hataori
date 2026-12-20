@@ -315,11 +315,16 @@ func proposalText(d eventData) string {
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it, posted in a thread of scope.
+// came of it, posted in a thread of scope. Its words are the question
+// catalog's, in the language of scope (ScopeLanguage); the English below is
+// the line when the language or the embedded catalog cannot be read, and
+// the question family's inventory points at it. Principal, proposal,
+// thread, deferred and outcome are inserted once, as the event has them,
+// and a coded reason is proposalReason's.
 func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
-			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
+			return f.questionText(scope, "question.proposal.deferred_queued", fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target), map[string]string{"principal": d.Principal, "deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
 		}
 		reason := d.Reason
 		if d.ReasonCode != "" {
@@ -327,28 +332,28 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 			// code; one written before keeps its words.
 			reason = f.proposalReason(scope, d)
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason)
+		return f.questionText(scope, "question.proposal.deferred_not_queued", fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason), map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "proposal": strconv.FormatInt(d.Number, 10), "outcome": d.Outcome, "reason": reason})
 	}
-	not := "was not started"
+	not := f.questionText(scope, "question.result.not_started", "was not started", nil)
 	if d.Action == "send" {
-		not = "was not sent"
+		not = f.questionText(scope, "question.result.not_sent", "was not sent", nil)
 	}
 	switch d.Outcome {
 	case "run":
 		if d.Action == "send" {
-			return fmt.Sprintf("Approved by %s: proposal %d was sent to thread %d.", d.Principal, d.Number, d.Target)
+			return f.questionText(scope, "question.proposal.sent", fmt.Sprintf("Approved by %s: proposal %d was sent to thread %d.", d.Principal, d.Number, d.Target), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "thread": strconv.FormatInt(d.Target, 10)})
 		}
-		return fmt.Sprintf("Approved by %s: proposal %d started thread %d.", d.Principal, d.Number, d.Target)
+		return f.questionText(scope, "question.proposal.started", fmt.Sprintf("Approved by %s: proposal %d started thread %d.", d.Principal, d.Number, d.Target), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "thread": strconv.FormatInt(d.Target, 10)})
 	case "refused":
-		return fmt.Sprintf("Refused by %s: proposal %d %s.", d.Principal, d.Number, not)
+		return f.questionText(scope, "question.proposal.refused", fmt.Sprintf("Refused by %s: proposal %d %s.", d.Principal, d.Number, not), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "busy":
-		return fmt.Sprintf("Approved by %s, but thread %d was running a turn or waiting on a question: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.busy", fmt.Sprintf("Approved by %s, but thread %d was running a turn or waiting on a question: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "ended":
-		return fmt.Sprintf("Approved by %s, but the question of thread %d it answered was no longer open: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.ended", fmt.Sprintf("Approved by %s, but the question of thread %d it answered was no longer open: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "closed":
-		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.closed", fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
+	return f.questionText(scope, "question.proposal.failed", fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d)), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "result": not, "reason": f.proposalReason(scope, d)})
 }
 
 // typedAtTerminal is the line that goes before the final answer of a turn a
