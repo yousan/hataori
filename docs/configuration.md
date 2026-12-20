@@ -263,7 +263,7 @@ installation, configured repository grants and an existing agent login.
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
-| `language` | string | empty (inherit) | Catalog language for messages shared in this scope's threads: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`, else `"en"`. Private messages to a person never follow it: they use `people[].language` or the top-level `language`. Surrounding whitespace is ignored; unsupported values, wrong types and null fail loading with the exact `scopes[index].language` key, without echoing its value. Today these messages follow it: the reply to a message in a closed thread, with its line that names the supervisor's current thread when the closed one was an earlier supervisor thread, and the line under the owner's that says reopening sends the message on; the Reopen button's label, the lines that say a thread was reopened, and the refusals that answer a press of the Reopen button; the buttons and the what-to-do-next text of a start blocked on the repository's settings, and the line that says which was chosen; the line under a question that ended (answered or withdrawn); the supervisor's availability lines (unavailable, and available again); the replies that say a plugin stopped a message (not sent to the agent) or a start (nothing was started); the reason shown when an approved proposal fails (the line around it stays English); and the replies of `/attach`, and its line that a thread is shown here too, in the language of the channel they are posted in (a channel that is no scope uses the top-level `language`); the replies of `/status` (a thread's status, a channel's list of threads, and its refusals "This is no hataori thread." and "This channel has no hataori threads of its own."), in the language of the channel they are posted in; and the replies of `/agent` (the thread's agent, model and effort, with the wording for the agent's default, and the refusal outside a worker thread), in the language of the channel they are posted in; the agent, model and effort are shown as they are; and the replies of `/stop` (with a known thread state in the language; an unknown one as it is) and the reply of `/new` that a thread was started, in the language of the channel the command is used in; and the marker before the final answer of a turn a person typed at the agent's terminal, in the language of that thread's scope; and the Approve and Refuse buttons of a confirmation, and the line shown where the chat service has no buttons, in the language of the scope the confirmation is shown in (its heading and outcome lines stay English). Other shared messages do not follow it until #1734 and its sibling issues land: they keep their English text. |
+| `language` | string | empty (inherit) | Catalog language for messages shared in this scope's threads: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`, else `"en"`. Private messages to a person never follow it: they use `people[].language` or the top-level `language`. Surrounding whitespace is ignored; unsupported values, wrong types and null fail loading with the exact `scopes[index].language` key, without echoing its value. Today these messages follow it: the reply to a message in a closed thread, with its line that names the supervisor's current thread when the closed one was an earlier supervisor thread, and the line under the owner's that says reopening sends the message on; the Reopen button's label, the lines that say a thread was reopened, the lines that say its agent starts a new conversation (the earlier one is gone, or a choice started the thread again), and the refusals that answer a press of the Reopen button; the buttons and the what-to-do-next text of a start blocked on the repository's settings, and the line that says which was chosen; the line under a question that ended (answered or withdrawn); the supervisor's availability lines (unavailable, and available again); the replies that say a plugin stopped a message (not sent to the agent) or a start (nothing was started); the reason shown when an approved proposal fails (the line around it stays English); and the replies of `/attach`, and its line that a thread is shown here too, in the language of the channel they are posted in (a channel that is no scope uses the top-level `language`); the replies of `/status` (a thread's status, a channel's list of threads, and its refusals "This is no hataori thread." and "This channel has no hataori threads of its own."), in the language of the channel they are posted in; and the replies of `/agent` (the thread's agent, model and effort, with the wording for the agent's default, and the refusal outside a worker thread), in the language of the channel they are posted in; the agent, model and effort are shown as they are; and the replies of `/stop` (with a known thread state in the language; an unknown one as it is) and the reply of `/new` that a thread was started, in the language of the channel the command is used in; the line that pings the sender when a turn ends (done, failed, or waiting for an answer), in the language of that thread's scope; and the marker before the final answer of a turn a person typed at the agent's terminal, in the language of that thread's scope; and the notice that a file the agent handed over was not posted, in the language of that thread's scope; and the Approve and Refuse buttons of a confirmation, and the line shown where the chat service has no buttons, in the language of the scope the confirmation is shown in (its heading and outcome lines stay English). Other shared messages do not follow it until #1734 and its sibling issues land: they keep their English text. |
 
 A channel call that starts work has its own mention removed and uses the same authorization, logs, options and refusal rules as a trigger-word order. It runs the scope's worker agent without starting a supervisor conversation, even when the scope has no supervisor. The supervisor continues watching in the background when configured. Calls inside an existing non-worker chat thread still start or continue a supervisor conversation under either `calls` value; its `supervisor.conversations` gate still applies there.
 
@@ -932,18 +932,40 @@ a person who may act can call the bot to start a conversation. A call in the
 channel opens a chat thread on that message; a call in an existing chat thread
 answers there. Each chat thread has its own conversation and session.
 
-A channel or an existing chat thread needs a call for each input. A chat thread
-hataori opened for a conversation needs none. A message addressed only to
-somebody else is left alone, except in the supervisor's own thread, which keeps
-its existing listening rule. An order in the same message takes precedence;
-a call in a worker's linked thread goes to that worker.
+The keys below belong to `scopes[].supervisor`. With all five omitted, a
+channel or an existing chat thread needs a call for each input; a thread
+hataori opened for a conversation and the supervisor's own thread need none.
 
-Private chat threads do not accept conversations or links to confined threads.
-A caller allowed to act gets one explanation; other authors get no reply.
-A driver that cannot determine whether an existing thread is private is treated
-as private. Messages ignored because they have no required call are not saved,
-logged or passed to plugins. Calls currently carry only their own text, without
-files, earlier messages or the message replied to.
+| Key | Default | Where it applies |
+|---|---|---|
+| `require_mention` | `true` | In the channel, only calls start conversations. With `false`, each message of a person allowed to act can open one. |
+| `require_mention_in_threads` | `true` | In a chat thread that hataori did not open, each input needs a call. |
+| `require_mention_in_own_threads` | `false` | In the supervisor's own thread or a conversation thread hataori opened, require a call for each input when `true`. |
+| `ignore_other_mentions` | `true` | Leave messages addressed only to other people alone in conversations, where no call is needed. With `false`, give them as input; the supervisor may answer `(quiet)`. The own thread always keeps that listening rule. |
+| `private_threads` | `false` | Permit verified private chat threads for conversations and links to confined threads when `true`. |
+
+An order in the same message takes precedence. A call in a worker's linked
+thread goes to that worker, regardless of these keys. Where a mention is
+required, an open question accepts a button, a reply to that current question,
+or a call; a plain message and an unrelated reply do not answer it. Ignored
+person messages are not saved, logged or passed to plugins. Calls carry only
+their own text, without files, earlier messages or the message replied to.
+
+Private chat threads are off by default: a person allowed to act gets one
+explanation and other authors get no reply. A driver that cannot determine
+privacy is refused even with `private_threads: true`. This option applies to
+the source scope, including links displayed elsewhere, and does not enable
+private threads in unlisted channels.
+
+**A private conversation is shared with the scope.** Its input can reach shared
+notes, posts, workers and the scope's dashboard. It is no more private than
+that scope. Other sessions get only its number, kind and state in
+`list_threads`; `read_thread`, detailed/event/terminal reads and event streams
+do not disclose its title or text to them. Their chat layout omits it, and they
+cannot add another publication link for it. The conversation's own session and
+the scope's authorized people retain their reads. Waiting-input notices link
+a private conversation only inside that same chat thread; elsewhere they
+name its number. Unknown privacy is treated the same way for these reads.
 
 A call after a conversation fails to start retries it under the same thread
 number. The new call becomes the replacement session's first input; a failed
