@@ -99,7 +99,7 @@ func TestReadsDecodeCaptures(t *testing.T) {
 		t.Fatalf("pulls: %+v %v", pulls, err)
 	}
 	first := pulls.Items[0]
-	if first.Number != 2543 || first.State != "closed" || first.Draft || first.Branch != "fix/positional-command-name-flags" || first.Base != "main" || first.Author != (forge.Author{Login: "yxshee"}) {
+	if first.Number != 2543 || first.State != "closed" || first.Draft || first.Branch != "fix/positional-command-name-flags" || first.HeadRepo != "yxshee/cli" || first.Base != "main" || first.Author != (forge.Author{Login: "yxshee"}) {
 		t.Fatalf("pull list item: %+v", first)
 	}
 	c.pageSize, c.pages = 100, 3
@@ -124,7 +124,7 @@ func TestReadsDecodeCaptures(t *testing.T) {
 		t.Fatal(err)
 	}
 	const head = "6a79004e03cf5efc85a8d27dca55937e745f8b20"
-	if p.Title != "chore: regenerate triage workflows with gh-aw v1.0.1" || p.State != "merged" || !p.Merged || p.Branch != "tidy-dev-merge-blocker" || p.Base != "trunk" || p.Head != head || p.MergeCommit != "c4513d446bf98cfcbe72ed83f17cd3220174d88f" || p.MergeState != "unknown" || p.Author != (forge.Author{Login: "tidy-dev"}) || p.Updated.Format(time.RFC3339) != "2026-11-03T00:25:45Z" {
+	if p.Title != "chore: regenerate triage workflows with gh-aw v1.0.1" || p.State != "merged" || !p.Merged || p.Branch != "tidy-dev-merge-blocker" || p.HeadRepo != "cli/cli" || p.Base != "trunk" || p.Head != head || p.MergeCommit != "c4513d446bf98cfcbe72ed83f17cd3220174d88f" || p.MergeState != "unknown" || p.Author != (forge.Author{Login: "tidy-dev"}) || p.Updated.Format(time.RFC3339) != "2026-11-03T00:25:45Z" {
 		t.Fatalf("pull: %+v", p.Pull)
 	}
 	reviews := []struct {

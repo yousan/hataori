@@ -131,6 +131,85 @@ func TestScrubSummaryRemovesRelativeBackslashPaths(t *testing.T) {
 	}
 }
 
+// An apostrophe inside a file name, usually from a person's name, does not end
+// the path: nothing of the segment after it is left.
+func TestScrubSummaryPathWithApostrophe(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`..\clients\o'brien`, "<path>"},
+		{`.\notes\d'angelo-contract`, "<path>"},
+		{`src/o'brien`, "<path>"},
+		{`Edited ..\clients\o'brien and failed`, "Edited <path> and failed"},
+		{`Opened /home/o'brien/notes today.`, "Opened <path> today."},
+		{`Opened O'Brien/notes and D'Angelo\plan.`, "Opened <path> and <path>"},
+		{`Saved clients\o'brien\d'angelo\x twice`, "Saved <path> twice"},
+		{`Read 'src/o'brien' and "..\o'brien" again.`, `Read '<path>' and "<path>" again.`},
+		{`it's fine`, "it's fine"},
+		{`It's the user's call, isn't it?`, "It's the user's call, isn't it?"},
+	} {
+		got := ScrubSummary(tc.in)
+		if got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if strings.Contains(strings.ToLower(got), "brien") || strings.Contains(strings.ToLower(got), "angelo") {
+			t.Errorf("ScrubSummary(%q) kept part of a path: %q", tc.in, got)
+		}
+	}
+}
+
+func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Connected to café.example and münchen.de then bücher.acme.io", "Connected to <host> and <host> then <host>"},
+		{"Lookup of xn--test.example.café failed.", "Lookup of <host> failed."},
+		{"Resolved 例え.テスト and api.例え.jp.", "Resolved <host> and <host>."},
+		{"Resolved cafe\u0301.example today.", "Resolved <host> today."},
+		{"Set HOST=münchen.de first.", "Set <assignment> first."},
+		{"A naïve café served crème brûlée.", "A naïve café served crème brûlée."},
+		{"Lookup of москва2.example failed.", "Lookup of <host> failed."},
+		{"サーバーmünchen.deに接続できませんでした", "<host>に接続できませんでした"},
+		{"Lookup of القاهرة2.example failed.", "Lookup of <host> failed."},
+		{"Lookup of שלום2.example failed.", "Lookup of <host> failed."},
+		{"Lookup of मुंबई2.example and हिंदीab.example failed.", "Lookup of <host> and <host> failed."},
+		{"Lookup of հայ2.example and თბილისი2.example failed.", "Lookup of <host> and <host> failed."},
+		{"Resolved 例え2.jp, 例えapi.jp and 東京2.example.com.", "Resolved <host>, <host> and <host>."},
+		{"Resolved 서울2.kr and ไทย2.example (例え-api.example).", "Resolved <host> and <host> (<host>)."},
+		{"接続先：例え2.jp", "接続先：<host>"},
+		// A label that starts in an unspaced script leaves no part, whatever
+		// follows it.
+		{"接続先は例え2.jp。例え2.jp、例え2.jp！例え2.jp？例え2.jp，例え2.jp：", "<host>。<host>、<host>！<host>？<host>，<host>："},
+		{"接続先は例えapi.jpです", "<host>です"},
+		{"서울2.kr에 연결", "<host>에 연결"},
+		{"ไทย2.exampleล้มเหลว", "<host>ล้มเหลว"},
+		{"api.例えtest.jp に接続", "<host> に接続"},
+		{"Lookup of münchen例え2.jp and Ｍü例え2.jp failed.", "Lookup of <host> and <host> failed."},
+		{"Resolved cafe例え2.jp, ab-例え2.jp and 例えmü東京2.de.", "Resolved <host>, <host> and <host>."},
+		{"api例え2.jpです", "<host>です"},
+		{"例え2.jp/a/b と 例え2.jp（本番）・東京2.example.com…", "<host><path> と <host>（本番）・<host>…"},
+	} {
+		if got := ScrubSummary(tc.in); got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// In scripts written without spaces, the prose after a scrubbed host, version
+// or file name is kept. The unspaced text written directly before one cannot be
+// told from a label and goes with it.
+func TestScrubSummaryKeepsUnspacedProseAfterHosts(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"example.comに接続できませんでした", "<host>に接続できませんでした"},
+		{"サーバーexample.comに接続できませんでした。再試行します", "<host>に接続できませんでした。再試行します"},
+		{"v1.2.3で修正されました", "<host>で修正されました"},
+		{"file.txtを開けません、権限がありません", "<host>を開けません、権限がありません"},
+		{"连接example.com失败", "<host>失败"},
+		{"原因: 接続先はexample.com。再試行します", "原因: <host>。再試行します"},
+		{"example.com에 연결할 수 없습니다", "<host>에 연결할 수 없습니다"},
+	} {
+		if got := ScrubSummary(tc.in); got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestScrubSummaryStaysInTextBlock(t *testing.T) {
 	got := ScrubSummary("done\n```\n# heading\n[x](y)\n````")
 	if strings.ContainsAny(got, "`\n") {

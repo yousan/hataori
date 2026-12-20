@@ -41,7 +41,7 @@ export async function collectUpdateObservation({ readGeneration, readCandidate, 
   if (!Number.isSafeInteger(maxHosts) || maxHosts < 1 || maxHosts > 65536) return refuse('bounds_invalid');
   // Race cancellation even if a reader never settles. Keep its rejection handled
   // and remove the listener on either outcome; no uncertain operation is retried.
-  async function read(callback, context = {}) {
+  async function read(callback, context = {}, validate = () => true) {
     if (signal?.aborted) throw new Error('cancelled');
     let onAbort;
     try {
@@ -55,6 +55,8 @@ export async function collectUpdateObservation({ readGeneration, readCandidate, 
         }),
       ]);
       if (signal?.aborted) throw new Error('cancelled');
+      // Refuse incomplete or oversized inventories before copying any entries.
+      if (!validate(value)) return null;
       return freeze(structuredClone(value));
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort);
@@ -69,7 +71,7 @@ export async function collectUpdateObservation({ readGeneration, readCandidate, 
     if (!candidateIdentity || candidate?.verifiedIdentity !== candidateIdentity) return refuse('verification_unknown');
     const current = await read(readCurrent);
     if (!text(current?.selectionIdentity)) return refuse('selection_unknown');
-    const inventory = await read(readHosts);
+    const inventory = await read(readHosts, {}, complete);
     if (!complete(inventory)) return refuse('hosts_unknown');
     const context = { candidateIdentity, candidate, current };
     const compatibility = await read(probeDatabase, context);
@@ -82,7 +84,7 @@ export async function collectUpdateObservation({ readGeneration, readCandidate, 
     // Clone each read immediately so callback-owned objects cannot rewrite history.
     const finalCandidate = await read(readCandidate);
     const finalCurrent = await read(readCurrent);
-    const finalInventory = await read(readHosts);
+    const finalInventory = await read(readHosts, {}, complete);
     const after = await read(readGeneration);
     if (!generation(after) || before !== after) return refuse('generation_changed');
     if (!same(candidate, finalCandidate)) return refuse('candidate_changed');

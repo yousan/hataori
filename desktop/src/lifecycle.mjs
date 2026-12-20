@@ -49,6 +49,27 @@ export async function launchLocal(binary, root, spawnChild = spawn) {
   child.unref();
 }
 
+// Readiness polls until the daemon answers or the deadline passes. Only an
+// unanswered inspect is retried: an answer from another installation is
+// refused at once, so it is reported as an identity change, not a timeout.
+export async function waitForDaemon({ inspect, status, bound, stopped = () => false,
+  timeout = 30000, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  const end = now() + timeout;
+  while (now() < end && !stopped()) {
+    let next;
+    try { next = await inspect(); } catch {
+      const state = await status();
+      if (state.intent !== 'running') throw new Error('Persistent stop retained');
+      await sleep(500);
+      continue;
+    }
+    const binding = bound();
+    if (binding && next.Instance !== binding.Instance) throw new Error('Installation identity changed');
+    return next;
+  }
+  throw new Error('Daemon readiness not established');
+}
+
 export async function startLocal({ persistStart, launch, ready }) {
   await persistStart(); await launch(); return ready();
 }
@@ -127,6 +148,26 @@ export async function enableLogin(registration, uid, run = execute) {
   try { await run('/bin/launchctl', ['print', target], options); loaded = true; } catch { /* bootstrap reports any real permission error */ }
   if (!loaded) await run('/bin/launchctl', ['bootstrap', domain, registration.path], options);
   await run('/bin/launchctl', ['kickstart', target], options); // no -k: never kill a loaded job
+}
+
+// `desktop login-info` refuses this way when login launch was never registered.
+// That is a healthy instance's default, not a damaged one (#1821).
+export const noLoginRegistered = error => typeof error?.stderr === 'string' && /no login launcher is registered/u.test(error.stderr);
+export const noLoginNotice = Object.freeze({ message: 'No login launcher is registered for this instance.', detail: 'Nothing was changed.' });
+
+// "Disable login launcher…": with nothing registered it says so and changes
+// nothing. Otherwise the exact registration is proven again after consent,
+// then the persistent stop is committed before the service is disabled.
+export async function disableLauncher({ registration, confirm, inform, stop, disable, quit }) {
+  try { await registration(); } catch (error) {
+    if (!noLoginRegistered(error)) throw error;
+    await inform(noLoginNotice);
+    return false;
+  }
+  if (!await confirm()) return false;
+  const reg = await registration();
+  await stop(); await disable(reg); quit();
+  return true;
 }
 
 // The persistent stop is committed by the caller first. Disabling and

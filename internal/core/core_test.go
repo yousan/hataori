@@ -32,6 +32,13 @@ type fakeRunner struct {
 	// returns, as when an agent could not be stopped.
 	machine *session.Machine
 	shutErr error
+	// beforeSupersede, when set, runs in Supersede before end does; an error it
+	// returns is Supersede's, and end does not run then, as when the runner
+	// refuses a session that has a newer one.
+	beforeSupersede func(ctx context.Context, sid int64) error
+	// retireErr, when set, is what Retire returns, as when the old agent
+	// of a replaced session has not ended.
+	retireErr error
 	// beforeInterrupt, when set, runs once as Interrupt is called, before
 	// it looks at the session's turn. deliverErr, when set, is what the
 	// next Deliver returns, once.
@@ -114,6 +121,29 @@ func (r *fakeRunner) Shut(ctx context.Context, sid int64, reason string, also ..
 		}
 	}
 	return r.record("shut")
+}
+
+// Supersede runs end in a transaction of its own, as the runner does in place
+// of a Close, and records the call.
+func (r *fakeRunner) Supersede(ctx context.Context, sid int64, end func(*store.Tx) error) error {
+	if r.beforeSupersede != nil {
+		if err := r.beforeSupersede(ctx, sid); err != nil {
+			return err
+		}
+	}
+	if err := r.machine.Store.Update(ctx, end); err != nil {
+		return err
+	}
+	return r.record(fmt.Sprint("supersede ", sid))
+}
+
+// Retire records the call and returns retireErr: the fake has no agent
+// that could still run.
+func (r *fakeRunner) Retire(_ context.Context, sid int64) error {
+	if r.retireErr != nil {
+		return r.retireErr
+	}
+	return r.record(fmt.Sprint("retire ", sid))
 }
 func (r *fakeRunner) Device(ctx context.Context, sid int64) string {
 	if r.device != nil {
@@ -300,8 +330,12 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 		"RemoveThread": func(a control.API) error { return a.RemoveThread(ctx, id) },
 		// Only the owner's caller with OpReopen may (reopen_test.go).
 		"ReopenThread": func(a control.API) error { _, err := a.ReopenThread(ctx, id); return err },
-		"Events":       func(a control.API) error { _, err := a.Events(ctx, control.Filter{Scope: "s"}, 0); return err },
-		"Workspace":    func(a control.API) error { _, err := a.Workspace(ctx, id); return err },
+		"SwitchAgent": func(a control.API) error {
+			_, err := a.SwitchAgent(ctx, control.SwitchAgentRequest{ID: id, Key: "sw", Agent: "fake"})
+			return err
+		},
+		"Events":    func(a control.API) error { _, err := a.Events(ctx, control.Filter{Scope: "s"}, 0); return err },
+		"Workspace": func(a control.API) error { _, err := a.Workspace(ctx, id); return err },
 		// Every other operation is allowed to "other scope": only the
 		// socket's owner connection has OpSignIn.
 		"SignInLink": func(a control.API) error { _, err := a.SignInLink(ctx, ""); return err },
@@ -370,7 +404,7 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 	// a caller of another scope gets the answer for a thread that does not
 	// exist (#479).
 	namesThread := []string{"Thread", "ThreadEvents", "Workspace", "Terminal", "AttachTerminal", "Send", "AskInterrupt",
-		"Answer", "Stop", "CloseThread", "RemoveThread", "ReopenThread", "Link", "Release", "Trust", "StartWithoutSettings"}
+		"Answer", "Stop", "CloseThread", "RemoveThread", "ReopenThread", "SwitchAgent", "Link", "Release", "Trust", "StartWithoutSettings"}
 	events, threads, calls := count(t, f.core.Store, "events"), count(t, f.core.Store, "threads"), f.runner.Calls()
 	for cname, c := range callers {
 		a := f.core.As(c)

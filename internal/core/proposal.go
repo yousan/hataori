@@ -76,6 +76,11 @@ func (a *api) proposeStart(ctx context.Context, r control.StartRequest, agent, m
 	}
 	call := proposalCall{Attachments: r.Input.Attachments, Machine: r.Machine, Text: r.Input.Text, Repo: r.Repo, Agent: agent, Model: model, Effort: effort, Research: r.Research}
 	return a.propose(ctx, "start", r.Key, call, func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error) {
+		// propose returns an existing key before calling this: replays keep
+		// their proposal, but a new one needs a permitted destination.
+		if err := a.c.checkLocalStart(r.Scope); err != nil {
+			return 0, "", err
+		}
 		d["repo"], d["agent"], d["model"], d["effort"] = r.Repo, agent, model, effort
 		if r.Machine != "" {
 			d["machine"] = r.Machine
@@ -368,6 +373,13 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	if !(ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")) {
 		return record(proposalRefused, proposalReason{}, false, approved, state)
 	}
+	// The proposing conversation's marks, as stored with the proposal,
+	// mark the worker's conversation with this input. Read before
+	// the approval is stored, so a failed read decides nothing.
+	outside, err := proposalMarks(ctx, a.c.Store.DB, thread, number)
+	if err != nil {
+		return err
+	}
 	// Stored before the call: what the call does is this approval's,
 	// whatever answer comes after a daemon that died before the outcome.
 	var linkJSON any
@@ -395,9 +407,11 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope},
 		May: control.OpStart | control.OpSend, RefuseBusy: true, NoAnswer: question == "", OrdinaryOnly: true, Mark: mark,
 		Via: control.ViaProposal, Research: call.Research, AsksIn: thread}).(*api)
+	approver := a.caller
+	sender.approver = &approver
 	switch action {
 	case "send":
-		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments}, control.Refuse,
+		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, control.Refuse,
 			&sendGuard{proposal: true, question: question})
 	case "start":
 		if a.c.ApprovedStart != nil {
@@ -407,7 +421,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		var id control.ThreadID
 		id, err = sender.start(ctx, control.StartRequest{Machine: call.Machine, Key: key, Scope: scope, Repo: call.Repo, Agent: call.Agent,
-			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments}, Research: call.Research}, control.KindOrdinary, nil)
+			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, Research: call.Research}, control.KindOrdinary, nil)
 		if id != 0 {
 			// The thread is made; a launch that failed is the thread's own
 			// failure, which its events show.
@@ -496,6 +510,14 @@ func proposalOutcome(err error) (outcome string, reason proposalReason) {
 		return proposalFailed, proposalReason{"unknown_effort", nil, "unknown effort"}
 	case errors.Is(err, errInputCopies):
 		return proposalFailed, proposalReason{"input_copies", nil, errInputCopies.Error()}
+	case errors.Is(err, errScopeMachineForbidden):
+		return proposalFailed, proposalReason{"scope_machine_forbidden", nil, "the scope does not permit the local machine"}
+	case errors.Is(err, errMachineNotConfigured):
+		return proposalFailed, proposalReason{"machine_not_configured", nil, "the requested machine is not configured"}
+	case errors.Is(err, errMachineRefused):
+		return proposalFailed, proposalReason{"machine_refused", nil, "the requested machine refused the start"}
+	case errors.Is(err, errSupervisorThreadOpen):
+		return proposalFailed, proposalReason{"supervisor_thread_open", nil, "another supervisor's own thread of the scope is open"}
 	case errors.Is(err, session.ErrRefused):
 		// The thread's session takes no input in its state, as one that
 		// failed or is not started yet.

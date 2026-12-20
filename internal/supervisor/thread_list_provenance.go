@@ -78,7 +78,7 @@ type threadListProvenanceRecord struct {
 // the receipt too, but cannot establish authority if its reader invents facts.
 type threadListProvenanceReader func(context.Context, threadListProvenanceQuery) (threadListProvenanceRecord, error)
 
-// resolveThreadListFacts is intentionally unwired and fetches no text. The caller
+// resolveThreadListFacts fetches no text (listedEntry calls it). The caller
 // authorizes scope separately and uses the result only with the same ThreadInfo
 // snapshot. Missing/unknown/conflicting evidence cannot permit full metadata.
 // It neither stores marks nor duplicates the existing projection's rendering.

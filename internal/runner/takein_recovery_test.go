@@ -35,7 +35,7 @@ func newTakeInRecovery(t *testing.T, prefix int) *takeInRecoveryFixture {
 	r := x.r
 	r.Root = t.TempDir()
 	r.Machine = &session.Machine{Store: r.Store}
-	r.Host = host.Command{Path: os.Args[0], Args: []string{"role", "host"}}
+	r.Host = hostCommand()
 	r.Poll = time.Hour // no window liveness polling; the test drives reads
 	r.Tmux = &tmux.Holder{Tmux: filepath.Join(t.TempDir(), "never-run-tmux")}
 	ad, err := fake.New([]byte(`{"command":["unused"],"terminal":true}`))

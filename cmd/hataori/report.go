@@ -24,8 +24,12 @@ type reportSummaryRequester func(context.Context, string, *instance.Config, *sql
 
 // reportMain is offline and read-only unless --summary explicitly requests a
 // separate configured agent turn. Neither path changes the failed session.
+// The command prints only its own messages: the summary turn's runner log is
+// discarded here, as before.
 func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return reportMainWithSummary(ctx, args, stdout, stderr, requestedReportSummary)
+	return reportMainWithSummary(ctx, args, stdout, stderr, func(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
+		return requestedReportSummary(ctx, root, cfg, db, thread, pos, identity, nil)
+	})
 }
 
 func reportMainWithSummary(ctx context.Context, args []string, stdout, stderr io.Writer, requestSummary reportSummaryRequester) int {

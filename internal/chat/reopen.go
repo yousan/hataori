@@ -33,9 +33,9 @@ const startWait = 3 * time.Minute
 
 // ReopenLine follows ClosedLine in the reply to the owner's message in a
 // closed thread, above the Reopen button. It, ReopenedLine, RestoredLine,
-// RemadeLine and NewConversationLine are the English of their thread
-// catalog entries, which are shown in the language of the thread's scope
-// (scopeLine).
+// RemadeLine, NewConversationLine, ReplacedLine and StartedAgainLine are
+// the English of their thread catalog entries, which are shown in the
+// language of the thread's scope (scopeLine).
 const ReopenLine = "Reopen it, and this message is sent to the agent."
 
 // ReopenedLine starts the line every link of a reopened thread gets.
@@ -51,11 +51,13 @@ const (
 	// NewConversationLine: the next message starts a new conversation.
 	NewConversationLine = "The earlier conversation is not there, so the next message starts a new one in the same directory; the agent is told that this chat thread holds the earlier exchange."
 	// ReplacedLine is what a thread gets when the agent no longer has its
-	// conversation (the session_replaced event; see replacedLine).
+	// conversation (the session_replaced event; see replacedLine). It is the
+	// English of thread.reopen.replaced_conversation.
 	ReplacedLine = "The agent no longer has this thread's conversation, so a new one starts in the same directory; the agent is told that this chat thread holds the earlier exchange."
 	// StartedAgainLine is what a thread gets whose wake files blocked, once
 	// a choice starts it again. It does not say what the agent is told: a
-	// thread woken without a message gets no earlier exchange.
+	// thread woken without a message gets no earlier exchange. It is the
+	// English of thread.reopen.started_again.
 	StartedAgainLine = "The thread starts again in a new conversation, in the same directory."
 )
 
@@ -114,34 +116,47 @@ func (f *FrontEnd) closedReply(ctx context.Context, in surface.Inbound, t contro
 // ClosedLine, and, when t was a supervisor's own thread and its scope's
 // supervisor has another, open one now, one line that names that one
 // (#667). It is looked up for each message, so a chain of replacements
-// names the live one. A conversation was replaced by none.
+// names the live one. A conversation was replaced by none. Both lines are
+// in the language of t's scope (#1999).
 func (f *FrontEnd) closedText(ctx context.Context, conv surface.Conversation, t control.ThreadInfo) (string, error) {
+	closed := f.scopeLine(t.Scope, "thread.closed", ClosedLine)
 	if f.Supervisor == nil {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	var kind control.ThreadKind
 	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(t.ID)).Scan(&kind); err != nil {
 		return "", fmt.Errorf("chat: whether thread %d is a supervisor's: %w", t.ID, err)
 	}
 	if kind != control.KindSupervisor {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	now, state, err := f.Supervisor(ctx, t.Scope)
 	if err != nil {
 		return "", err
 	}
 	if now == 0 || now == t.ID || state == control.Closed || state == control.Removed {
-		return ClosedLine, nil // no other one is open
+		return closed, nil // no other one is open
 	}
 	link, err := f.linkTo(ctx, now, conv.Channel)
 	if err != nil {
 		return "", err
 	}
-	return ClosedLine + "\n" + supervisorNow(now, link), nil
+	return closed + "\n" + f.supervisorNowText(t.Scope, now, link), nil
+}
+
+// supervisorNowText is supervisorNow in the language of scope.
+func (f *FrontEnd) supervisorNowText(scope string, thread control.ThreadID, link string) string {
+	values := map[string]string{"thread": strconv.FormatInt(int64(thread), 10)}
+	id := "delivery.supervisor_now"
+	if link != "" {
+		values["link"] = link
+		id = "delivery.supervisor_now_link"
+	}
+	return f.scopeText(scope, id, supervisorNow(thread, link), values)
 }
 
 // supervisorNow is the line that names the thread that is a scope's
-// supervisor's now; link is "" when nothing here links to it.
+// supervisor's now, in English; link is "" when nothing here links to it.
 func supervisorNow(thread control.ThreadID, link string) string {
 	line := fmt.Sprintf("The supervisor is now in thread %d", thread)
 	if link != "" {

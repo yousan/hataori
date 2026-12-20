@@ -1,0 +1,21 @@
+{
+  "provenance": "Status states that trackerMessage gained after english-producer.go.txt was frozen. They are not part of the inspected producer: each row is application wording declared by the issue that added it, written here independently of data/tracker.json. Synthetic app-owned wording, not captured service payloads or agent output.",
+  "states": [
+    {
+      "id": "tracker.status.owner_changed",
+      "issue": 1993,
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "state": "owner_changed",
+      "outcome": "not_sent",
+      "en": "Your configured identities changed while the report was being summarized. Nothing was sent.",
+      "ja": "レポートの要約中に、設定されたあなたの識別情報が変更されました。何も送信されていません。",
+      "example": {
+        "host": "tracker.example.invalid",
+        "en": "Your configured identities changed while the report was being summarized. Nothing was sent. Attempt destination: tracker.example.invalid.",
+        "ja": "レポートの要約中に、設定されたあなたの識別情報が変更されました。何も送信されていません。試行した送信先: tracker.example.invalid。"
+      }
+    }
+  ]
+}

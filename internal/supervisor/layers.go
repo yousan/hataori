@@ -169,21 +169,34 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 			}
 			fmt.Fprintf(&b, " No forge answers for %s: there the forge tools, `%s` included, are refused, so do not call them. "+
 				"Say what a thread claims, and that you did not check it", strings.Join(unserved, ", "), ToolDeployed)
-			if autonomy != Watch && sv.WorkerResearch.Supported {
+			if autonomy != Watch && sv.WorkerResearch.Available() {
 				b.WriteString("; when a person needs the check, start a `research` thread for it")
 			}
 			b.WriteString(".")
 		}
 		b.WriteString("\n")
 	}
-	if sv.WorkerResearch.Agent == "" {
+	if len(sv.WorkerAgents) > 0 {
+		fmt.Fprintf(&b, "- worker agents: %s. A thread you start runs %s unless `%s`'s `agent` names another of these; "+
+			"name one when the default's usage window is used up or ahead of pace, with a model it runs or none. Any other agent is refused, and nothing is started.\n",
+			strings.Join(sv.WorkerAgents, ", "), cmp.Or(sv.WorkerAgent, "the default agent"), ToolStart)
+	}
+	if sv.WorkerResearch.Agent == "" && len(sv.WorkerResearch.Agents) == 0 {
 		b.WriteString("- settings-free research: ordinary-worker adapter capability is not established. Do not request research.\n")
 	} else if sv.WorkerResearch.Supported {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q supports omitting repository project settings and hooks. Research starts still require the allowed repository, autonomy, approval and budget.\n", sv.WorkerResearch.Agent)
+	} else if len(sv.WorkerResearch.Agents) > 0 {
+		def := "the default ordinary-worker adapter"
+		if sv.WorkerResearch.Agent != "" {
+			def = fmt.Sprintf("ordinary-worker adapter %q", sv.WorkerResearch.Agent)
+		}
+		fmt.Fprintf(&b, "- settings-free research: %s cannot omit repository project settings and hooks, so a research start that names no agent is refused before creating a worker. "+
+			"%s can: a research start runs only when `%s`'s `agent` names one of these. Research starts still require the allowed repository, autonomy, approval and budget. Do not weaken settings isolation.\n",
+			def, strings.Join(sv.WorkerResearch.Agents, ", "), ToolStart)
 	} else {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q cannot omit repository project settings and hooks. Research starts are refused before creating a worker; this is an adapter capability limit, not a missing repository. Do not retry them or switch providers or weaken settings isolation.\n", sv.WorkerResearch.Agent)
 	}
-	if !sv.WorkerResearch.Supported {
+	if !sv.WorkerResearch.Available() {
 		b.WriteString("If no configured forge can supply the check, use existing worker evidence attributed to that worker; when an independent check is needed, ask the operator for a bounded read-only check and attribute its result. Do not claim an independent verification without that evidence.\n")
 	}
 	// What Budget's API refuses and its Admit holds.
@@ -195,6 +208,14 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		limit(int64(sv.Limits.Turns)), limit(int64(sv.Limits.Sends)), limit(sv.Limits.Tokens))
 	if sv.QuietHoursShare != nil {
 		fmt.Fprintf(&b, "- quiet_hours_share: %g. During quiet_hours, reaching this fraction of the day's token budget holds all automatic wakes until quiet hours end, across midnight and restart too. Pending events are kept. A person's direct message is never held by this budget. Outside quiet hours the ordinary daily cap still applies.\n", *sv.QuietHoursShare)
+	}
+	if sv.WindowPolicy.Enabled {
+		fmt.Fprintf(&b, "- window_pace: true; window_margin: %g percentage points; window_stop: %g%%. "+
+			"New starts, sends and deferred-send reservations wait while a fresh account window is ahead of elapsed time plus the margin. "+
+			"This soft hold leaves your wakes available; above window_stop automatic wakes wait too. "+
+			"Missing or expired evidence adds no window hold. Follow the refusal's recheck time; it does not promise fresh quota. "+
+			"Other budgets and permissions still apply. Accepted deferred instructions and receipts remain valid; do not enqueue duplicates or change accounts to bypass the hold.\n",
+			sv.WindowPolicy.Margin, sv.WindowPolicy.Stop)
 	}
 	if sv.RemindersMax > 0 {
 		fmt.Fprintf(&b, "- reminders_max: %d. The most reminders you may have open; setting one counts as a send.\n", sv.RemindersMax)
@@ -267,102 +288,130 @@ func Compose(sv Scope, forges map[string]forge.Forge, files []UserFile) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// hashes are the user's files' Hash, by name.
-func hashes(files []UserFile) map[string]string {
-	m := make(map[string]string, len(files))
-	for _, f := range files {
-		m[f.Name] = f.Hash()
+// given records the user files supplied by this launch and a first baseline
+// for existing notes. A comparison failure never advances a notes baseline.
+func (s *Sessions) given(ctx context.Context, sid int64, dir string, files []UserFile) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fault("opening the given files' directory", err)
 	}
-	return m
-}
-
-// The user's files of a scope as its supervisor sessions were given them
-// (told), in supervisor_files: one row per scope and file, "" for a file
-// not given. The column seen, and files_pos and files_pending of
-// supervisor_wakes, are what told the files that a turn changed before the
-// daemon wrote them itself (supervisor_writes); nothing reads them.
-
-// given records files as given to a launch of scope's session.
-func (s *Sessions) given(ctx context.Context, scope string, files []UserFile) error {
+	defer root.Close()
+	known, err := recordedSession(ctx, s.Core.Store.DB, sid)
+	if err != nil {
+		return err
+	}
+	var now map[string]string
+	if _, baselined := known[notesBaseline]; !baselined {
+		// An incomplete snapshot leaves notes unbaselined; it must not block
+		// instruction delivery or invent deletions. A later scan tries again.
+		if snapshot, err := memoryAt(ctx, &ScopeFiles{}, root); err == nil {
+			now = snapshot
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	return s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		if now != nil {
+			told, err := recordedSession(ctx, tx, sid)
+			if err != nil {
+				return err
+			}
+			if err := baselineNotes(ctx, tx, sid, told, now); err != nil {
+				return err
+			}
+		}
 		for _, f := range files {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_files (scope, name, told, seen) VALUES (?1, ?2, ?3, ?3)
-				ON CONFLICT (scope, name) DO UPDATE SET told = excluded.told`, scope, f.Name, f.Hash()); err != nil {
-				return fmt.Errorf("supervisor: the user's files given: %w", err)
+			hash := f.Hash()
+			if !f.Given {
+				st, err := root.Lstat(f.Name)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return fault("looking at a given file", err)
+				}
+				if err == nil && st.Mode().IsRegular() {
+					hash = fmt.Sprintf("stat:%d:%d", st.Size(), st.ModTime().UnixNano())
+				}
+			}
+			if err := remember(ctx, tx, sid, f.Name, hash); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
 }
 
-// recorded returns what scope's sessions were given of its files, by name;
-// a file without a row is missing.
+// recorded is the own thread's current session's record, for callers that
+// need the legacy scope view. Conversations have separate rows.
 func (s *Sessions) recorded(ctx context.Context, scope string) (map[string]string, error) {
-	rows, err := s.Core.Store.DB.QueryContext(ctx, `SELECT name, told FROM supervisor_files WHERE scope = ?`, scope)
+	var sid int64
+	err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT s.id FROM sessions s JOIN threads t ON t.id = s.thread_id
+ WHERE t.scope = ? AND t.kind = 'supervisor' ORDER BY t.id DESC, s.id DESC LIMIT 1`, scope).Scan(&sid)
 	if err != nil {
-		return nil, fmt.Errorf("supervisor: the user's files: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-	m := map[string]string{}
-	for rows.Next() {
-		var name, h string
-		if err := rows.Scan(&name, &h); err != nil {
-			return nil, fmt.Errorf("supervisor: the user's files: %w", err)
-		}
-		m[name] = h
-	}
-	return m, rows.Err()
+	return recordedSession(ctx, s.Core.Store.DB, sid)
 }
 
-// now returns the hashes of the user's files of thread's directory as
-// they are now: the directory its launches read.
-func (s *Sessions) now(ctx context.Context, thread control.ThreadID) (map[string]string, error) {
+// Change is the last told and current fingerprint of a file named in a wake.
+// Session keeps an accepted wake from advancing a replacement session.
+type Change struct {
+	Name    string `json:"name"`
+	Was     string `json:"was"`
+	Now     string `json:"now"`
+	Session int64  `json:"session,omitempty"`
+	// Uncompared is a diagnostic, never an acknowledgement or a file name.
+	Uncompared bool `json:"uncompared,omitempty"`
+}
+
+func (s *Sessions) Changed(ctx context.Context, scope string, thread control.ThreadID) ([]Change, error) {
+	sid, err := sessionID(ctx, s.Core.Store.DB, thread)
+	if err != nil {
+		return nil, err
+	}
 	var dir string
 	if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT workspace FROM threads WHERE id = ?`, int64(thread)).Scan(&dir); err != nil {
-		return nil, fmt.Errorf("supervisor: the directory of thread %d: %w", thread, err)
-	}
-	return hashes(ReadUserFiles(dir)), nil
-}
-
-// Change is one of the user's files that a wake names: its hash as the
-// session was last given or told it when the wake was made (Was), and as
-// it was then (Now).
-type Change struct {
-	Name string `json:"name"`
-	Was  string `json:"was"`
-	Now  string `json:"now"`
-}
-
-// Changed is part of Files: the user's files in the directory of thread,
-// scope's supervisor thread, whose content differs from what its session
-// was last given or told.
-func (s *Sessions) Changed(ctx context.Context, scope string, thread control.ThreadID) ([]Change, error) {
-	now, err := s.now(ctx, thread)
-	if err != nil {
 		return nil, err
 	}
-	told, err := s.recorded(ctx, scope)
+	now, err := s.memory(ctx, dir)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return []Change{{Session: sid, Uncompared: true}}, nil
 	}
 	var changes []Change
-	for _, name := range UserFiles {
-		if told[name] != now[name] {
-			changes = append(changes, Change{Name: name, Was: told[name], Now: now[name]})
+	err = s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		told, err := recordedSession(ctx, tx, sid)
+		if err != nil {
+			return err
 		}
-	}
-	return changes, nil
+		if err := baselineNotes(ctx, tx, sid, told, now); err != nil {
+			return err
+		}
+		changes = memoryChanges(sid, told, now)
+		return nil
+	})
+	return changes, err
 }
 
-// Told is part of Files: a wake that named changes was accepted. Each file
-// is told as it was when the wake was made, unless a launch gave the
-// session another content since (told is no longer Was), which stays.
+// Told advances the fingerprints named by an accepted wake, unless a
+// launch or file call supplied newer content in the meantime.
 func (s *Sessions) Told(ctx context.Context, scope string, changes []Change) error {
 	return s.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		for _, c := range changes {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_files (scope, name, told, seen) VALUES (?1, ?2, ?3, ?3)
-				ON CONFLICT (scope, name) DO UPDATE SET told = CASE WHEN told = ?4 THEN ?3 ELSE told END`, scope, c.Name, c.Now, c.Was); err != nil {
-				return fmt.Errorf("supervisor: the user's files: %w", err)
+			if c.Uncompared {
+				continue
+			}
+			if c.Session == 0 {
+				// A wake persisted by an older daemon belongs to the own thread.
+				if err := tx.QueryRowContext(ctx, `SELECT s.id FROM sessions s JOIN threads t ON t.id = s.thread_id
+     WHERE t.scope = ? AND t.kind = 'supervisor' ORDER BY t.id DESC, s.id DESC LIMIT 1`, scope).Scan(&c.Session); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_session_files (session_id, name, told) VALUES (?, ?, ?)
+    ON CONFLICT (session_id, name) DO UPDATE SET told = CASE WHEN told = ? THEN excluded.told ELSE told END`, c.Session, c.Name, c.Now, c.Was); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -433,6 +482,15 @@ func FilesNoticeOf(thread control.ThreadID, names []string) string {
 // FilesChanged is the part of a wake that names the user's files that
 // changed since the session was last given or told them.
 func FilesChanged(names []string) string {
+	for _, name := range names {
+		if strings.HasPrefix(name, "notes/") {
+			quoted := make([]string, len(names))
+			for i, name := range names {
+				quoted[i] = strconv.Quote(name)
+			}
+			return "Changed in your directory since you were given them: " + list(quoted) + ". Read them again."
+		}
+	}
 	return "Changed in your directory since you were given them: " + list(names) + ". Read them again: they are the user's layer of your instructions."
 }
 

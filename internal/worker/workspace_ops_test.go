@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/workerproto"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 type workspaceFixture struct {
@@ -598,5 +599,36 @@ func TestWorkerSamePhysicalMachineCatalogIncludesMainRoots(t *testing.T) {
 	f.git(dir, "config", "remote.origin.url", address)
 	if rec := f.receipt(f.removal(handle)); rec.State != "refused" {
 		t.Fatal("main-root repository accepted for removal", rec)
+	}
+}
+
+// The worker's check_timeout_seconds bounds its removal check (#1883); 0
+// keeps the default of two minutes, and a negative or a too long limit is
+// refused.
+func TestWorkerRemoverTakesCheckTimeout(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	c := f.options.Config.Workspaces
+	c.CheckTimeoutSeconds = 0
+	if err := f.r.configureWorkspaces(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.r.remover().Timeout; got != 0 {
+		t.Fatalf("unset limit: %v, want 0, which the remover takes for %v", got, workspace.DefaultCheckTimeout)
+	}
+	if workspace.DefaultCheckTimeout != 2*time.Minute {
+		t.Fatalf("default limit %v", workspace.DefaultCheckTimeout)
+	}
+	c.CheckTimeoutSeconds = 900
+	if err := f.r.configureWorkspaces(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.r.remover().Timeout; got != 15*time.Minute {
+		t.Fatalf("limit %v, want 15m", got)
+	}
+	for _, bad := range []int64{-1, 24*3600 + 1} {
+		c.CheckTimeoutSeconds = bad
+		if err := f.r.configureWorkspaces(c); err == nil {
+			t.Fatalf("limit of %d seconds accepted", bad)
+		}
 	}
 }

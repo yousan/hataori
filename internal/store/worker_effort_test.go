@@ -13,8 +13,9 @@ func TestWorkerEffortMigrationPreservesNames(t *testing.T) {
 	i := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == workerEffortMigration.Name })
 	marks := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "conversation_marks" })
 	quiet := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "supervisor_quiet_budget_holds" })
-	if marks < 0 || quiet <= marks || i <= quiet {
-		t.Fatal("effort steps must follow the landed marks/quiet prefix")
+	scopes := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "stored_scopes" })
+	if marks < 0 || quiet <= marks || scopes <= quiet || i <= scopes {
+		t.Fatal("effort steps must follow the landed marks/quiet/stored-scopes prefix")
 	}
 	if i < 0 {
 		t.Fatal("missing migration")

@@ -74,6 +74,12 @@ func (r *Runner) compare(lv *live) error {
 	if !ok {
 		return nil // nothing would launch it again
 	}
+	if r.SessionConfig != nil {
+		now, err = r.SessionConfig(ctx, lv.id, now)
+		if err != nil {
+			return err
+		}
+	}
 	// An older hataori recorded nothing: what it gave is not known.
 	changed := "not recorded"
 	if s.Config != nil {

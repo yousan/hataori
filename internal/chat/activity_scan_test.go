@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yousan/hataori/internal/control"
 )
@@ -75,7 +74,7 @@ func TestActivityReconstructionDoesNotRereadHistoricalPayloads(t *testing.T) {
 				appendEvent(1, "tool_started", `{"session":9,"id":"current","tool":"shell","activity":"command: echo current"}`)
 				appendEvent(1, "tool_ended", `{"session":9,"id":"current","tool":"shell","activity":"result: current"}`)
 				end := control.Event{Thread: 1, Pos: uint64(len(a.events) + 1), Data: []byte(`{"session":9,"turn":77,"outcome":"completion"}`)}
-				r := &reader{api: a, quiet: map[control.ThreadID]*quiet{}, known: map[control.ThreadID]bool{}, quietAfter: time.Hour}
+				r := &reader{api: a, quiet: map[control.ThreadID]*quiet{}, known: map[control.ThreadID]bool{}}
 				if restart {
 					// Rebuild the existing reader state as show does after cursor
 					// recovery. This baseline catch-up is not attachment replay.

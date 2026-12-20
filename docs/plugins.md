@@ -89,6 +89,7 @@ No plugin gets these operations, whatever its manifest and its config say. A man
 | `Untrust` | Withdraws that trust. |
 | `StartWithoutSettings` | Answers such a dialog otherwise, which a person does from chat. |
 | `DeferredSend` | Durable management sends need the daemon's supervisor-only grant (above). |
+| `SwitchAgent` | Ends a person's thread's session and starts the next one on another agent. |
 | `HostStatus` | The local host's status needs the daemon's supervisor-only grant. |
 | `PluginViews` | Owner-only dashboard views. |
 | `PluginView` | Owner-only dashboard views. |

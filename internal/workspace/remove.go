@@ -42,6 +42,9 @@ const scratchDir = "state/removal"
 // time it was moved there. The purge deletes nothing else.
 const trashStamp = "20060102T150405Z"
 
+// DefaultCheckTimeout bounds one removal check when Remover.Timeout is 0.
+const DefaultCheckTimeout = 2 * time.Minute
+
 // Reason says why a workspace may not be removed.
 type Reason string
 
@@ -120,6 +123,9 @@ type Remover struct {
 	// any path segment; one with a slash matches the path from the top of
 	// the repository, or a leading part of it. Both use path.Match.
 	Disposable []string
+	// UnreadableIgnore names Linux commands that the operator guarantees
+	// never work in workspaces. It applies only to unreadable own-user files.
+	UnreadableIgnore []string
 	// OtherRoots are the other hataori roots on this host. A remote under
 	// any of them, or under Maker.Root, does not count.
 	OtherRoots []string
@@ -131,13 +137,17 @@ type Remover struct {
 	// deletes it. The purge refuses to run with zero.
 	Retention time.Duration
 	// Timeout bounds one check, every git and lsof run included; zero
-	// means two minutes.
+	// means DefaultCheckTimeout. It has to cover fetching the full history
+	// of every ref of every remote into an empty repository (section 4.6).
 	Timeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
 	// objectLimit replaces objectEntryLimit when not 0, for tests.
 	objectLimit int
+	// inProcessCheck, when set, is called in the process check with the
+	// instance's lock held, for tests.
+	inProcessCheck func()
 }
 
 func (r Remover) now() time.Time {
@@ -156,13 +166,24 @@ func (r Remover) Remove(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return r.removeToTrash(ctx, abs, root)
+}
+
+// removeToTrash shares the complete proof and identity checks between user
+// workspaces and the private checkout cache. Callers validate the location.
+func (r Remover) removeToTrash(ctx context.Context, abs, root string) (string, error) {
 	before, err := os.Lstat(abs)
 	if err != nil {
 		return "", &Refusal{Reason: NotWorkspace, Detail: err.Error()}
 	}
-	if err := r.check(ctx, abs, root); err != nil {
+	// The process check's lock is held until the workspace is in trash: the
+	// files this instance holds open in it while it is checked, or that it
+	// moves, are not seen by another removal's process check.
+	release, err := r.check(ctx, abs, root, true)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	trash, err := realDir(filepath.Join(root, TrashDir), true)
 	if err != nil {
 		return "", &Refusal{Reason: NotWorkspace, Detail: err.Error()}
@@ -616,26 +637,49 @@ func (r Remover) Check(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	return r.check(ctx, abs, root)
+	_, err = r.check(ctx, abs, root, false)
+	return err
 }
 
-func (r Remover) check(ctx context.Context, abs, root string) error {
+// check checks the workspace abs of the instance root. With keep set and no
+// error, the instance's process-check lock is still held when it returns,
+// until release is called; release is never nil.
+func (r Remover) check(ctx context.Context, abs, root string, keep bool) (release func(), err error) {
 	timeout := r.Timeout
 	if timeout == 0 {
-		timeout = 2 * time.Minute
+		timeout = DefaultCheckTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := &checker{r: r, ctx: ctx, top: abs, root: root}
-	err := c.run()
+	c := &checker{r: r, ctx: ctx, top: abs, root: root, keep: keep}
+	err = c.run()
 	if c.noTree != "" {
 		os.Remove(c.noTree)
 	}
-	if err == nil {
-		return nil
+	release = func() {}
+	if c.unlock != nil {
+		if err == nil {
+			release = c.unlock
+		} else {
+			c.unlock()
+		}
 	}
+	if err == nil {
+		return release, nil
+	}
+	return release, r.refusal(ctx, c, err, timeout)
+}
+
+// refusal is the error a check that failed with err returns.
+func (r Remover) refusal(ctx context.Context, c *checker, err error, timeout time.Duration) error {
 	if ctx.Err() != nil {
-		return &Refusal{Reason: Timeout, Detail: ctx.Err().Error()}
+		ref := &Refusal{Reason: Timeout, Detail: ctx.Err().Error()}
+		// A slow remote is told apart from a stuck local step.
+		if f := c.fetching; f != nil {
+			ref.Repo, ref.Kind = f.Repo, f.Kind
+			ref.Detail = f.Detail + ": " + ref.Detail + "; the check's limit is " + timeout.String()
+		}
+		return ref
 	}
 	var ref *Refusal
 	if errors.As(err, &ref) {
@@ -698,9 +742,40 @@ type checker struct {
 	// those of linked worktrees, what is left of one, and repositories with a
 	// commondir.
 	parts []string
+	// procRoot replaces /proc in Linux process-policy tests.
+	procRoot string
 	// trees and gitDirs are the work trees and the git directories find
 	// returned; the git directory of a work tree is its .git.
 	trees, gitDirs map[string]bool
+	// fetching names the remote whose refs ask is fetching, nil when none:
+	// a timeout during that fetch says so.
+	fetching *Refusal
+	// keep has processes leave the instance's process-check lock held, and
+	// unlock is what releases it then.
+	keep   bool
+	unlock func()
+}
+
+// processLocks has one lock per instance root, a channel with room for one.
+// The process check of one removal does not run while another's does: each
+// opens, reads and closes files and runs lsof, and another's lsof would find
+// those short-lived files of this process gone before it could look at them.
+var processLocks sync.Map
+
+// lockProcesses waits for the process-check lock of the instance root, or
+// for the check's context to end.
+func (c *checker) lockProcesses() (unlock func(), err error) {
+	v, ok := processLocks.Load(c.root)
+	if !ok {
+		v, _ = processLocks.LoadOrStore(c.root, make(chan struct{}, 1))
+	}
+	lock := v.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-c.ctx.Done():
+		return nil, c.ctx.Err()
+	}
 }
 
 // repo is a repository found in the workspace.
@@ -1347,7 +1422,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err != nil {
 		return err
 	}
-	var urls []string
+	var names, urls []string
 	var skipped *Refusal
 	for _, name := range strings.Fields(string(out)) {
 		if strings.HasPrefix(name, "-") {
@@ -1373,7 +1448,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 			}
 			continue
 		}
-		urls = append(urls, addr)
+		names, urls = append(names, name), append(urls, addr)
 	}
 
 	objects, err := g.gitPath(c.ctx, "objects")
@@ -1383,7 +1458,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err := c.objects(objects); err != nil {
 		return err
 	}
-	tips, scratch, rewritten, err := c.ask(rp, urls)
+	tips, scratch, rewritten, asked, err := c.ask(rp, names, urls)
 	if scratch != "" {
 		defer os.RemoveAll(scratch)
 	}
@@ -1392,6 +1467,15 @@ func (c *checker) commits(g *reader, rp repo) error {
 	}
 	if skipped == nil {
 		skipped = rewritten
+	}
+	// A line of FETCH_HEAD that records what such a remote sent names a
+	// commit the remote had: one that it deleted since, as it does with a
+	// branch that landed, is no work of this repository.
+	sent := map[string]bool{}
+	for _, u := range asked {
+		if _, local := c.localPath(u, rp.dir); !local {
+			sent[fetchHeadSource(u)] = true
+		}
 	}
 	logs, err := g.gitPath(c.ctx, "logs")
 	if err != nil {
@@ -1436,7 +1520,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err != nil {
 		return err
 	}
-	named, err := c.named(g)
+	named, err := c.named(g, sent)
 	if err != nil {
 		return err
 	}
@@ -1562,7 +1646,9 @@ func (c *checker) pseudoRefs(g *reader) ([]string, error) {
 // which may be outside refs/, where git lists none that is a file; and those
 // whose id is in a reftable.
 // One the repository has no more, as when it was pruned, has nothing to lose.
-func (c *checker) named(g *reader) ([]string, error) {
+// Of FETCH_HEAD, a line whose source is in sent is left out when it names a
+// commit.
+func (c *checker) named(g *reader, sent map[string]bool) ([]string, error) {
 	gitDir, err := g.line(c.ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return nil, err
@@ -1586,7 +1672,7 @@ func (c *checker) named(g *reader) ([]string, error) {
 		return nil, c.unreadable(filepath.Join(dirs[len(dirs)-1], "config"), errors.New("the refs are in "+strconv.Quote(storage)))
 	}
 	var have []string
-	names := refNames{c: c, skip: map[string]bool{}, seen: map[string]bool{}, left: 10000}
+	names := refNames{c: c, sent: sent, skip: map[string]bool{}, seen: map[string]bool{}, left: 10000}
 	for _, name := range stoppedDirs {
 		names.skip[filepath.Join(gitDir, name)] = true // refused in any case
 	}
@@ -1608,6 +1694,11 @@ func (c *checker) named(g *reader) ([]string, error) {
 		have = append(have, in...)
 	}
 	ids := names.ids
+	others, err := c.notCommits(g, names.fetched)
+	if err != nil {
+		return nil, err
+	}
+	ids = append(ids, others...)
 	if storage == "reftable" {
 		// Those of its refs git lists, also of what cannot be read.
 		out, _, err := g.run(c.ctx, "for-each-ref", "--include-root-refs", "--format=%(objectname)")
@@ -1644,9 +1735,13 @@ func (c *checker) named(g *reader) ([]string, error) {
 type refNames struct {
 	c    *checker
 	ids  []string
-	skip map[string]bool
-	seen map[string]bool
-	left int // of the files behind links, which may lead anywhere
+	sent map[string]bool // sources of FETCH_HEAD lines left out
+	// fetched are the ids of those lines: what is not a commit is not left
+	// out.
+	fetched []string
+	skip    map[string]bool
+	seen    map[string]bool
+	left    int // of the files behind links, which may lead anywhere
 }
 
 // read adds those of the files in dir, which is the git directory top or is in
@@ -1695,6 +1790,10 @@ func (n *refNames) read(top, dir string, linked bool) error {
 			// What git update-server-info writes for dumb clients is no ref, and
 			// may be old.
 			in, err = n.c.firstID(p, p == filepath.Join(top, "info", "refs"))
+		case e.Name() == "FETCH_HEAD" && e.Type().IsRegular():
+			var from []string
+			in, from, err = n.c.fetchHeadIDs(p, n.sent)
+			n.fetched = append(n.fetched, from...)
 		case e.Name() != "index" && e.Name() != "shallow":
 			// The index is as HEAD is (step 1); shallow says where the history
 			// was cut.
@@ -1952,6 +2051,122 @@ func (c *checker) lineIDs(p string, packed bool) ([]string, error) {
 	}
 }
 
+// fetchHeadIDs are the object ids that the lines of the FETCH_HEAD file p
+// start with, as lineIDs reads them, but not that of a line that git fetch
+// wrote for a fetch from a source in sent; those are from.
+func (c *checker) fetchHeadIDs(p string, sent map[string]bool) (ids, from []string, err error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for start := true; ; {
+		if err := c.ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		s, err := r.ReadSlice('\n') // a long line in parts, each read as of no remote
+		whole := err == nil || err == io.EOF
+		if m := lineID.FindSubmatch(s); start && m != nil {
+			id := strings.ToLower(string(m[1]))
+			if whole && fetchedFrom(string(s), sent) {
+				from = append(from, id)
+			} else {
+				ids = append(ids, id)
+			}
+		}
+		switch start = err == nil; err {
+		case nil, bufio.ErrBufferFull:
+		case io.EOF:
+			return ids, from, nil
+		default:
+			return nil, nil, err
+		}
+	}
+}
+
+// notCommits are those of ids that are objects other than commits: an
+// annotated tag that a remote sent may be on it no more, and no commit that
+// it names is told by its line. One the repository has no more is left out.
+func (c *checker) notCommits(g *reader, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out, errs, err := g.inputAll(c.ctx, strings.Join(ids, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(ids) {
+		return nil, fmt.Errorf("workspace: git cat-file printed %d lines for %d objects", len(lines), len(ids))
+	}
+	var others []string
+	for i, l := range lines {
+		id, kind, _ := strings.Cut(l, " ")
+		switch {
+		case kind == "missing" && errs == "":
+		case kind == "missing" || id != ids[i] || !objectID.MatchString(id):
+			return nil, fmt.Errorf("workspace: git cat-file: %s: %s", ids[i], lastLines(redact(errs), 3, l))
+		case kind != "commit":
+			others = append(others, id)
+		}
+	}
+	return others, nil
+}
+
+// fetchedFrom reports whether line is one that git fetch writes in
+// FETCH_HEAD for a ref fetched from a source in sent:
+//
+//	<id> TAB [not-for-merge] TAB [[<kind> ]'<ref>' of ]<source>
+//
+// A ref's name has no space, so where the source starts is told.
+func fetchedFrom(line string, sent map[string]bool) bool {
+	line = strings.TrimSuffix(line, "\n")
+	id, rest, _ := strings.Cut(line, "\t")
+	if !objectID.MatchString(strings.ToLower(id)) {
+		return false
+	}
+	marker, what, ok := strings.Cut(rest, "\t")
+	if !ok || (marker != "" && marker != "not-for-merge") {
+		return false
+	}
+	if m := fetchNote.FindStringSubmatch(what); m != nil {
+		what = m[1]
+	}
+	return sent[what]
+}
+
+// fetchNote is what git fetch writes before the source of a ref other than
+// HEAD.
+var fetchNote = regexp.MustCompile(`^(?:(?:branch|tag|remote-tracking branch) )?'[^ ]+' of (.+)$`)
+
+// fetchHeadSource is the source git fetch writes in FETCH_HEAD for a fetch
+// from the remote address u that is not local: without a user name and
+// password, and without the trailing slashes and then one ".git".
+func fetchHeadSource(u string) string {
+	if at := strings.IndexByte(u, '@'); at >= 0 {
+		if scheme := strings.Index(u, "://"); scheme < 0 {
+			if strings.Contains(u[at+1:], ":") { // user@host:path
+				u = u[at+1:]
+			}
+		} else if strings.TrimLeft(u[:scheme], "+.-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+			// An @ after the first slash is in the path.
+			if slash := strings.IndexByte(u[scheme+3:], '/'); slash < 0 || scheme+3+slash > at {
+				u = u[:scheme+3] + u[at+1:]
+			}
+		}
+	}
+	i := len(u) - 1
+	for i >= 0 && u[i] == '/' {
+		i--
+	}
+	n := i + 1
+	if i > 4 && u[i-3:i+1] == ".git" {
+		n = i - 3
+	}
+	return strings.ReplaceAll(u[:n], "\n", `\n`)
+}
+
 // lineID is a full object id at the start of a line.
 var lineID = regexp.MustCompile(`^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?:[^0-9a-fA-F]|$)`)
 
@@ -2039,12 +2254,15 @@ func (c *checker) emptyTree() (string, error) {
 // ask fetches every ref of each remote into a scratch repository of its
 // own, under the instance's state. It must obtain the objects independently:
 // borrowing workspace objects would let a remote that only advertises them
-// count as a backup. It returns one "^<object>" line per object a remote ref
-// names, and the scratch repository, which the caller removes.
-func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
+// count as a backup. So each check downloads the full history of every
+// advertised ref, refs/pull/* of a hosting service included. It returns one
+// "^<object>" line per object a remote ref names, and the scratch
+// repository, which the caller removes, and those of urls it fetched.
+// names are the remotes' names, one for each of urls.
+func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewritten *Refusal, asked []string, err error) {
 	base, err := c.scratchBase()
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	var b [8]byte
 	rand.Read(b[:])
@@ -2058,7 +2276,7 @@ func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *
 		"LC_ALL=C")}
 	// Templates must not seed the proof with objects or alternates either.
 	if _, _, err := (reader{dir: base, env: s.env}).run(c.ctx, "init", "--quiet", "--bare", "--template=", "--", scratch); err != nil {
-		return "", scratch, nil, err
+		return "", scratch, nil, nil, err
 	}
 	if c.r.AuthorizeProof != nil {
 		s.set("http.followRedirects", "false")
@@ -2068,7 +2286,7 @@ func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *
 		// was checked must be what is fetched.
 		// One that would be rewritten does not count.
 		if got, err := s.line(c.ctx, "ls-remote", "--get-url", "--", u); err != nil {
-			return "", scratch, nil, err
+			return "", scratch, nil, nil, err
 		} else if got != u {
 			if rewritten == nil {
 				rewritten = &Refusal{Reason: RemoteUnresolved, Repo: rp.rel, Kind: rp.kind, Detail: "remote " + redact(u) + " is rewritten to " + redact(got)}
@@ -2080,24 +2298,28 @@ func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *
 			// HTTP configuration; the generic setting alone is insufficient.
 			s.set("http."+u+".followRedirects", "false")
 			if err := c.r.AuthorizeProof(c.ctx, u, u); err != nil {
-				return "", scratch, nil, err
+				return "", scratch, nil, nil, err
 			}
 		}
-		if _, _, err := s.run(c.ctx, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+		c.fetching = &Refusal{Repo: rp.rel, Kind: rp.kind, Detail: "fetching every ref of remote " + names[i] + " (" + redact(u) + ")"}
+		_, _, err := s.run(c.ctx, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 			"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-			"--", u, fmt.Sprintf("+refs/*:refs/r%d/*", i)); err != nil {
-			return "", scratch, nil, err
+			"--", u, fmt.Sprintf("+refs/*:refs/r%d/*", i))
+		if err != nil {
+			return "", scratch, nil, nil, err
 		}
+		c.fetching = nil
+		asked = append(asked, u)
 	}
 	out, _, err := s.run(c.ctx, "for-each-ref", "--format=%(objectname)")
 	if err != nil {
-		return "", scratch, nil, err
+		return "", scratch, nil, nil, err
 	}
 	var list strings.Builder
 	for _, id := range strings.Fields(string(out)) {
 		fmt.Fprintf(&list, "^%s\n", id) // of a tag, what it names as well
 	}
-	return list.String(), scratch, rewritten, nil
+	return list.String(), scratch, rewritten, asked, nil
 }
 
 // localRemote says whether a remote address counts, and returns the
@@ -2668,8 +2890,24 @@ func readGitfile(p string) (string, error) {
 // failing lsof refuses, and so does one that does not report a directory
 // this check holds open, the workspace itself: that shows that the names
 // and the inode numbers lsof prints are the ones compared with. Files
-// lsof cannot inspect refuse too: even root may lack permission.
+// lsof cannot inspect refuse too, except for the bounded Linux policy
+// described by unreadableProcess: even root may lack permission.
 func (c *checker) processes() error {
+	// Mirror pack pruning has no instance root and takes no lock.
+	if c.root != "" {
+		unlock, err := c.lockProcesses()
+		if err != nil {
+			return err
+		}
+		if c.keep {
+			c.unlock = unlock
+		} else {
+			defer unlock()
+		}
+		if c.r.inProcessCheck != nil {
+			c.r.inProcessCheck()
+		}
+	}
 	top, ok := lsofName(c.top)
 	if !ok {
 		return &Refusal{Reason: UnknownUse, Detail: "lsof's names cannot be compared with " + strconv.Quote(c.top)}
@@ -2687,8 +2925,11 @@ func (c *checker) processes() error {
 	self, heldFD := strconv.Itoa(os.Getpid()), strconv.Itoa(int(held.Fd()))
 
 	// A descriptor may close while lsof reads it. Discard an incomplete
-	// proof and try the whole step again, at most three times. Permission
-	// failures are not transient and still refuse immediately.
+	// proof and try the whole step again, at most three times. On the last
+	// attempt, such a descriptor is read again from procfs instead
+	// (descriptorAgain). Permission failures are not transient and still
+	// refuse immediately, unless the process or thread they name has exited
+	// since (see unreadableProcess).
 	for attempt := 0; ; attempt++ {
 		// lsof is asked before and after the workspace is read: before, what a
 		// process uses then is still found where it makes directories and goes on
@@ -2717,7 +2958,28 @@ func (c *checker) processes() error {
 						retry = true
 						continue
 					}
-					return &Refusal{Reason: UnknownUse, Detail: "lsof cannot inspect what " + f.use()}
+					// A process that keeps opening and closing descriptors may
+					// close a different one during each attempt: on the last,
+					// ask procfs again.
+					if checked, err := c.descriptorAgain(f, in); checked {
+						if err != nil {
+							return err
+						}
+						continue
+					}
+					ignore, command, gone := c.unreadableProcess(f, attempt == 2)
+					if gone {
+						retry = true
+						continue
+					}
+					if ignore {
+						continue
+					}
+					detail := "lsof cannot inspect what " + f.use()
+					if command != "" {
+						detail += " (command " + strconv.Quote(command) + ")"
+					}
+					return &Refusal{Reason: UnknownUse, Detail: detail}
 				}
 				id, hasID := f.id()
 				if f.name == top || strings.HasPrefix(f.name, top+"/") || strings.HasPrefix(f.name, top+" ") {
@@ -2857,11 +3119,86 @@ func (f openFile) vanished() bool {
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false
 	}
-	p := "/proc/" + f.pid
+	return f.closedInLookup()
+}
+
+// closedInLookup recognizes the name lsof prints for a descriptor that closed
+// while it read it from procfs: readlink found nothing, or readlink found a
+// target and the stat after it found nothing. The latter is the target
+// followed by " (stat: No such file or directory)", sometimes after
+// " lstat: No such file or directory)". Any other error, also one before
+// these, is unfamiliar.
+func (f openFile) closedInLookup() bool {
+	const missing = "No such file or directory"
+	if f.name == "/proc/"+f.descriptor()+" (readlink: "+missing+")" {
+		return true
+	}
+	target, ok := strings.CutSuffix(f.name, " (stat: "+missing+")")
+	target = strings.TrimSuffix(target, " lstat: "+missing+")")
+	return ok && target != "" && !strings.Contains(target, "stat: ") && !strings.Contains(target, "readlink: ")
+}
+
+// descriptor is where procfs has the file descriptor f, below /proc.
+func (f openFile) descriptor() string {
+	p := f.pid
 	if f.thread != "" {
 		p += "/task/" + f.thread
 	}
-	return f.name == p+"/fd/"+f.fd+" (readlink: No such file or directory)"
+	return p + "/fd/" + f.fd
+}
+
+// descriptorAgain reads from procfs again a descriptor that lsof found closed
+// in a Linux procfs lookup, and checks what it now refers to against the
+// workspace, whose contents are in. checked is false for any other record.
+// A descriptor that still does not exist holds nothing. One that exists
+// refuses when it is in the workspace or cannot be read.
+func (c *checker) descriptorAgain(f openFile, in map[fileID]inside) (checked bool, err error) {
+	canonical := func(s string) bool {
+		n, err := strconv.ParseUint(s, 10, 32)
+		return err == nil && strconv.FormatUint(n, 10) == s
+	}
+	if runtime.GOOS != "linux" || !canonical(f.pid) || f.pid == "0" || f.thread != "" && (!canonical(f.thread) || f.thread == "0") ||
+		!canonical(f.fd) || !f.closedInLookup() {
+		return false, nil
+	}
+	proc := c.procRoot
+	if proc == "" {
+		proc = "/proc"
+	}
+	p := filepath.Join(proc, f.descriptor())
+	refuse := func(err error) error {
+		return &Refusal{Reason: UnknownUse, Detail: "cannot read again what " + f.use() + ": " + err.Error()}
+	}
+	target, err := os.Readlink(p)
+	if errors.Is(err, fs.ErrNotExist) && f.thread != "" {
+		// The thread may have exited; its descriptors are usually its
+		// process's too.
+		p = filepath.Join(proc, f.pid, "fd", f.fd)
+		target, err = os.Readlink(p)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	use := openFile{pid: f.pid, thread: f.thread, name: target}.use() + " (read again from procfs)"
+	// A deleted file's name ends in " (deleted)".
+	if target == c.top || within(target, c.top) || strings.HasPrefix(target, c.top+" ") {
+		return true, &Refusal{Reason: InUse, Detail: use}
+	}
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	id, _ := fileIDOf(st)
+	if there, ok := in[id]; ok && there.all() {
+		return true, &Refusal{Reason: InUse, Detail: use + ", which is " + there.rel}
+	}
+	return true, nil
 }
 
 func (f openFile) use() string {
