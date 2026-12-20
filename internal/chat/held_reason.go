@@ -2,14 +2,19 @@ package chat
 
 import "github.com/yousan/hataori/internal/chat/textcatalog"
 
-// heldReasonIDs maps the reason codes of a refused held machine action
-// (machine_action's reason_code) to their catalog entries. Only these codes
-// are shown in their own words.
+// heldReasonIDs maps the reason codes of a refused machine action
+// (machine_action's reason_code) to their catalog entries: a refused held
+// action, and queued input or an answer that was withdrawn or no longer
+// accepted. Only these codes are shown in their own words.
 var heldReasonIDs = map[string]string{
-	"unauthorized": "actionreason.held.unauthorized",
-	"not_open":     "actionreason.held.not_open",
-	"changed":      "actionreason.held.changed",
-	"unsafe":       "actionreason.held.unsafe",
+	"unauthorized":        "actionreason.held.unauthorized",
+	"not_open":            "actionreason.held.not_open",
+	"changed":             "actionreason.held.changed",
+	"unsafe":              "actionreason.held.unsafe",
+	"answer_not_accepted": "actionreason.held.answer_not_accepted",
+	"answer_withdrawn":    "actionreason.held.answer_withdrawn",
+	"pending_withdrawn":   "actionreason.held.pending_withdrawn",
+	"initial_withdrawn":   "actionreason.held.initial_withdrawn",
 }
 
 // heldReasonGeneric is shown for a refusal with a code the chat does not
@@ -36,10 +41,10 @@ func (f *FrontEnd) heldRefusedNotice(scope string, d eventData) string {
 	return "Queued machine action refused: " + d.Reason
 }
 
-// heldReason is why a held action was refused, in language. A refusal
-// without a code keeps its producer's words unchanged: the runner's and the
-// placement's refusals have no code, nor have refusals stored before codes,
-// and none is translated by guessing. A code the chat does not know shows a
+// heldReason is why a queued action was refused, in language. A refusal
+// without a code keeps its producer's words unchanged: refusals stored before
+// codes, and any from a producer that gives none, are never translated by
+// guessing. A code the chat does not know shows a
 // generic reason.
 func heldReason(catalog *textcatalog.Catalog, language string, d eventData) string {
 	if d.ReasonCode == "" {

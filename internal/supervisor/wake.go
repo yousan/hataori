@@ -369,6 +369,10 @@ type wake struct {
 	outside   []control.OutsideText // the outside sources of the held messages it carries, marking its conversation
 	files     []Change              // the user's files it names, told of once it is accepted
 	stale     []control.ThreadID    // the stale turn ends offered to the gates for it
+	// left are the threads whose turn ends wait for the next wake, as this
+	// one gives marked reminders alone (#3012); nil for a wake stored by an
+	// earlier run.
+	left []control.ThreadID
 }
 
 // waking is one run of the waker, from the stored position.
@@ -966,7 +970,7 @@ func (r *waking) loadWaiting(ctx context.Context) error {
 	db := r.w.Core.Store.DB
 	rows, err := db.QueryContext(ctx, `SELECT e.pos, e.thread_id, e.time, e.data FROM events e JOIN threads t ON t.id = e.thread_id
 		WHERE t.scope = ? AND t.kind = ? AND t.state != ? AND e.kind = 'turn_ended' AND e.pos <= ?
-		AND e.pos > max((SELECT since FROM supervisor_wakes WHERE scope = ?),
+		AND e.pos > max((SELECT max(since, dropped) FROM supervisor_wakes WHERE scope = ?),
 			coalesce((SELECT since FROM supervisor_conversation_wakes WHERE scope = ? AND thread = ?), 0))
 		AND e.pos = (SELECT max(pos) FROM events WHERE thread_id = e.thread_id AND kind = 'turn_ended')
 		AND NOT EXISTS (SELECT 1 FROM events s WHERE s.thread_id = e.thread_id AND s.kind = 'turn_started' AND s.pos > e.pos)`,
@@ -1116,6 +1120,15 @@ func (r *waking) attempt(ctx context.Context) error {
 		} else if waiting {
 			r.held = true
 			return nil
+		}
+	}
+	// Unlisted scopes have no own-thread fallback: a wake goes only to its
+	// live conversation home (#877). One with no such home is dropped.
+	if r.w.Core.Scopes[r.w.Scope].Unlisted {
+		if _, live, err := r.home(ctx); err != nil {
+			return err
+		} else if !live {
+			return r.dropWithoutHome(ctx)
 		}
 	}
 	sv, ready, err := r.ready(ctx)
@@ -1587,6 +1600,37 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			}
 		}
 	}
+	// A marked reminder that was due when the last wake was given was kept
+	// out of it (below). Unless a gate holds, it is given now, in a wake of
+	// its own, and what came since waits for the next one: turn ends that
+	// keep coming would otherwise keep it out of every wake (#3012). That
+	// wake covers no event: the position stays where it is. A key of it
+	// that is taken already, as by one whose launch was refused, is not
+	// made again: the next wake is an ordinary one, and moves the position.
+	alone, left := false, []control.ThreadID(nil)
+	if clean, marked := markedReminders(due); !past && !r.woke.IsZero() &&
+		slices.ContainsFunc(marked, func(d Reminder) bool { return !d.Due.After(r.woke) }) {
+		var numbers []int64
+		for _, d := range marked {
+			numbers = append(numbers, d.Number)
+		}
+		key := ReminderKey(r.sv, r.pos, numbers...)
+		if r.w.target != 0 {
+			key += "~" + strconv.FormatInt(int64(r.w.target), 10)
+		}
+		_, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, key)
+		if err != nil {
+			return nil, false, err
+		}
+		if !taken {
+			alone = true
+			for _, t := range threads {
+				left = append(left, t.Thread)
+			}
+			threads, decided, held, stale = nil, nil, nil, nil
+			due, open = marked, slices.Concat(clean, open)
+		}
+	}
 	// The reminders a marked turn set are given in a wake of their own,
 	// carrying their marks (design §7.1, "Text by others", rule 4): with
 	// anything else to give, they stay open, due, for the next wake, and
@@ -1631,13 +1675,16 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	text = withHeld(text, held, now.Location())
 	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held,
 		outside: heldOutside(held)}
+	if alone {
+		w.to, w.left = r.pos, left
+	}
 	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		w.outside = remindersOutside(due) // a clean one's carry none
 		var numbers []int64
 		for _, d := range due {
 			numbers = append(numbers, d.Number)
 		}
-		w.key = ReminderKey(r.sv, r.read, numbers...)
+		w.key = ReminderKey(r.sv, w.to, numbers...)
 	}
 	if r.w.Files != nil {
 		changes, err := r.w.Files.Changed(ctx, r.w.Scope, r.sv)
@@ -1645,11 +1692,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			return nil, false, err
 		}
 		if len(changes) > 0 {
-			var names []string
-			for _, c := range changes {
-				names = append(names, c.Name)
-			}
-			w.text += "\n" + FilesChanged(names) + "\n"
+			w.text += "\n" + fileChangesText(changes) + "\n"
 			w.files = changes
 		}
 	}
@@ -1695,6 +1738,12 @@ func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) 
 	r.offered(w.stale)
 	r.sending, r.held = nil, false
 	r.woke = r.w.clock().Now()
+	// A wake that gave marked reminders alone left the turn ends that
+	// would have gone with it (prepare): the routine ones are held no
+	// longer, and go with the next wake (holdRoutine).
+	for _, id := range w.left {
+		delete(r.routine, id)
+	}
 	only := WakeOnly(w.key)
 	if only == nil {
 		if err := r.advance(ctx, w.to, clear, given, held); err != nil {

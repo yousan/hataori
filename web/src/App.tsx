@@ -10,6 +10,7 @@ import { TabBar, tabID } from "./TabBar";
 import { type AttachSwitch, defaultView, ThreadPane, type View } from "./ThreadPane";
 import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
+import { initialTerminalWriteNotice, terminalWriteNotice, type TerminalWriteNoticeAction, type TerminalWriteNoticeState } from "./terminal-write-notice";
 import { Details } from "./Details";
 import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
@@ -172,6 +173,12 @@ export function App() {
       next.delete(k);
       return next;
     });
+    setNotices((m) => {
+      if (!m.has(k)) return m;
+      const next = new Map(m);
+      next.delete(k);
+      return next;
+    });
     setOps((m) => {
       if (!m.has(k)) return m;
       const next = new Map(m);
@@ -193,9 +200,25 @@ export function App() {
   const [atts, setAtts] = useState<ReadonlyMap<TabKey, AttachState>>(new Map());
   const attachments = useRef(new Map<TabKey, Attachment>());
   const attOf = (k: TabKey) => atts.get(k);
+  // Each tab's notice of keys its terminal could not take
+  // (terminal-write-notice.ts): it stays through the attachment's end, until
+  // dismissed or the tab's next attachment. It only shows; nothing is sent
+  // again.
+  const [notices, setNotices] = useState<ReadonlyMap<TabKey, TerminalWriteNoticeState>>(new Map());
+  const generation = useRef(0);
+  const notice = (k: TabKey, action: TerminalWriteNoticeAction) =>
+    setNotices((m) => {
+      const was = m.get(k) ?? initialTerminalWriteNotice;
+      const next = terminalWriteNotice(was, action);
+      return next === was ? m : new Map(m).set(k, next);
+    });
   const attach = (k: TabKey, n: number): Attachment => {
+    const identity = { thread: n, generation: ++generation.current };
+    notice(k, { type: "select", identity });
     const a: Attachment = new Attachment(n, (s) => {
-      if (attachments.current.get(k) === a) setAtts((m) => new Map(m).set(k, s));
+      if (attachments.current.get(k) !== a) return;
+      setAtts((m) => new Map(m).set(k, s));
+      notice(k, { type: "snapshot", identity, attachment: s });
     });
     attachments.current.set(k, a);
     a.begin();
@@ -230,11 +253,16 @@ export function App() {
   const switchFor = (k: TabKey, n: number): AttachSwitch | undefined => {
     const x = d.threads?.find((x) => x.id === n);
     const blocked = !x || unavailable(x) || !!x.placement_pending;
+    const written = notices.get(k);
     return mayAct
       ? {
           state: atts.get(k),
           canSwitch: web(),
           disabled: blocked,
+          writeFailure: written?.pending ?? null,
+          onDismissWriteFailure: () => {
+            if (written?.identity) notice(k, { type: "dismiss", identity: written.identity });
+          },
           onSwitch: () => {
             const now = attachments.current.get(k);
             if (now?.live) now.stop();
@@ -275,7 +303,7 @@ export function App() {
   const narrow = useNarrow();
   const entry = (): number | null => {
     const n = (history.state as { hataoriThread?: unknown } | null)?.hataoriThread;
-    return typeof n === "number" ? n : initialThread;
+    return typeof n === "number" ? n : history.state === null ? linkedThread(location.search) : null;
   };
   const entryHost = (): string | null => {
     const h = (history.state as { hataoriHost?: unknown } | null)?.hataoriHost;
@@ -298,26 +326,31 @@ export function App() {
   }, []);
   const openNarrow = (n: number) => {
     show(n);
-    history.pushState({ hataoriThread: n }, "");
+    history.pushState({ hataoriThread: n, hataoriBack: true }, "");
   };
   const openNarrowHost = (device: string) => {
     openHost(device);
     setOpened(null); // a host terminal is no thread: no thread's state under it
     setOpenedHost(device);
-    history.pushState({ hataoriHost: device }, "");
+    history.pushState({ hataoriHost: device, hataoriBack: true }, "");
   };
   const backNarrow = () => {
-    if (entry() !== null || entryHost() !== null) history.back();
+    // Only entries pushed by this page have a dashboard entry behind them.
+    // A status-card link may be the tab's first entry or follow another site.
+    if (history.state?.hataoriBack === true) history.back();
     else {
       setOpened(null);
       setOpenedHost(null);
+      const url = new URL(location.href);
+      url.searchParams.delete("thread");
+      history.replaceState({ hataoriThread: null }, "", url);
     }
   };
   // A thread chosen in the wide layout is the one the narrow layout shows.
   useEffect(() => {
     if (narrow && opened !== null && current !== null && current !== opened) {
       setOpened(current);
-      history.replaceState({ hataoriThread: current }, "");
+      history.replaceState({ hataoriThread: current, hataoriBack: history.state?.hataoriBack === true }, "");
     }
   }, [narrow]);
   // A thread that has gone from the list closes, and so does its entry.

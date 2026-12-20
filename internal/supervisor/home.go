@@ -242,18 +242,30 @@ func (w *Waker) homeAt(ctx context.Context, e control.Event, lifecycleBefore uin
 }
 
 func (r *waking) destination(ctx context.Context) (control.ThreadID, control.State, error) {
-	if r.w.target != 0 && (r.sending == nil || !r.sending.fallback) {
-		var state control.State
-		err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT state FROM threads WHERE id = ? AND scope = ? AND kind = ?`,
-			int64(r.w.target), r.w.Scope, string(control.KindConversation)).Scan(&state)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, "", fmt.Errorf("supervisor: wake home: %w", err)
-		}
-		if err == nil && state != control.Closed && state != control.Removed && state != control.Failed {
-			return r.w.target, state, nil
-		}
+	if state, live, err := r.home(ctx); err != nil {
+		return 0, "", err
+	} else if live {
+		return r.w.target, state, nil
 	}
 	return r.w.Core.SupervisorThread(ctx, r.w.Scope)
+}
+
+// home reports whether this reader's wake goes to its own conversation,
+// which is not closed, failed or gone, rather than to the own thread.
+func (r *waking) home(ctx context.Context) (control.State, bool, error) {
+	if r.w.target == 0 || r.sending != nil && r.sending.fallback {
+		return "", false, nil
+	}
+	var state control.State
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT state FROM threads WHERE id = ? AND scope = ? AND kind = ?`,
+		int64(r.w.target), r.w.Scope, string(control.KindConversation)).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("supervisor: wake home: %w", err)
+	}
+	return state, state != control.Closed && state != control.Removed && state != control.Failed, nil
 }
 
 // readerKey preserves an immutable reader identity when a wake is retargeted.

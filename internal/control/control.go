@@ -16,6 +16,9 @@ import (
 
 // Errors a client may act on; the core wraps them with details.
 var (
+	// ErrNotOpen is an Answer whose question was already answered, withdrawn
+	// or closed. It identifies the existing daemon error; no new wire code.
+	ErrNotOpen = errors.New("the request is not open")
 	// ErrForbidden: the caller may not make the call, such as a guest's
 	// input (design, section 5.1).
 	ErrForbidden = errors.New("not allowed")
@@ -30,6 +33,11 @@ var (
 	// The input was not accepted and may be retried. This is an in-process
 	// distinction only; it does not add a socket error code.
 	ErrWakeRunning = errors.New("a wake's conversation runs")
+	// ErrWaitingOnQuestion: a Send of a caller with NoAnswer or NoQuestion
+	// to a thread that waits on a question. Nothing was given to the agent.
+	// It is returned together with core's ErrBusy and is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWaitingOnQuestion = errors.New("the thread waits on a question")
 	// ErrRemovalRefused: a RemoveThread whose proof did not hold (design, section
 	// 4.6). The thread stays closed and its workspace is unchanged; the
 	// error says why.
@@ -446,6 +454,9 @@ type Caller struct {
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant
 
+	// StartUnlisted permits ordinary starts in a stored, unlisted scope.
+	// Set only on the host command-line connection; never accepted on the wire.
+	StartUnlisted bool `json:"-"`
 	// AsksIn is where approval requests are shown. The daemon sets it when
 	// binding the caller; zero forbids asking.
 	AsksIn ThreadID
@@ -489,6 +500,14 @@ type Caller struct {
 	// that would take the input. The supervisor's waker has it, so that a
 	// wake never answers the supervisor's own question.
 	NoAnswer bool
+	// NoQuestion keeps the caller's Send from answering a question, as
+	// NoAnswer does, and from nothing else: a wake's conversation that
+	// runs still makes it retry (ErrWakeRunning), and a usage limit's stop
+	// still holds it for the next wake. It is for input that only looks
+	// like an answer, such as a reply to the post of a question that is no
+	// longer open. The state is read in the transaction that would take
+	// the input.
+	NoQuestion bool
 	// Propose makes the caller's Start and Send proposals (design, section
 	// 7.1, "Autonomy"): neither runs. Each is checked as the call would be
 	// up to the point where it would run, then stored as a proposal in the
@@ -518,7 +537,7 @@ type Caller struct {
 	// Send, whether it runs or is a proposal, its AskInterrupt of one, and
 	// its Answer of a request shown in one. So a supervisor's connection
 	// gives no conversation input, interrupts none and answers none. Reads
-	// are as without it. The daemon sets it for a supervisor's caller, and
+	// retain the private-conversation restrictions. The daemon sets it for a supervisor's caller, and
 	// the call an approved proposal or interrupt request makes has it.
 	OrdinaryOnly bool
 	// Research lets the caller's Start ask for a thread that only reads,
@@ -845,8 +864,9 @@ func (k ThreadKind) Confined() bool {
 
 // ScopeInfo is one line of Scopes. Name is empty when no name is known.
 type ScopeInfo struct {
-	Key  string `json:"key"`
-	Name string `json:"name,omitempty"`
+	Key      string `json:"key"`
+	Name     string `json:"name,omitempty"`
+	Unlisted bool   `json:"unlisted,omitempty"` // stored policy, absent from config; since 5.1
 }
 
 // ChatLayout is one chat client's layout (Layout). Since 3.21.
@@ -886,6 +906,10 @@ type LayoutThread struct {
 
 // ThreadInfo is one line of Threads.
 type ThreadInfo struct {
+	// Restricted means this caller gets only ID, Kind and State. Its session
+	// cannot read a private conversation belonging to another thread.
+	Restricted bool `json:"restricted,omitempty"` // protocol allocation pending
+
 	PlacementPending bool                 `json:"placement_pending,omitempty"`
 	PlacementReason  string               `json:"placement_reason,omitempty"`
 	Availability     *MachineAvailability `json:"availability,omitempty"`
@@ -1149,6 +1173,15 @@ type Event struct {
 	Data   json.RawMessage `json:"data,omitempty"` // the fields of Kind; see EventKinds
 }
 
+// QuestionInputAnswerer is the daemon's typed-reply route. It binds input to
+// one question and runs before_agent_run after authorization, before durable
+// admission. It cannot answer an approval or proposal. It uses OpAnswer and the
+// same caller scope/person checks as Answer. The position names the durable
+// request-opening event, not just the reusable request handle. Not a socket operation.
+type QuestionInputAnswerer interface {
+	AnswerInput(context.Context, RequestID, int64, Input) error
+}
+
 // ScopeOwner is the client that gives a scope its threads. The core asks
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
@@ -1166,6 +1199,18 @@ type ScopeOwner interface {
 // only; it adds no operation to the control socket.
 type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
+// ScopedLinkChecker extends LinkChecker with the source scope's policy,
+// including a link displayed in a different channel or client. In-process only.
+type ScopedLinkChecker interface {
+	CheckScopedLink(context.Context, LinkRef, ThreadKind, string) error
+}
+
+// LinkPrivacy classifies a link for session reads and link publication. An
+// error or absent capability is treated as private. In-process only.
+type LinkPrivacy interface {
+	PrivateLink(context.Context, LinkRef) (bool, error)
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
@@ -1344,3 +1389,7 @@ type LimitWindow struct {
 	Used    int        `json:"used"`              // the share used, in percent: 0 to 100
 	Resets  *time.Time `json:"resets,omitempty"`  // when it starts again; absent when the agent does not say
 }
+
+// AnswersNoQuestion reports whether the caller's Send must never be taken as
+// the answer to a question: it has NoAnswer or NoQuestion.
+func (c Caller) AnswersNoQuestion() bool { return c.NoAnswer || c.NoQuestion }

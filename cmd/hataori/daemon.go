@@ -104,6 +104,14 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	agentName := cfg.Agent
+	st, err := store.Open(ctx, abs)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := cfg.RestoreStoredScopes(ctx, st); err != nil {
+		return err
+	}
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.
 	supervisors := map[string]supervisor.Scope{}
@@ -126,7 +134,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			repos = append(repos, supervisor.Repo{Address: r.Address, Forge: r.Forge})
 		}
-		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
+		supervisors[s.Key] = supervisor.Scope{ConversationsOnly: s.Unlisted, Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
 			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
 			QuietHoursShare: sv.QuietHoursShare,
@@ -162,11 +170,6 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		confDir.Close()
 	}
-	st, err := store.Open(ctx, abs)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
 	bindings := make([]store.MachineBinding, 0, len(cfg.Machines))
 	for _, machine := range cfg.Machines {
 		bindings = append(bindings, store.MachineBinding{Key: machine.Key, SSH: machine.SSH, Root: machine.Root})
@@ -258,7 +261,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
+		cs := core.Scope{Unlisted: s.Unlisted, Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
 			Fallback: scopeFallback(s)}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
@@ -268,7 +271,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		keys = append(keys, s.Key)
 	}
 	sort.Strings(keys)
-	maker := workspace.Maker{Root: abs}
+	maker := workspace.Maker{Root: abs, Log: lg}
 	// The only way the daemon removes a workspace (design, section 4.6).
 	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
@@ -283,6 +286,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
+	// An owner's switch hands off what a fallback move does (#2932).
+	c.HandoffFacts = fallbackFacts(maker, forges, lg)
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
 			c.LocalAgents = machine.Agents
@@ -465,7 +470,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		defer native.close()
 	}
-	srv, err := wire.Listen(abs, c.As(control.Caller{Principal: control.Principal(cfg.Owner), Scopes: seen, May: owner}), lg)
+	srv, err := wire.Listen(abs, c.As(control.Caller{StartUnlisted: true, Principal: control.Principal(cfg.Owner), Scopes: seen, May: owner}), lg)
 	if err != nil {
 		return err
 	}
@@ -515,6 +520,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// A start a person approved as a supervisor's proposal is checked
 	// against its scope's repos too, as they are now (#650).
 	c.ApprovedStart = sv.CheckStart
+	c.TurnContext = sv.TurnContext
+	r.TurnContext = sv.TurnContext
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
 	r.Deferred = c.Deferred
 	r.RevalidatePending = c.RevalidatePending
@@ -769,7 +776,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		fbCtx, fbCancel := context.WithCancel(ctx)
 		fbDone := make(chan struct{})
 		defer func() { fbCancel(); <-fbDone }()
-		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		fb := &core.WorkerFallbacks{Core: c, Facts: c.HandoffFacts, Log: lg}
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)
@@ -787,6 +794,15 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			if n, err := c.CompressRemoved(recCtx); err != nil && recCtx.Err() == nil {
 				lg.Error("compressing removed threads' records", "threads", n, "err", err)
 			}
+		}()
+	}
+	if age := cfg.Cleanup.CloseAsleepAfter; age > 0 {
+		passCtx, passCancel := context.WithCancel(ctx)
+		passDone := make(chan struct{})
+		defer func() { passCancel(); <-passDone }()
+		go func() {
+			defer close(passDone)
+			closeAsleepPass(passCtx, c, age, lg)
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
@@ -884,6 +900,25 @@ func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover 
 		Retention: c.TrashRetention, Timeout: c.CheckTimeout, UnreadableIgnore: c.UnreadableIgnore}
 }
 
+// closeAsleepPass runs on startup and at least once every ten minutes.
+func closeAsleepPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
+	every := min(max(age/4, time.Second), 10*time.Minute)
+	for {
+		n, err := c.CloseAsleep(ctx, age)
+		if err != nil && ctx.Err() == nil {
+			lg.Error("close asleep pass", "err", err)
+		}
+		if n > 0 {
+			lg.Info("close asleep pass", "closed", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
 	every := min(max(age/4, time.Second), 10*time.Minute)
 	for {
@@ -919,6 +954,15 @@ func purgePass(ctx context.Context, rm workspace.Remover, lg *slog.Logger) {
 		}
 		if err != nil {
 			lg.Error("trash purge", "err", err)
+		}
+		// Obsolete reflink checkout bases go through the same complete removal
+		// proof and trash retention, away from workspace creation.
+		retired, err := rm.RetireBases(ctx)
+		for _, b := range retired {
+			lg.Info("checkout base retired", "base", b)
+		}
+		if err != nil {
+			lg.Warn("checkout base retirement", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -1128,7 +1172,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
+			scopes[s.Key] = chat.Scope{Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.
@@ -1190,6 +1234,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 			}
 		}
+		configureAnswerPolicies(fe, cfg)
 		configureDashboardChat(fe, cfg)
 		fe.AgentStatusChoices = c.SwitchChoices
 		if cfg.LoginRelay {

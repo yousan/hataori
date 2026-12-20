@@ -39,6 +39,7 @@ type isoWorker struct {
 	order   string // a line of its order and of nothing else
 	report  string // its final reply
 	branch  string // its workspace's branch
+	head    string // its workspace's head commit (#2932)
 	commit  string // the message of its commit that is not pushed
 	sentry  string // the content of its untracked file
 	chat    surface.Conversation
@@ -120,14 +121,14 @@ func isoProblems(t *testing.T, w, other isoWorker, r isoReplacement, known map[s
 		out = append(out, fmt.Sprintf("its first input is not %s's handoff:\n%s\nwant:\n%s", w.name, first, w.handoff))
 	}
 	for _, own := range []string{switchHandoffStart, switchHistoryRead, "Original order:\n", w.order,
-		"Last replies, oldest first:\n---\n" + w.report + "\n", "Branch: " + w.branch + "\n"} {
+		"Last replies, oldest first:\n---\n" + w.report + "\n", "Branch: " + w.branch + "\n", "Head commit: " + w.head + "\n"} {
 		if strings.Count(first, own) != 1 {
 			out = append(out, fmt.Sprintf("its first input has %q %d times, want once", own, strings.Count(first, own)))
 		}
 	}
 	everything := strings.Join(append(append(append([]string{first, r.start.dir}, r.start.args...), r.env...), r.inputs...), "\n")
 	for _, foreign := range []struct{ what, marker string }{
-		{"order", other.order}, {"report", other.report}, {"branch", other.branch},
+		{"order", other.order}, {"report", other.report}, {"branch", other.branch}, {"head commit", other.head},
 		{"commit", other.commit}, {"untracked file", other.sentry},
 		{"workspace", other.ws}, {"workspace", switchReal(t, other.ws)},
 	} {
@@ -277,7 +278,8 @@ func TestAgentSwitchOfTwoIdleWorkersThroughTheDaemonKeepsThemApart(t *testing.T)
 	defer func() { client.Close() }()
 	ctx := context.Background()
 	for _, w := range workers {
-		if w.handoff, err = handoff.Compose(ctx, p.db(t), control.ThreadID(w.thread), handoff.Facts{Branch: w.branch}); err != nil {
+		w.head = strings.TrimSpace(switchGit(t, w.ws, "rev-parse", "HEAD"))
+		if w.handoff, err = handoff.Compose(ctx, p.db(t), control.ThreadID(w.thread), handoff.Facts{Branch: w.branch, Head: w.head}); err != nil {
 			t.Fatal(err)
 		}
 	}

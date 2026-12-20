@@ -17,6 +17,9 @@ const dismiss = (identity = current): TerminalWriteNoticeAction => ({ type: "dis
 const snapshot = (error?: string, phase: "starting" | "on" | "ended" = "on", identity = current): TerminalWriteNoticeAction => ({
   type: "snapshot", identity, attachment: { thread: identity.thread, phase, error },
 });
+const counted = (error: string | undefined, errors: number, phase: "starting" | "on" | "ended" = "on", identity = current): TerminalWriteNoticeAction => ({
+  type: "snapshot", identity, attachment: { thread: identity.thread, phase, error, errors },
+});
 
 type Step = readonly [TerminalWriteNoticeAction, string | null];
 const cases: { name: string; steps: Step[] }[] = [
@@ -50,6 +53,13 @@ const cases: { name: string; steps: Step[] }[] = [
   { name: "new generation clears dismissal even for the same error", steps: [
     [select(current), null], [snapshot(exactError), exactError], [dismiss(), null],
     [select(nextAttachment), null], [snapshot(exactError, "on", nextAttachment), exactError],
+  ] },
+  { name: "counted errors show again after a dismissal, also with the same words", steps: [
+    [select(current), null], [counted(exactError, 1), exactError], [counted(exactError, 1), exactError],
+    [dismiss(), null], [counted(exactError, 1), null], [counted(undefined, 1, "ended"), null],
+    [counted(exactError, 2), exactError], [counted(undefined, 2, "ended"), exactError], [snapshot(undefined, "ended"), exactError],
+    [dismiss(), null], [counted(exactError, 2), null], [select(nextAttachment), null],
+    [counted(exactError, 1, "on", nextAttachment), exactError],
   ] },
   { name: "attachment thread must also match the selected identity", steps: [
     [select(current), null],

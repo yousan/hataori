@@ -141,7 +141,7 @@ func TestCleanupConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The removal pass is off unless the config turns it on.
-	if c.Cleanup.TrashRetention != DefaultTrashRetention || c.Cleanup.Disposable != nil || c.Cleanup.RemoveClosedAfter != 0 || c.Cleanup.CheckTimeout != 2*time.Minute || len(c.Cleanup.UnreadableIgnore) != 0 {
+	if c.Cleanup.TrashRetention != DefaultTrashRetention || c.Cleanup.Disposable != nil || c.Cleanup.RemoveClosedAfter != 0 || c.Cleanup.CloseAsleepAfter != 0 || c.Cleanup.CheckTimeout != 2*time.Minute || len(c.Cleanup.UnreadableIgnore) != 0 {
 		t.Fatalf("defaults: %+v", c.Cleanup)
 	}
 	c, err = ParseConfig([]byte(`{"owner": "o", "trigger": "!go", "idle": "30m",
@@ -648,5 +648,18 @@ func TestSupervisorRemindersMaxConfig(t *testing.T) {
 		if err != nil || c.Scopes[0].Supervisor.RemindersMax != want {
 			t.Fatalf("%s: %v, want %d", sv, err, want)
 		}
+	}
+}
+
+func TestCloseAsleepAfterConfig(t *testing.T) {
+	for _, value := range []string{`"0s"`, `"-1h"`, `"a day"`, `""`, `" "`, `null`, `42`, `true`} {
+		_, err := ParseConfig([]byte(`{"owner":"o","trigger":"!go","idle":"30m","cleanup":{"close_asleep_after":` + value + `}}`))
+		if err == nil || !strings.Contains(err.Error(), "cleanup.close_asleep_after") {
+			t.Fatalf("value %s: %v", value, err)
+		}
+	}
+	c, err := ParseConfig([]byte(`{"owner":"o","trigger":"!go","idle":"30m","cleanup":{"close_asleep_after":" 24h "}}`))
+	if err != nil || c.Cleanup.CloseAsleepAfter != 24*time.Hour {
+		t.Fatalf("config: %+v, %v", c.Cleanup, err)
 	}
 }

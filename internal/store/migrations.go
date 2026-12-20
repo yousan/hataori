@@ -990,6 +990,39 @@ var migrations = []Migration{
 			accepted_at INTEGER NOT NULL DEFAULT 0
 		)`,
 	)},
+	supervisorHeldResetThreadMigration,
+	{Name: "threads.closed_by_age", Up: execAll(
+		`ALTER TABLE threads ADD COLUMN closed_by_age INTEGER NOT NULL DEFAULT 0`,
+	)},
+	{Name: "supervisor_session_files", Up: execAll(
+		`CREATE TABLE supervisor_session_files (
+   session_id INTEGER NOT NULL REFERENCES sessions(id),
+   name TEXT NOT NULL,
+   told TEXT NOT NULL,
+   PRIMARY KEY (session_id, name)
+  )`,
+		`INSERT INTO supervisor_session_files (session_id, name, told)
+   SELECT (SELECT max(s.id) FROM sessions s WHERE s.thread_id = t.id), f.name, f.told
+   FROM supervisor_files f JOIN threads t ON t.scope = f.scope AND t.kind = 'supervisor'
+   WHERE t.id = (SELECT max(t2.id) FROM threads t2 WHERE t2.scope = f.scope AND t2.kind = 'supervisor')
+   AND EXISTS (SELECT 1 FROM sessions s WHERE s.thread_id = t.id)`,
+	)},
+	// Scope keys are never freed. Seed claims from retained history too, so
+	// a removed config entry cannot acquire a new stored identity (#892).
+	{Name: "stored_scopes", Up: execAll(
+		`ALTER TABLE supervisor_wakes ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE scope_keys (key TEXT PRIMARY KEY)`,
+		`INSERT OR IGNORE INTO scope_keys SELECT DISTINCT scope FROM threads`,
+		`INSERT OR IGNORE INTO scope_keys SELECT scope FROM supervisor_dirs`,
+		`INSERT OR IGNORE INTO scope_keys SELECT DISTINCT scope FROM events WHERE scope != ''`,
+		`CREATE TABLE stored_scopes (
+   key TEXT PRIMARY KEY REFERENCES scope_keys(key),
+   client TEXT NOT NULL,
+   channel TEXT NOT NULL,
+   created_at INTEGER NOT NULL,
+   UNIQUE (client, channel)
+  )`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

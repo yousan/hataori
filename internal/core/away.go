@@ -26,10 +26,12 @@ var ErrActionHeld = control.ErrActionHeld
 var ErrMachineUnchecked = errors.New("the owning machine is unavailable or catching up")
 
 type heldAction struct {
-	Caller control.Caller `json:"caller"`
-	Input  control.Input  `json:"input,omitempty"`
-	Answer control.Answer `json:"answer,omitempty"`
-	Busy   control.Busy   `json:"busy,omitempty"`
+	Caller           control.Caller `json:"caller"`
+	Input            control.Input  `json:"input,omitempty"`
+	Answer           control.Answer `json:"answer,omitempty"`
+	Busy             control.Busy   `json:"busy,omitempty"`
+	QuestionPosition int64          `json:"question_position,omitempty"` // opening event of the typed question
+	QuestionInput    bool           `json:"question_input,omitempty"`    // typed reply: its input gate already ran
 	// Private durable metadata: control.Input deliberately omits both on wire.
 	Attachments []control.IncomingFile `json:"attachments,omitempty"`
 	Files       []control.InputFile    `json:"files,omitempty"`
@@ -142,7 +144,8 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 	if e := tx.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id=?`, sid).Scan(&id); e != nil {
 		return e
 	}
-	data, _ := json.Marshal(map[string]any{"action": "initial input", "state": "refused", "reason": "authorization or scope changed; initial delivery was withdrawn"})
+	code, reason := QueuedRefusalReason(InitialWithdrawn)
+	data, _ := json.Marshal(map[string]any{"action": "initial input", "state": "refused", "reason": reason, "reason_code": code})
 	if _, e := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: time.Now(), Data: data}); e != nil {
 		return e
 	}
@@ -335,8 +338,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			}
 			request = ""
 		}
-		if kind == "send" && questionOpen(state) && !a.caller.NoAnswer {
+		if kind == "send" && questionOpen(state) && !a.caller.AnswersNoQuestion() {
 			if err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id=? AND state='open' ORDER BY id DESC LIMIT 1`, sid).Scan(&request); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if body.QuestionInput {
+			if err := ordinaryQuestionTx(ctx, tx, control.RequestID(request), sid, body.QuestionPosition); err != nil {
 				return err
 			}
 		}
@@ -377,6 +385,20 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		return nil
 	})
 	return held, err
+}
+
+// ordinaryQuestionTx checks typed replies at the same commit that accepts
+// their answer or absence receipt. A reused request handle cannot turn a typed
+// answer into a replacement question or an agent permission decision.
+func ordinaryQuestionTx(ctx context.Context, tx *store.Tx, req control.RequestID, sid int64, position int64) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE handle=? AND session_id=? AND state='open' AND approval=0 AND ?>0 AND ?=(SELECT max(e.pos) FROM events e WHERE e.thread_id=(SELECT thread_id FROM sessions WHERE id=requests.session_id) AND e.kind='request' AND json_extract(e.data,'$.request')=requests.handle)`, string(req), sid, position, position).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("core: typed reply no longer names an ordinary question: %w", ErrNotOpen)
+	}
+	return nil
 }
 
 // DispatchHeld follows durable per-thread order. It re-enters the same API,
@@ -481,7 +503,7 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 				}
 				cause = a.send(ctx, id, v.key, body.Input, busy, &sendGuard{held: true, proposal: true, session: v.sid, run: v.run, question: v.request})
 			case "answer":
-				cause = a.Answer(ctx, control.RequestID(v.request), body.Answer)
+				cause = a.answer(ctx, control.RequestID(v.request), body.Answer, body.QuestionInput, body.QuestionPosition)
 			case "stop":
 				cause = a.Stop(ctx, id, v.turn)
 			default:
@@ -574,5 +596,46 @@ func heldRefusalReason(err error) heldRefusal {
 		return heldRefusal{"changed", "the original session, run, turn or request changed"}
 	default:
 		return heldRefusal{"unsafe", "the queued action could not safely target its original operation; it was not retried"}
+	}
+}
+
+// QueuedRefusal is why queued input was withdrawn or refused without being
+// replayed as a held action: by the runner, which revalidates or retires a
+// pending input or answer, or by RevalidateInitial. Like heldRefusal, each has
+// a stable code and hataori's English words; machine_action carries both.
+type QueuedRefusal int
+
+const (
+	// AnswerNotAccepted: the request a pending answer was for no longer
+	// accepts it, and no replacement request was answered.
+	AnswerNotAccepted QueuedRefusal = iota
+	// AnswerWithdrawn: authorization or scope changed before a queued answer
+	// was delivered.
+	AnswerWithdrawn
+	// PendingWithdrawn: authorization or scope changed before a queued input
+	// was delivered.
+	PendingWithdrawn
+	// InitialWithdrawn: authorization or scope changed before a thread's
+	// initial input was delivered.
+	InitialWithdrawn
+)
+
+// QueuedRefusalReason is the stable code and the English reason of r. The
+// codes are listed in docs/protocol.md (machine_action).
+func QueuedRefusalReason(r QueuedRefusal) (code, reason string) {
+	h := queuedRefusalReason(r)
+	return h.code, h.text
+}
+
+func queuedRefusalReason(r QueuedRefusal) heldRefusal {
+	switch r {
+	case AnswerWithdrawn:
+		return heldRefusal{"answer_withdrawn", "authorization or scope changed; queued answer was withdrawn"}
+	case PendingWithdrawn:
+		return heldRefusal{"pending_withdrawn", "authorization or scope changed; queued delivery was withdrawn"}
+	case InitialWithdrawn:
+		return heldRefusal{"initial_withdrawn", "authorization or scope changed; initial delivery was withdrawn"}
+	default:
+		return heldRefusal{"answer_not_accepted", "the original request no longer accepts this answer; no replacement request was answered"}
 	}
 }

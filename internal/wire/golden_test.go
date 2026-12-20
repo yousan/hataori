@@ -164,7 +164,7 @@ func examples(t *testing.T) map[string]any {
 	}
 	results := map[string]any{
 		"DeferredSend": control.DeferredSend{Number: 9, State: "proposed", Target: exampleID, Session: 3, Text: "Run focused checks after the turn.", Reason: "awaiting a person", Proposal: 3, Created: exampleTime, Updated: exampleTime},
-		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined},
+		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined, {ID: 9, Kind: control.KindConversation, State: control.Waiting, Restricted: true, Links: []control.ThreadLink{}}},
 		"Thread": control.ThreadDetail{ThreadInfo: exampleInfo, Recent: "Reading the code.\n\nRunning the tests...",
 			Cancelled: []control.CancelledPost{{Time: exampleTime, Link: exampleLink, Event: 41, Part: 0, Plugin: "secret-scan",
 				Failed: true, Edit: true, Reason: "The post holds a secret."}},
@@ -179,7 +179,7 @@ func examples(t *testing.T) map[string]any {
 		"ThreadEvents": []control.Event{{Pos: 41, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "input",
 			Data: raw(`{"from":"discord:U0456","principal":"alice","session":3,"text":"Fix the build.","turn":1}`)}},
 		"HostStatus": control.HostStatus{ObservedAt: exampleTime, Load1: new(1.25), Load5: new(2.5), Load15: new(3.75), CPUs: new(8), MemoryAvailableBytes: new(uint64(4096)), MemoryTotalBytes: new(uint64(8192)), DiskAvailableBytes: new(uint64(16384))},
-		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
+		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456", Unlisted: true}},
 		"Layout": []control.ChatLayout{{Client: "discord", Groups: []control.LayoutGroup{
 			{Channels: []control.LayoutChannel{{ID: "C0100", Name: "#welcome", URL: "https://chat.example.com/C0100", Threads: []control.LayoutThread{}}}},
 			{ID: "G0200", Name: "Work", Channels: []control.LayoutChannel{{ID: "C0123", Name: "#builds", URL: "https://chat.example.com/C0123", Scope: "C0123",
@@ -411,6 +411,11 @@ func examples(t *testing.T) map[string]any {
 	ex["event-machine_action-pending.json"] = response{ID: 1, Event: &control.Event{
 		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
 		Data: raw(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":"machine_unavailable"}`),
+	}}
+	// A withdrawn queued input carries its code since 4.23.
+	ex["event-machine_action-withdrawn.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"pending input","reason":"authorization or scope changed; queued delivery was withdrawn","reason_code":"pending_withdrawn","state":"refused"}`),
 	}}
 	return ex
 }

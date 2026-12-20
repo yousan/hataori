@@ -32,15 +32,16 @@ import (
 // effective supervisor home, a person's input or answer (not the wake or
 // startup input hataori gives there). Own-thread terminal turns and a
 // person's decisions there retain their scope-wide reset behavior. A message
-// held in the own thread during the supervisor's usage limit counts at its
-// durable write boundary, not as part of the wake that gives it.
+// held in the own thread or a conversation during the supervisor's usage
+// limit counts at its durable write boundary, as a person's input in that
+// thread, not as part of the wake that gives it.
 //
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
 // Other threads keep waking it. A person is told once for each stop, in
-// the supervisor's thread, naming the thread: when the wake that makes
-// the last cycle was accepted (Woken), or else at the first turn end
-// dropped. It is the waker's first gate, in front of the budget, so that
+// the supervisor's thread, naming the thread and its home: when the wake
+// that makes the last cycle was accepted (Woken), or else at the first turn
+// end dropped. It is the waker's first gate, in front of the budget, so that
 // what it drops spends nothing.
 type LoopGuard struct {
 	Core   *core.Core
@@ -68,7 +69,7 @@ type turnRef struct{ session, turn int64 }
 // resets without borrowing another worker's current home or scan position.
 type loopResetCursor struct {
 	scanned     uint64
-	heldScanned uint64
+	heldScanned uint64 // the position of the last held boundary read
 	reset       uint64
 	skip        map[turnRef]bool
 }
@@ -106,7 +107,7 @@ func (g *LoopGuard) Admit(ctx context.Context, scope string, threads []Ended) ([
 			kept = append(kept, t)
 			continue
 		}
-		g.tell(ctx, t.Thread, n, reset)
+		g.tell(ctx, t.Thread, n, reset, home)
 	}
 	return kept, time.Time{}, nil
 }
@@ -133,7 +134,7 @@ func (g *LoopGuard) Woken(ctx context.Context, scope string, to uint64, threads 
 			return err
 		}
 		if n >= g.Cycles {
-			g.tell(ctx, t.Thread, n, reset)
+			g.tell(ctx, t.Thread, n, reset, home)
 		}
 	}
 	return nil
@@ -245,43 +246,58 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 		}
 		cursor.scanned = a.pos
 	}
-	// A held own-thread message writes no event. Its durable boundary is after
-	// the last existing event. Include lifecycle changes at that position, but
-	// not a home transfer whose accepted input follows it (#1852). Delivery
-	// later as a wake must not move that boundary.
-	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT pos FROM supervisor_held_resets WHERE scope = ? AND pos > ? ORDER BY pos`, g.Scope, int64(cursor.heldScanned))
+	// A held message writes no event. Its durable boundary is after the last
+	// existing event. Include lifecycle changes at that position, but not a
+	// home transfer whose accepted input follows it (#1852). Delivery later as
+	// a wake must not move that boundary. It resets the workers whose home was
+	// the thread it was held in, own or conversation (#3013); a boundary kept
+	// before the thread was recorded (thread 0) was held in the own thread.
+	// Another thread may hold at the last position read, as a hold writes no
+	// event, so that position is read again: applying a boundary twice is a
+	// no-op. A boundary at 0, before any event, resets nothing.
+	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT h.pos, h.thread, coalesce(t.kind, '') FROM supervisor_held_resets h
+  LEFT JOIN threads t ON t.id = h.thread
+  WHERE h.scope = ? AND h.pos >= ? AND h.pos > 0 ORDER BY h.pos, h.thread`, g.Scope, int64(cursor.heldScanned))
 	if err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	var held []uint64
+	type heldReset struct {
+		pos    uint64
+		thread control.ThreadID
+		kind   control.ThreadKind
+	}
+	var held []heldReset
 	for rows.Next() {
-		var pos uint64
-		if err := rows.Scan(&pos); err != nil {
+		var h heldReset
+		if err := rows.Scan(&h.pos, &h.thread, &h.kind); err != nil {
 			rows.Close()
 			return 0, err
 		}
-		held = append(held, pos)
+		held = append(held, h)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return 0, err
 	}
-	if len(held) > 0 {
-		own, _, err := g.Core.SupervisorThread(ctx, g.Scope)
-		if err != nil {
-			return 0, err
-		}
-		for _, pos := range held {
-			if own != 0 {
-				atHeld, err := g.personHomeReset(ctx, w, pos, own, control.KindSupervisor, conversationLoopResetInput, true)
-				if err != nil {
+	var own control.ThreadID
+	for _, h := range held {
+		if h.thread == 0 {
+			if own == 0 {
+				if own, _, err = g.Core.SupervisorThread(ctx, g.Scope); err != nil {
 					return 0, err
 				}
-				cursor.reset = max(cursor.reset, atHeld)
 			}
-			cursor.heldScanned = pos
+			h.thread, h.kind = own, control.KindSupervisor
 		}
+		if h.thread != 0 && (h.kind == control.KindSupervisor || h.kind == control.KindConversation) {
+			atHeld, err := g.personHomeReset(ctx, w, h.pos, h.thread, h.kind, conversationLoopResetInput, true)
+			if err != nil {
+				return 0, err
+			}
+			cursor.reset = max(cursor.reset, atHeld)
+		}
+		cursor.heldScanned = h.pos
 	}
 	return cursor.reset, nil
 }
@@ -453,15 +469,23 @@ func supervisorEnds(ctx context.Context, db *sql.DB, w control.ThreadID, reset u
 }
 
 // LoopNotice is the line that tells a person thread w no longer wakes the
-// supervisor.
-func LoopNotice(w control.ThreadID, cycles int) string {
-	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. A person's message in thread #%d or its supervisor home lets it wake the supervisor again.",
-		w, cycles, w)
+// supervisor. home is w's effective supervisor home at the stop: the
+// conversation it was started from, or 0 when that is the supervisor's own
+// thread. The notice names both threads where a person's message lets w wake
+// the supervisor again: w itself, whatever its home, and that home.
+func LoopNotice(w control.ThreadID, cycles int, home control.ThreadID) string {
+	where := fmt.Sprintf("A person's message in thread #%d, or here, lets it wake the supervisor again.", w)
+	if home != 0 {
+		where = fmt.Sprintf("A person's message in thread #%d, or in its conversation thread #%d, lets it wake the supervisor again.", w, home)
+	}
+	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. %s",
+		w, cycles, where)
 }
 
 // tell puts the notice for w in the scope's supervisor thread, once for
-// that stop: the key names w and the reset before it.
-func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset uint64) {
+// that stop: the key names w and the reset before it, and the notice names
+// w's effective home.
+func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset uint64, home control.ThreadID) {
 	key := fmt.Sprintf("%s%d-%d", LoopKeyPrefix, w, reset)
 	g.mu.Lock()
 	done := g.told[key]
@@ -471,7 +495,7 @@ func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset u
 	}
 	sv, _, err := g.Core.SupervisorThread(ctx, g.Scope)
 	if err == nil && sv != 0 && g.Tell != nil {
-		err = g.Tell(ctx, sv, key, LoopNotice(w, n))
+		err = g.Tell(ctx, sv, key, LoopNotice(w, n, home))
 	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {

@@ -6,6 +6,7 @@
 // values in braces, such as {n}; t fills them in.
 
 const en = {
+  "scope.unlisted": "{name} (not listed)",
   "terminalWriteNotice.warning": "The affected keys may not have reached the terminal.",
   "terminalWriteNotice.dismiss": "Dismiss terminal write warning",
   "machine.key": "Machine: {machine}",
@@ -248,6 +249,16 @@ const en = {
   "desktop.work.folderChosen": "A folder you chose (ID {id})",
   "desktop.work.folderManaged": "A private workspace managed by this app",
   "desktop.work.folderUnknown": "The folder for this task is not available here.",
+  "desktop.done.label": "Finished turn",
+  "desktop.done.title": "The turn finished",
+  "desktop.done.proof": "The agent recorded this turn as completed, with no background work left. This does not show that the work is correct or that anything outside this task happened.",
+  "desktop.done.withheld": "This turn's final answer is recorded, but it is withheld from you.",
+  "desktop.done.noResult": "No final answer is recorded for this turn.",
+  "desktop.done.unread": "This turn's final answer is not loaded here. Check the conversation view for it.",
+  "desktop.done.followUp": "Follow up",
+  "desktop.done.openFolder": "Open folder",
+  "desktop.done.openRefused": "The folder was not opened. It is unknown, was replaced, or is not available for this task.",
+  "desktop.done.history": "The full conversation remains available in the conversation view.",
 
   "theme.toLight": "Switch to the light theme",
   "theme.toDark": "Switch to the dark theme",
@@ -635,6 +646,7 @@ export type Key = keyof typeof en;
 export type Catalog = { readonly [K in Key]: string };
 
 const ja: Catalog = {
+  "scope.unlisted": "{name}（設定に未記載）",
   "terminalWriteNotice.warning": "該当するキー入力が端末に届かなかった可能性があります。",
   "terminalWriteNotice.dismiss": "端末への入力の警告を閉じる",
   "machine.key": "マシン: {machine}",
@@ -876,6 +888,16 @@ const ja: Catalog = {
   "desktop.work.folderChosen": "あなたが選んだフォルダ（ID {id}）",
   "desktop.work.folderManaged": "このアプリが管理する専用の作業場所",
   "desktop.work.folderUnknown": "このタスクのフォルダはここでは確認できません。",
+  "desktop.done.label": "終了したターン",
+  "desktop.done.title": "ターンが終了しました",
+  "desktop.done.proof": "エージェントはこのターンを完了として記録しており、バックグラウンド作業は残っていません。作業内容が正しいことや、このタスクの外で何かが起きたことを示すものではありません。",
+  "desktop.done.withheld": "このターンの最終回答は記録されていますが、あなたには表示されません。",
+  "desktop.done.noResult": "このターンの最終回答は記録されていません。",
+  "desktop.done.unread": "このターンの最終回答はここでは読み込まれていません。会話ビューで確認できます。",
+  "desktop.done.followUp": "続けて依頼",
+  "desktop.done.openFolder": "フォルダを開く",
+  "desktop.done.openRefused": "フォルダを開けませんでした。不明、置き換え済み、またはこのタスクでは利用できません。",
+  "desktop.done.history": "会話の全体は会話ビューで確認できます。",
 
   "theme.toLight": "ライトテーマに切り替え",
   "theme.toDark": "ダークテーマに切り替え",

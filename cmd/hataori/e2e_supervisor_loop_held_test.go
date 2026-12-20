@@ -13,6 +13,16 @@ import (
 	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
+	"github.com/yousan/hataori/internal/wire"
+)
+
+// Where loopGuardHeld's worker is at home and its person writes.
+type heldPlace int
+
+const (
+	heldOwn          heldPlace = iota // both in the supervisor's own thread
+	heldConversation                  // the worker in the own thread, the message in a conversation
+	heldHome                          // both in a conversation
 )
 
 // A person's message in the supervisor's thread that its agent's usage
@@ -23,26 +33,35 @@ import (
 // and giving it, and across one after the kept message was cleared (#1852).
 func TestLoopGuardHeldMessageResets(t *testing.T) {
 	t.Parallel()
-	loopGuardHeld(t, false)
+	loopGuardHeld(t, heldOwn)
 }
 
 // A person's message in a conversation that the usage limit held is no
-// reset, as the same message is not when it is not held: the stopped
-// thread's turn end after the conversation's wake that gave it still wakes
-// nothing.
-func TestLoopGuardHeldConversationMessageDoesNotReset(t *testing.T) {
+// reset of a worker whose home is the own thread, as the same message is not
+// when it is not held: the stopped thread's turn end after the
+// conversation's wake that gave it still wakes nothing.
+func TestLoopGuardHeldConversationMessageResetsNoOtherHome(t *testing.T) {
 	t.Parallel()
-	loopGuardHeld(t, true)
+	loopGuardHeld(t, heldConversation)
+}
+
+// A person's message in a conversation that the usage limit held resets the
+// workers whose home it is, as the same message would if it had not been
+// held: the stopped worker's turn that the conversation starts after the
+// stop wakes the conversation again (#3013).
+func TestLoopGuardHeldConversationMessageResetsItsHome(t *testing.T) {
+	t.Parallel()
+	loopGuardHeld(t, heldHome)
 }
 
 // loopGuardHeld stops a worker thread at the loop guard, makes the
 // supervisor's wake fail for its agent's usage limit, and has a person
-// write during the stop, in the supervisor's own thread or, with
-// conversation, in a conversation of the scope. It restarts between keeping
-// the message and giving it, and after it was given; then the supervisor
-// sends to the worker, and the worker's turn end wakes the supervisor only
-// when the message was in its own thread.
-func loopGuardHeld(t *testing.T, conversation bool) {
+// write during the stop, in the supervisor's own thread or in a
+// conversation of the scope, as place says. It restarts between keeping the
+// message and giving it, and after it was given; then the worker's home
+// sends to the worker, and the worker's turn end wakes its home only when
+// the message was written there.
+func loopGuardHeld(t *testing.T, place heldPlace) {
 	t.Helper()
 	var (
 		mu    sync.Mutex
@@ -64,6 +83,7 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 			}
 		}
 	}
+	conversation := place != heldOwn
 	stop, owner, sv := wt.start(t)
 	var talk control.ThreadID
 	if conversation {
@@ -75,29 +95,68 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 		}
 		wt.ended(t, talk, 1)
 	}
-	w, pos := wt.worker(t, owner, "c1", "w", "reply reply w")
-	wt.read(t, pos)
-	wt.quiet(t)
-	wt.woken(t, owner, sv.ID, 1)
-	send := conn()
-
-	// The supervisor sends to w three times, each turn end waking it: the
-	// guard stops w.
-	for i := 1; i <= 3; i++ {
-		send(w, fmt.Sprintf("sv-%d", i), fmt.Sprintf("reply reply round %d", i))
-		wt.read(t, wt.ended(t, w, i+1))
+	var (
+		w     control.ThreadID
+		turns int // w's turns
+		send  func(control.ThreadID, string, string)
+	)
+	if place == heldHome {
+		// The conversation starts w and sends to it twice, each turn end
+		// waking the conversation: the guard stops w.
+		talkTo := func(key, text string) {
+			t.Helper()
+			api, err := wire.DialToken(wt.r.root, tokenOf(t, wt.r.root, talk))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer api.Close()
+			in := control.Input{Text: text}
+			if w == 0 {
+				w, err = api.Start(context.Background(), control.StartRequest{Scope: "c1", Key: key, Repo: wt.repo, Input: in})
+			} else {
+				err = api.Send(context.Background(), w, key, in, control.Refuse)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			turns++
+			wt.ended(t, w, turns)
+		}
+		send = func(_ control.ThreadID, key, text string) { talkTo(key, text) }
+		for i := 1; i <= 3; i++ {
+			talkTo(fmt.Sprintf("talk-%d", i), fmt.Sprintf("reply reply round %d", i))
+			wt.settle(t, "the conversation's wake", func() bool { return len(wt.wakes(t, talk)) >= i })
+			wt.woken(t, owner, talk, i)
+		}
+	} else {
+		var pos uint64
+		w, pos = wt.worker(t, owner, "c1", "w", "reply reply w")
+		turns = 1
+		wt.read(t, pos)
 		wt.quiet(t)
-		wt.woken(t, owner, sv.ID, 1+i)
+		wt.woken(t, owner, sv.ID, 1)
+		send = conn()
+
+		// The supervisor sends to w three times, each turn end waking it: the
+		// guard stops w.
+		for i := 1; i <= 3; i++ {
+			send(w, fmt.Sprintf("sv-%d", i), fmt.Sprintf("reply reply round %d", i))
+			turns++
+			wt.read(t, wt.ended(t, w, turns))
+			wt.quiet(t)
+			wt.woken(t, owner, sv.ID, 1+i)
+		}
 	}
 	eventually(t, "the loop notice", 10*time.Second, func() bool { return len(wt.loopNotices(sv)) == 1 })
+	talkWakes := len(wt.wakes(t, talk))
 
 	// Another thread's turn end wakes the supervisor, and that wake fails
 	// for its agent's usage limit.
-	turns := wt.turns(t, sv.ID)
+	svTurns := wt.turns(t, sv.ID)
 	x, pos := wt.worker(t, owner, "c1", "x", "reply fail limit")
 	wt.read(t, pos)
 	wt.quiet(t)
-	wt.read(t, wt.ended(t, sv.ID, turns+1))
+	wt.read(t, wt.ended(t, sv.ID, svTurns+1))
 	end := wt.stopEnd(t)
 	if got := wt.wakes(t, sv.ID); !strings.Contains(got[len(got)-1], fmt.Sprintf("\nThread %d: ", x)) {
 		t.Fatalf("the wake that met the usage limit:\n%s", got[len(got)-1])
@@ -127,9 +186,9 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 	recipient, delivered := sv.ID, wakes+1
 	if conversation {
 		// An already-started conversation receives its own kept input
-		// (#2019); it still does not reset the scope's loop guard.
-		recipient, delivered = talk, 1
-		wt.settle(t, "the conversation's wake with the kept message", func() bool { return len(wt.wakes(t, talk)) == 1 })
+		// (#2019).
+		recipient, delivered = talk, talkWakes+1
+		wt.settle(t, "the conversation's wake with the kept message", func() bool { return len(wt.wakes(t, talk)) == delivered })
 	}
 	got := wt.woken(t, owner, recipient, delivered)[delivered-1]
 	if !strings.Contains(got, "\n> reply held hello\n") {
@@ -139,20 +198,34 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 		t.Fatalf("%d messages still kept after the wake that gave them", n)
 	}
 
-	// A restart after it was cleared; then the supervisor, as in reply to
-	// it, sends to w.
+	// A restart after it was cleared; then w's home, as in reply to it,
+	// sends to w.
 	stop()
 	stop, owner, sv = wt.start(t)
 	defer stop()
-	send = conn()
-	send(w, "sv-4", "reply reply after")
-	wt.read(t, wt.ended(t, w, 5))
-	if conversation {
+	if place != heldHome {
+		send = conn()
+	}
+	send(w, "after", "reply reply after")
+	if place != heldHome {
+		turns++
+		wt.read(t, wt.ended(t, w, turns))
+	}
+	switch place {
+	case heldHome:
+		wt.settle(t, "w's wake of its conversation after the person's kept message", func() bool { return len(wt.wakes(t, talk)) >= talkWakes+2 })
+		if got := wt.wakes(t, talk); len(got) != talkWakes+2 || !strings.Contains(got[talkWakes+1], fmt.Sprintf("\nThread %d: ", w)) {
+			t.Fatalf("the conversation's wakes after w's turn end: %q; want one more, naming thread %d", got[talkWakes:], w)
+		}
+		if got := wt.wakes(t, sv.ID); len(got) != wakes {
+			t.Fatalf("the own wakes: %q; want %d, as w's home is the conversation", got, wakes)
+		}
+	case heldConversation:
 		wt.settle(t, "the waker", func() bool { return true })
 		if got := wt.wakes(t, sv.ID); len(got) != wakes {
 			t.Fatalf("the own wakes: %q; want %d, as the conversation's input is its own and w is still stopped", got, wakes)
 		}
-	} else {
+	default:
 		wt.settle(t, "w's wake after the person's kept message", func() bool { return len(wt.wakes(t, sv.ID)) >= wakes+2 })
 		if got := wt.wakes(t, sv.ID); len(got) != wakes+2 || !strings.Contains(got[wakes+1], fmt.Sprintf("\nThread %d: ", w)) {
 			t.Fatalf("the wakes after w's turn end: %q; want one more, naming thread %d", got[wakes:], w)

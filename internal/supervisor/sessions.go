@@ -74,7 +74,8 @@ type Scope struct {
 	Repos        []Repo                       // the only repositories its Start may clone; none: it starts nothing
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
 	// independently of Agent, before assembling instructions/config digests.
-	WorkerResearch ResearchCapability
+	WorkerResearch    ResearchCapability
+	ConversationsOnly bool // a stored, unlisted scope has no supervisor own thread
 	// WorkerAgent is the agent a thread it starts runs when its start names
 	// none, and WorkerAgents every agent a start may name (core's
 	// WorkerAgents); derived like WorkerResearch.
@@ -183,6 +184,9 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 	if err != nil {
 		return runner.Confined{}, err
 	}
+	if sv.ConversationsOnly && kind == control.KindSupervisor {
+		return runner.Confined{}, fmt.Errorf("%w: scope %q has conversations only", ErrNoChat, l.Scope)
+	}
 	token, err := s.bind(ctx, l.Session, l.Thread, l.Scope, l.StateDir, true)
 	if err != nil {
 		return runner.Confined{}, err
@@ -193,13 +197,10 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 			s.Log.Warn("a user's file of the supervisor is not given", "scope", l.Scope, "session", l.Session, "file", f.Name, "reason", f.Skipped)
 		}
 	}
-	// The own thread's wakes name the files that changed since it was told
-	// them: what a conversation's launch is given, it was not told.
-	if kind == control.KindSupervisor {
-		if err := s.given(ctx, l.Scope, files); err != nil {
-			return runner.Confined{}, err
-		}
+	if err := s.given(ctx, l.Session, l.Dir, files); err != nil {
+		return runner.Confined{}, err
 	}
+
 	s.CopyDocs(ctx, l.Scope, l.Thread)
 	return runner.Confined{
 		MCP:          []agent.MCPServer{{Name: MCPName, Argv: s.mcp(l.Scope), Env: []string{TokenEnv + "=" + token}, Reports: true}},
@@ -283,7 +284,7 @@ func (s *Sessions) bind(ctx context.Context, session int64, thread control.Threa
 	if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT tool_key FROM sessions WHERE id = ?`, session).Scan(&key); err != nil {
 		return "", err
 	}
-	api := s.apiOf(scope, thread, s.Scopes[scope].Autonomy, &key)
+	api := s.apiOf(scope, thread, s.Scopes[scope].Autonomy, &key, session)
 	old, had := s.issued[thread]
 	if had && old.session > session {
 		return "", fmt.Errorf("supervisor: session %d of thread %d: a newer one, %d, has the thread's token", session, int64(thread), old.session)
@@ -348,10 +349,10 @@ func (s *Sessions) API(scope string, thread control.ThreadID) control.API {
 
 // APIOf is API with autonomy instead of the scope's.
 func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string) control.API {
-	return s.apiOf(scope, thread, autonomy, nil)
+	return s.apiOf(scope, thread, autonomy, nil, 0)
 }
 
-func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string, key *string) control.API {
+func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string, key *string, session int64) control.API {
 	caller := Caller(scope, thread, autonomy)
 	caller.ConversationKey = key
 	sends := s.Scopes[scope].Limits.Sends
@@ -373,7 +374,7 @@ func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string,
 	api = &asking{API: api, core: s.Core, scope: scope, thread: thread, keys: &s.starts, log: s.Log}
 	api = Reads(api, scope, s.Scopes[scope].Repos, s.Forges, s.Scopes[scope].Trusted, s.Build, s.Log)
 	if s.Files != nil {
-		f := s.Files.API(api, scope, thread, s.Scopes[scope].Autonomy).(*filing)
+		f := s.Files.api(api, scope, thread, s.Scopes[scope].Autonomy, session)
 		f.key = key
 		api = f
 	}
@@ -425,8 +426,13 @@ func (s *Sessions) Restore(ctx context.Context) error {
 		return err
 	}
 	for _, l := range live {
-		if _, ok := s.Scopes[l.Scope]; !ok {
+		policy, ok := s.Scopes[l.Scope]
+		if !ok {
 			s.Log.Warn("a confined session of a scope that names no supervisor keeps no tools", "session", l.Session, "scope", l.Scope)
+			continue
+		}
+		if policy.ConversationsOnly && l.Kind == control.KindSupervisor {
+			s.Log.Warn("an own thread of an unlisted scope keeps no tools", "session", l.Session, "scope", l.Scope)
 			continue
 		}
 		if _, err := s.bind(ctx, l.Session, l.Thread, l.Scope, runner.StateDir(s.Root, l.Session), false); err != nil {
@@ -443,7 +449,10 @@ func (s *Sessions) Restore(ctx context.Context) error {
 // refuses is logged and not tried again.
 func (s *Sessions) Start(ctx context.Context) {
 	var keys []string
-	for k := range s.Scopes {
+	for k, policy := range s.Scopes {
+		if policy.ConversationsOnly {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -512,6 +521,9 @@ func (s *Sessions) StartOne(ctx context.Context, scope string) (control.ThreadID
 	sv, ok := s.Scopes[scope]
 	if !ok {
 		return 0, fmt.Errorf("supervisor: scope %q names no supervisor", scope)
+	}
+	if sv.ConversationsOnly {
+		return 0, fmt.Errorf("%w: scope %q has conversations only", ErrNoChat, scope)
 	}
 	// The scope's directory is decided before anything else, so that a
 	// thread that exists now, from before scopes had one, gives its own.

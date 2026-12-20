@@ -13,6 +13,9 @@ import { InputBox } from "./InputBox";
 import { Answers, useOpenRequests } from "./Answers";
 import { StopButton } from "./StopButton";
 import { TerminalView, type Typing } from "./TerminalView";
+import { TerminalWriteNotice } from "./TerminalWriteNotice";
+import { DesktopDone } from "./DesktopDone";
+import { isNativeDesktop } from "./desktop-work";
 import { WorkSummary } from "./WorkSummary";
 
 // probeRetry is how long a pane waits before it asks again whether its
@@ -29,13 +32,18 @@ export function defaultView(x: ThreadInfo): View {
   return x.state === "asleep" || x.state === "closed" || x.state === "removed" || x.state === "failed" ? "conversation" : "terminal";
 }
 
-// AttachSwitch is the web listener's switch of a terminal thread's tab
-// (attach.ts): its attachment, if any, and what the switch does.
+// AttachSwitch is a terminal thread's tab's attachment (attach.ts): its
+// state, if any, and what the web listener's switch does (canSwitch is
+// false on loopback, where keys attach). writeFailure is the server's words
+// for the last keys of the tab's attachment that the terminal could not
+// take, kept through its end (terminal-write-notice.ts) until dismissed.
 export interface AttachSwitch {
   state?: AttachState;
   onSwitch: () => void;
   canSwitch?: boolean;
   disabled?: boolean;
+  writeFailure?: string | null;
+  onDismissWriteFailure?: () => void;
 }
 
 // attachEndKey is the catalog's words for why an attachment ended.
@@ -96,9 +104,10 @@ function PaneState({ x, now }: { x: ThreadInfo; now: number }) {
 // switched in the pane; a session without a terminal has only the
 // conversation. view is the person's choice for this tab, or the view the
 // tab opened on. With fit, the terminal fills the pane. typing lets the
-// terminal take keys (attach.ts); attach, on the web listener, is its
-// switch. A session without a terminal, and every thread in the narrow
-// layout, has the input box, for a person who may act. Its header shows
+// terminal take keys (attach.ts); attach is its attachment: on the web
+// listener its switch, on both listeners the notice of keys its terminal
+// could not take. A session without a terminal, and every thread in the
+// narrow layout, has the input box, for a person who may act. Its header shows
 // the thread's state, then the controls: the views, Type and Stop. Under
 // it, in either view, a thread that failed as it started says what it was;
 // the terminal, which holds no events, also has who chose what for it.
@@ -154,7 +163,16 @@ export function ThreadPane(props: {
     };
   }, [id, blocked]);
 
+  // Follow-up goes into the thread's own input box: the same session, with
+  // the rules of any input. It only moves the cursor there.
+  const followUp = () => {
+    const box = document.querySelector<HTMLTextAreaElement>(`[data-input-box="${id}"] textarea`);
+    box?.focus();
+    box?.scrollIntoView?.({ block: "nearest" });
+  };
+
   const view: View = terminal === false ? "conversation" : (props.view ?? (x.placement_pending ? "conversation" : defaultView(x)));
+  const hasInput = narrow || !terminal || isNativeDesktop();
   return (
     <div className="thread-pane" data-view={view}>
       <div className="pane-head">
@@ -175,6 +193,7 @@ export function ThreadPane(props: {
         </div>
       </div>
       <WorkSummary x={x} requests={requests} offline={offline} />
+      <DesktopDone x={x} subscribe={subscribe} opens={opens} offline={offline} onFollowUp={mayAct && hasInput ? followUp : undefined} />
       {start.failed && <FailedStartView key={`${x.id}/${start.failed.session}`} x={x} f={start.failed} mayAct={mayAct === true} onOpen={onOpen} />}
       {view === "terminal" && start.chosen && (
         <p className="start-chosen" role="status" data-start-chosen="">
@@ -186,6 +205,7 @@ export function ThreadPane(props: {
           {t("pane.noProcess")}
         </p>
       )}
+      {attach && <TerminalWriteNotice pending={attach.writeFailure ?? null} onDismiss={() => attach.onDismissWriteFailure?.()} />}
       {view === "terminal" ? (
         <TerminalView
           x={x}
@@ -199,14 +219,14 @@ export function ThreadPane(props: {
       )}
       {mayAct &&
         requests.map((r) => (
-          <Answers key={r.id} r={r} field={r === question && !(narrow || !terminal)} onRefused={(reason) => setRefused({ request: r.id, reason })} />
+          <Answers key={r.id} r={r} field={r === question && !hasInput} onRefused={(reason) => setRefused({ request: r.id, reason })} />
         ))}
       {mayAct && refused && (
         <p className="box-refused" role="status" data-answer-refused="">
           {t("answers.refused", { reason: refused.reason })}
         </p>
       )}
-      {mayAct && (narrow || !terminal) && <InputBox key={x.id} x={x} question={question} />}
+      {mayAct && hasInput && <InputBox key={x.id} x={x} question={question} />}
     </div>
   );
 }
