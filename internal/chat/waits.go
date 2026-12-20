@@ -18,7 +18,7 @@ func (f *FrontEnd) waitsRows(ctx context.Context, e control.Event, convs []surfa
 	}
 	var rows []Row
 	for _, conv := range convs {
-		line, err := f.waitsLine(ctx, e, conv.Channel)
+		line, err := f.waitsLine(ctx, e, conv)
 		if err != nil {
 			return nil, err
 		}
@@ -30,12 +30,12 @@ func (f *FrontEnd) waitsRows(ctx context.Context, e control.Event, convs []surfa
 // waitsLine is the line e, an input_waits event, gets in channel: that the
 // conversation waits, and for which threads. One that is shown elsewhere is
 // named by its number alone: who reads this channel may not read that one.
-func (f *FrontEnd) waitsLine(ctx context.Context, e control.Event, channel string) (string, error) {
+func (f *FrontEnd) waitsLine(ctx context.Context, e control.Event, conv surface.Conversation) (string, error) {
 	var d struct{ Running []control.ThreadID }
 	json.Unmarshal(e.Data, &d)
 	var running []string
 	for _, id := range d.Running {
-		link, err := f.linkIn(ctx, id, channel)
+		link, err := f.linkIn(ctx, id, conv)
 		if err != nil {
 			return "", err
 		}
@@ -54,14 +54,20 @@ func waitsText(running []string) string {
 
 // linkIn returns a link to the chat thread in channel that thread is shown
 // in, and "" when there is none.
-func (f *FrontEnd) linkIn(ctx context.Context, thread control.ThreadID, channel string) (string, error) {
+func (f *FrontEnd) linkIn(ctx context.Context, thread control.ThreadID, destination surface.Conversation) (string, error) {
 	l, ok := f.Driver.(surface.Linker)
 	if !ok {
 		return "", nil
 	}
 	convs, err := f.convsOf(ctx, thread)
 	for _, c := range convs {
-		if c.Channel == channel {
+		if c.Channel == destination.Channel {
+			if c != destination {
+				private, perr := f.PrivateLink(ctx, control.LinkRef{Client: f.Name, Channel: c.Channel, Thread: c.Thread})
+				if perr != nil || private {
+					continue
+				}
+			}
 			return l.Link(c), nil
 		}
 	}

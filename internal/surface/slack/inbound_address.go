@@ -27,9 +27,11 @@ type inboundThreadRoot struct {
 }
 
 // inboundAddressMessage contains normalized facts supplied by the caller. A
-// channel post has no Root; replies (including broadcasts) require one. Edits
+// channel post has no Root; replies (including broadcasts) require one whose
+// ID differs from the message's own. Edits
 // and deletes may name a root but never produce input. Author is already
-// classified; Text is already decoded. Direct and Service are independent facts.
+// classified and must carry an ID: a zero Author refuses the projection.
+// Text is already decoded. Direct and Service are independent facts.
 //
 // Integration owns wire classification, configured-workspace validation,
 // author provenance and text normalization. This helper neither authenticates
@@ -68,11 +70,21 @@ func projectInboundAddress(m inboundAddressMessage) (surface.Inbound, bool, erro
 		if m.Root == nil {
 			return surface.Inbound{}, false, errors.New("slack: reply requires a thread root")
 		}
+		// A root message is not a reply inside its own thread. Deciding
+		// whether it is a channel post is the caller's classification.
+		if m.Root.ID == m.ID {
+			return surface.Inbound{}, false, errors.New("slack: reply cannot be its own thread root")
+		}
 		conv.Thread = m.Root.ID
 	case inboundEdit, inboundDelete:
 		return surface.Inbound{}, false, nil
 	default:
 		return surface.Inbound{}, false, errors.New("slack: ambiguous inbound message kind")
+	}
+	// The zero Author is a Person with no identity. Unproven provenance must
+	// never fall back to a person, so refuse rather than build a partial input.
+	if m.Author.ID == "" {
+		return surface.Inbound{}, false, errors.New("slack: inbound requires a classified author identity")
 	}
 	return surface.Inbound{
 		Ref:     surface.MessageRef{Conv: conv, ID: m.ID},

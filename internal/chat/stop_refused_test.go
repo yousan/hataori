@@ -76,7 +76,7 @@ func TestARefusedStopButtonAnswersItsPresser(t *testing.T) {
 						t.Fatalf("refused Stop changed session state: %q, %v", state, err)
 					}
 					q := &quiet{anchor: turn, turn: turn, since: time.Unix(0, 0)}
-					rows := f.fe.lineRows(ctx, &reader{conv: f.conv}, q.since.Add(f.fe.quietAfter()), id, q)
+					rows := f.fe.lineRows(ctx, &reader{conv: f.conv}, q.since, id, q)
 					if len(rows) != 1 || len(rows[0].Message.Choices) != 1 || rows[0].Message.Choices[0] != stopChoice(id, turn) {
 						t.Fatalf("refused Stop no longer offers its button: %+v", rows)
 					}

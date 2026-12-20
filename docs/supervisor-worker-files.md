@@ -51,7 +51,9 @@ inode. Unexpected replacement entries remain in place or, if replacement races t
 move, stay in recovery; nothing is restored into a reusable session number. Source snapshots, recovery storage and in-flight capacity reservations
 share the originating session's 100 MiB budget; unmeasurable or full recovery
 storage refuses new preparations. Capacity is reserved through rollback relocation, and ordinary attachment
-writes use the same accounting. Filesystem scans also have conservative entry
+writes use the same accounting: they first remove delivered copies, as the
+retention policy allows, until the new file fits beside recovery and in-flight
+reservations. Filesystem scans also have conservative entry
 bounds.
 
 A crash before relocation, an unsupported filesystem operation or an uncertain

@@ -19,9 +19,11 @@ import (
 // newest comment, in full when it fits, otherwise its beginning; then the
 // headings of its other parts; a bounded share of its body, reviews,
 // changed files and checks; as many of the next newest comments as fit;
-// and whatever room is left goes back to the parts it cut. Comments on the
-// conversation and on changed lines are one queue, newest first. Any other
-// answer is cut to its beginning, as before.
+// the newest review whole; and whatever room is left goes back to the parts
+// it cut. Comments on the conversation and on changed lines are one queue,
+// newest first. Reviews that do not all fit keep the newest and leave out
+// the oldest, with a line that says how many; any other part is cut to its
+// beginning. Any other answer is cut to its beginning, as before.
 //
 // It renders only what forgeText renders, so withheld text stays withheld,
 // and it changes nothing in a.
@@ -57,10 +59,22 @@ type budgetSection struct {
 	name string // how the omission line names it when it is left out
 	head string // its heading lines, shown whenever it is
 	body string // what may be cut to its beginning; "" for a comment list
-	note string // the line that ends a cut body
+	note string // the line that ends a cut body; of items, the longest that leads them
 	tail string // its last lines, shown whenever it is: that the forge had more
 	list int    // the comment list it shows, or -1
 	div  int    // its first share of the room left: 1/div of it
+
+	// items, when there are any, are body in its parts: cut, it keeps the
+	// newest of them rather than its beginning.
+	items []budgetItem
+	lead  int // the room its newest item needs to be whole
+}
+
+// budgetItem is one part of a section's body that newestItems keeps or
+// leaves out.
+type budgetItem struct {
+	at   time.Time
+	text string
 }
 
 // budgetComment is one comment as its list shows it.
@@ -74,6 +88,8 @@ const (
 	bodyNote    = "    (Cut: only the beginning of the body is shown.)\n"
 	commentNote = "    (Cut: only the beginning of this comment is shown.)\n"
 	listNote    = "(Cut: only the first of these are shown.)\n"
+	reviewNote  = "    (Cut: only the beginning of this review is shown.)\n"
+	reviewsNote = "(Cut: the %d oldest reviews are left out.)\n"
 )
 
 func issueBudget(a control.ForgeAnswer) budgetDoc {
@@ -103,19 +119,25 @@ func pullBudget(a control.ForgeAnswer) budgetDoc {
 	d := budgetDoc{head: b.String()}
 	d.sections = append(d.sections, bodySection(p.Withheld, p.Author, p.Body, 4))
 
-	b.Reset()
+	reviews := budgetSection{
+		name: "reviews", head: fmt.Sprintf("Reviews: %d\n", len(p.Reviews.Items)),
+		note: fmt.Sprintf(reviewsNote, len(p.Reviews.Items)), tail: moreLine(p.Reviews.More, "reviews"), list: -1, div: 8,
+	}
 	for _, v := range p.Reviews.Items {
+		b.Reset()
 		fmt.Fprintf(&b, "- %s by %s, %s\n", v.State, who(v.Author), when(v.Submitted))
 		if v.Withheld {
 			b.WriteString("    " + withheld(v.Author, "Its text is") + "\n")
 		} else if v.Body != "" {
 			indent(&b, v.Body)
 		}
+		reviews.items = append(reviews.items, budgetItem{at: v.Submitted, text: b.String()})
+		reviews.body += b.String()
 	}
-	d.sections = append(d.sections, budgetSection{
-		name: "reviews", head: fmt.Sprintf("Reviews: %d\n", len(p.Reviews.Items)),
-		body: b.String(), note: listNote, tail: moreLine(p.Reviews.More, "reviews"), list: -1, div: 8,
-	})
+	if o := newestFirst(reviews.items); len(o) > 0 {
+		reviews.lead = len(reviews.note) + len(reviews.items[o[0]].text)
+	}
+	d.sections = append(d.sections, reviews)
 
 	d.addList("Comments", p.Comments, p.Withheld)
 	d.addList("Comments on changed lines", p.ReviewComments, p.Withheld)
@@ -214,6 +236,72 @@ func (d budgetDoc) newest() []int {
 	return order
 }
 
+// newestFirst is the indexes of items, newest first; of items made at the
+// same time, the later in the list first.
+func newestFirst(items []budgetItem) []int {
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(x, y int) int {
+		return cmp.Or(items[y].at.Compare(items[x].at), cmp.Compare(y, x))
+	})
+	return order
+}
+
+// bodyIn is s's body in at most n bytes: its beginning, or, of items, the
+// newest that fit.
+func (s budgetSection) bodyIn(n int) string {
+	if s.items == nil {
+		return cutTo(s.body, n, s.note)
+	}
+	return newestItems(s.items, s.body, n)
+}
+
+// newestItems is the items, whose whole text is all, in at most n bytes:
+// all when it fits; otherwise a line that says how many of the oldest are
+// left out, then the newest whole or its beginning, and as many of the next
+// newest as fit whole, in their own order. It is "" when not even the line
+// fits.
+func newestItems(items []budgetItem, all string, n int) string {
+	if len(all) <= n {
+		return all
+	}
+	left := n - len(fmt.Sprintf(reviewsNote, len(items)))
+	if left < 0 {
+		return ""
+	}
+	kept := make([]string, len(items))
+	for k, i := range newestFirst(items) {
+		text := items[i].text
+		if k == 0 {
+			text = cutTo(text, left, reviewNote)
+		}
+		if len(text) > left || text == "" {
+			break
+		}
+		kept[i] = text
+		left -= len(text)
+		if text != items[i].text {
+			break // the newest is cut: no room for any other
+		}
+	}
+	omitted := 0
+	for _, k := range kept {
+		if k == "" {
+			omitted++
+		}
+	}
+	var b strings.Builder
+	if omitted > 0 {
+		fmt.Fprintf(&b, reviewsNote, omitted)
+	}
+	for _, k := range kept {
+		b.WriteString(k)
+	}
+	return b.String()
+}
+
 // omission is the one line that says how many of the comments read are
 // left out, and which parts are.
 func omission(limit, omitted, read int, parts []string) string {
@@ -265,6 +353,19 @@ func (d budgetDoc) fit(limit int) string {
 		left = 0
 	}
 
+	// grant lets section i's body take up to n bytes, as far as there is
+	// room, and charges what it then takes.
+	grant := func(i, n int) {
+		s := d.sections[i]
+		used := len(s.bodyIn(alloc[i]))
+		n = min(n, used+left)
+		if n <= alloc[i] {
+			return
+		}
+		alloc[i] = n
+		left -= len(s.bodyIn(n)) - used
+	}
+
 	// The headings of the other parts, each with the least of its body.
 	for i, s := range d.sections {
 		if shown[i] {
@@ -273,7 +374,7 @@ func (d budgetDoc) fit(limit int) string {
 		need := len(s.head)
 		if s.list < 0 {
 			alloc[i] = min(len(s.body), len(s.note))
-			need += len(s.tail) + alloc[i]
+			need += len(s.tail) + len(s.bodyIn(alloc[i]))
 		}
 		if need <= left {
 			shown[i] = true
@@ -289,10 +390,7 @@ func (d budgetDoc) fit(limit int) string {
 		if !shown[i] || s.list >= 0 || alloc[i] >= len(s.body) {
 			continue
 		}
-		grow := min(len(s.body), max(alloc[i], room/s.div)) - alloc[i]
-		grow = min(grow, left)
-		alloc[i] += grow
-		left -= grow
+		grant(i, min(len(s.body), max(alloc[i], room/s.div)))
 	}
 
 	// The older comments, newest first, while they fit whole.
@@ -307,12 +405,16 @@ func (d budgetDoc) fit(limit int) string {
 		}
 	}
 
-	// What is left goes back to the bodies, in order.
+	// What is left goes first to the newest items whole, then back to the
+	// bodies, in order.
+	for i, s := range d.sections {
+		if shown[i] && s.list < 0 && s.lead > 0 {
+			grant(i, min(len(s.body), s.lead))
+		}
+	}
 	for i, s := range d.sections {
 		if shown[i] && s.list < 0 {
-			grow := min(left, len(s.body)-alloc[i])
-			alloc[i] += grow
-			left -= grow
+			grant(i, len(s.body))
 		}
 	}
 
@@ -348,7 +450,7 @@ func (d budgetDoc) render(b *strings.Builder, shown []bool, alloc []int, kept []
 		}
 		b.WriteString(s.head)
 		if s.list < 0 {
-			b.WriteString(cutTo(s.body, alloc[i], s.note))
+			b.WriteString(s.bodyIn(alloc[i]))
 		}
 		for c, bc := range d.comments {
 			if bc.list == i {

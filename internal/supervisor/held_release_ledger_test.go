@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -552,6 +554,49 @@ func TestHeldReleaseLedgerAdmissionBoundsRetainInspectableHistory(t *testing.T) 
 				t.Fatal("full history reset")
 			}
 		})
+	}
+}
+
+func TestHeldReleaseLedgerByteBoundKeepsRoomForAdmittedConsumes(t *testing.T) {
+	l, dir := newHeldReleaseLedger(t)
+	ctx := context.Background()
+	// Long IDs with characters JSON escapes make each frame large, as in #1824.
+	id := func(n int) string { return fmt.Sprintf("%d-%s", n, strings.Repeat("<", 200)) }
+	l.maxBytes = 16 << 10
+	// A replaced request is no longer consumable, so it must not hold room.
+	replaced := heldReleaseRequest(id(0), 1)
+	admitHeldRelease(t, l, replaced)
+	var admitted []heldContentRequest
+	for n := 1; ; n++ {
+		if n > 100 {
+			t.Fatal("byte bound never refused admission")
+		}
+		r := heldReleaseRequest(id(n), uint64(n+1))
+		if n > 1 {
+			r.Path = fmt.Sprintf("notes/file-%d", n)
+			r.Revision = 1
+		}
+		if _, err := l.admit(ctx, r); err != nil {
+			break
+		}
+		admitted = append(admitted, r)
+	}
+	if len(admitted) < 3 {
+		t.Fatalf("only %d requests admitted", len(admitted))
+	}
+	for _, r := range admitted {
+		if result, err := l.consume(ctx, r, heldReleaseObservation(r)); err != nil || result != heldContentFresh {
+			t.Fatalf("admitted %q not consumable once the bound was reached: %s %v", r.ID[:2], result, err)
+		}
+		if result, err := l.consume(ctx, r, heldReleaseObservation(r)); err != nil || result != heldContentReplay {
+			t.Fatalf("replay = %s %v", result, err)
+		}
+	}
+	if result, err := l.consume(ctx, replaced, heldReleaseObservation(replaced)); err == nil || result == heldContentFresh {
+		t.Fatal("replaced request consumed", result, err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, heldReleaseHistoryName)); err != nil || st.Size() > int64(l.maxBytes) {
+		t.Fatal("history exceeded its byte bound", st, err)
 	}
 }
 

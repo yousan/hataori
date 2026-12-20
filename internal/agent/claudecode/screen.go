@@ -16,7 +16,8 @@ import (
 )
 
 // The codec reads the screen from Open until the first input is reported,
-// for two things no hook tells.
+// for two things no hook tells, and again for each later input of a
+// session it opened, for the second.
 //
 // The folder-trust dialog (design, section 3.5): the first start in a
 // repository shows it, and no hook runs until it is answered. The codec
@@ -26,6 +27,11 @@ import (
 // text, and confirms once the cursor is on it. Any other screen gets no
 // key, and the start fails on its timeout.
 //
+// The MCP server dialog (#2254): when trusting the folder loads .mcp.json,
+// 2.1.341 asks next which of its servers to use. Whether hataori answers it,
+// and how, is not decided (#852): the codec knows it only by its text as
+// captured, sends no key, and the start fails at once, naming it.
+//
 // When the folder holds files that trusting it loads, such as a project
 // settings file, the dialog names them on one more line (2.1.328, #423),
 // and 2.1.329 draws a warning above it when they declare hooks (#592).
@@ -33,6 +39,11 @@ import (
 // launch ignores those files. An ordinary session gets it answered only
 // when Spec.TrustFiles lists every file it names; otherwise no key is
 // sent, and the start fails at once as blocked at start, naming them.
+// Hooks declared in .claude/skills or .claude/agents (2.1.341, #2284)
+// require exact trust entries for every named directory and settings file,
+// including for confined sessions or launches omitting project settings.
+// The warning 2.1.347 adds of skills, agents, plugins, MCP servers and memory
+// (capabilities, #2535) is read but changes no answer.
 //
 // The first input (#178): SessionStart is reported before the CLI reads its
 // terminal as keys. Input written in between reaches the terminal's line
@@ -42,17 +53,59 @@ import (
 // paste on after the dialog, as its input box does; Enter follows on a
 // Tick after pasteSettle; and while the box still shows the text, Enter is
 // pressed again.
+//
+// A later input (#2051): the CLI holds a paste with an invisible character,
+// such as a bidi mark, in the box with a warning until a second Enter. Each
+// later input of a session the codec opened asks for the screen again
+// (resume), from where the terminal stands, and gets that Enter only from a
+// full redraw drawn after its Enter. A session the runner cannot give its
+// terminal from then on (on another machine), one taken in, and one whose
+// codec was rebuilt after a restart get no screen: such an input waits in
+// the box until its timeout, and the input after it is refused rather than
+// appended to it.
 
 // trustHeader is the start of the dialog's text, with the workspace's path in
 // place of %s, its lines joined by single spaces. Warnings and the line
-// naming files, if any, come between it and trustGuide, the last line above
-// the choices.
+// naming files, if any, come between it and the guide (one of trustGuides),
+// the last line above the choices.
 const trustHeader = "Accessing workspace: %s Quick safety check: Is this a project you created or one you trust? " +
 	"(Like your own code, a well-known open source project, or work from your team). If not, " +
 	"take a moment to review what's in this folder first. " +
 	"Claude Code'll be able to read, edit, and execute files here."
 
 const trustGuide = "Security guide"
+
+// trustFilesRun is the sentence 2.1.347 put in front of the guide.
+const trustFilesRun = "Files here can run code and change settings without asking."
+
+// trustGuides are the guide as the CLI writes it: alone up to 2.1.346, since
+// 2.1.347 behind a sentence on the same line (#2535, testdata/2.1.347/
+// trust_*), and since 2.1.348 on a line of its own below that sentence, with
+// its link written out (#2597, testdata/2.1.348/trust_*). With a hook
+// warning above it, the guide and its link stand without the sentence
+// (testdata/2.1.348/trust_home_settings). The longer ones come first, so
+// that cutting one off leaves no part of the sentence behind.
+var trustGuides = []string{
+	trustFilesRun + " " + trustGuide + ": https://code.claude.com/docs/en/security",
+	trustGuide + ": https://code.claude.com/docs/en/security",
+	trustFilesRun + " " + trustGuide,
+	trustGuide,
+}
+
+// cutGuide cuts the guide off the end of the dialog's last passage above the
+// choices: before is what stands in front of it, "" when the passage is the
+// guide alone. ok is false when the passage does not end with the guide.
+func cutGuide(text string) (before string, ok bool) {
+	for _, g := range trustGuides {
+		if text == g {
+			return "", true
+		}
+		if before, ok = strings.CutSuffix(text, " "+g); ok {
+			return before, true
+		}
+	}
+	return "", false
+}
 
 // The line of the dialog that names the files trusting the folder loads,
 // as 2.1.328 writes it: "Trusting this folder loads .claude/settings.json.",
@@ -119,6 +172,93 @@ const (
 	permissionsEnd = "These will apply without asking. Only proceed if you trust this configuration."
 )
 
+// The warning 2.1.347 draws in bold right below the hooks warning, or where
+// that would be, naming what else trusting the folder turns on (#2535,
+// testdata/2.1.347/trust_adds_*, trust_dir_hooks_*): one or more of
+// capabilities, in this order, as a list "a", "a and b" or "a, b, ..., and
+// e". The first two come from .claude/skills, .claude/commands and
+// .claude/agents, which the dialog of 2.1.346 did not mention and the codec
+// answered all the same; the others come from a settings file that the line
+// naming the files names, and that Spec.TrustFiles decides on as before. So
+// the warning changes no answer: it is only read, and any other text there is
+// a dialog the codec does not know.
+const capabilitiesPrefix = "⚠ This folder "
+
+var capabilities = []string{
+	"adds skills or plugins",
+	"adds agents",
+	"configures plugins",
+	"pre-approves MCP servers",
+	"changes where memory is saved",
+}
+
+// settingsCapabilities are the capabilities that come from a settings file,
+// not from a directory: a dialog that warns of one must name a settings file
+// in its line about the files it loads, or the codec does not know it.
+var settingsCapabilities = []string{
+	"configures plugins",
+	"pre-approves MCP servers",
+	"changes where memory is saved",
+}
+
+// capabilityItems reads text as that warning and returns the capabilities it
+// lists, or nil when text is not that warning.
+func capabilityItems(text string) []string {
+	list, ok := strings.CutPrefix(text, capabilitiesPrefix)
+	if !ok {
+		return nil
+	}
+	items := strings.Split(list, ", ")
+	if n := len(items); n == 1 {
+		items = strings.Split(list, " and ")
+		if len(items) > 2 {
+			return nil
+		}
+	} else if last, ok := strings.CutPrefix(items[n-1], "and "); n < 3 || !ok {
+		return nil
+	} else {
+		items[n-1] = last
+	}
+	next := 0 // the index in capabilities the next item may have at the least
+	for _, item := range items {
+		i := slices.Index(capabilities, item)
+		if i < next {
+			return nil // unknown, repeated or out of order
+		}
+		next = i + 1
+	}
+	return items
+}
+
+// cutCapabilities cuts the capabilities warning off the end of a passage in
+// bold, which holds the hooks warning before it, if any: rest is what stands
+// in front of it, and items are the capabilities the warning lists.
+func cutCapabilities(text string) (rest string, items []string) {
+	if items = capabilityItems(text); items != nil {
+		return "", items
+	}
+	if i := strings.LastIndex(text, " ⚠ "); i >= 0 {
+		if items = capabilityItems(text[i+1:]); items != nil {
+			return text[:i], items
+		}
+	}
+	return text, nil
+}
+
+// backedBySettings reports whether every capability in items that comes from
+// a settings file has one named in files, the files the dialog loads: the
+// warning alone never decides, Spec.TrustFiles decides on the file.
+func backedBySettings(items, files []string) bool {
+	for _, item := range items {
+		if slices.Contains(settingsCapabilities, item) && !slices.ContainsFunc(files, func(f string) bool {
+			return slices.Contains(settingsFiles, f)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 var (
 	permissionsWarning = regexp.MustCompile(`^⚠ This folder pre-approves (?:1 tool permission|[0-9]+ tool permissions) in ([^:]+):$`)
 	dirsWarning        = regexp.MustCompile(`^⚠ This folder adds (?:1 directory|[0-9]+ directories) to the workspace in ([^:]+):$`)
@@ -139,11 +279,18 @@ var fullscreenNotices = []string{
 }
 
 const (
-	trustYes    = "Yes, I trust this folder"
-	trustNo     = "No, exit"
-	trustFooter = "Enter to confirm · Esc to cancel"
-	cursorMark  = "❯"
+	trustYes   = "Yes, I trust this folder"
+	trustNo    = "No, exit"
+	cursorMark = "❯"
 )
+
+// trustFooters are the dialog's last line as the CLI is known to write it:
+// up to 2.1.340 (testdata/2.1.322/trust and later), and in lower case since
+// 2.1.341 (#2177, testdata/2.1.341/trust). Only these are read.
+var trustFooters = []string{
+	"Enter to confirm · Esc to cancel",
+	"enter to confirm · esc to cancel",
+}
 
 // The keys the codec sends: one move toward the line that says yes at a
 // time, then Enter once the cursor is on it.
@@ -180,6 +327,12 @@ const (
 // choices, and the files the dialog says trusting the folder loads, if it
 // names any. ok is false when the screen is anything else.
 func trustDialog(screen []screenLine, dir string) (cursor, yes int, files []string, ok bool) {
+	return readTrustDialog(screen, dir, dialogFiles)
+}
+
+// readTrustDialog validates the whole dialog before reading its declarations.
+// Each declaration reader must validate every passage before allowing a key.
+func readTrustDialog(screen []screenLine, dir string, declarations func([]screenLine, string) ([]string, bool)) (cursor, yes int, files []string, ok bool) {
 	raw, ok := belowNotice(trimBlank(screen))
 	if !ok {
 		return 0, 0, nil, false
@@ -187,12 +340,12 @@ func trustDialog(screen []screenLine, dir string) (cursor, yes int, files []stri
 	lines := trimLines(lineTexts(raw)) // the same lines: raw has no blank ones at its ends
 	footer := -1
 	for i, l := range lines {
-		if l == trustFooter {
+		if slices.Contains(trustFooters, l) {
 			footer = i
 		}
 	}
-	if footer < 0 || footer != len(lines)-1 {
-		return 0, 0, nil, false // the footer is the dialog's last line
+	if footer < 0 || !folderBelow(lines[footer+1:], dir) {
+		return 0, 0, nil, false // the footer is the dialog's last line, but for folderPrefix
 	}
 	// The choices: the lines just above the blank line above the footer.
 	end := footer - 1
@@ -236,12 +389,31 @@ func trustDialog(screen []screenLine, dir string) (cursor, yes int, files []stri
 	if len(top) > 0 && isRule(lines[0]) {
 		top = top[1:]
 	}
-	files, ok = dialogFiles(top, dir)
+	files, ok = declarations(top, dir)
 	if !ok {
 		return 0, 0, nil, false
 	}
 	return cursor, yes, files, true
 }
+
+// folderPrefix starts the line 2.1.347 draws below the footer of a dialog
+// taller than the terminal, whose header has scrolled out of sight: "Folder:
+// " and the workspace's path, in bold (#2535, testdata/2.1.347/
+// trust_warnings_all_*).
+const folderPrefix = "Folder:"
+
+// folderBelow reports whether the lines below the footer are none, or that
+// line for the workspace dir. The path may be wrapped, so it is compared
+// without spaces, as in the header.
+func folderBelow(lines []string, dir string) bool {
+	if len(lines) == 0 {
+		return true
+	}
+	return dir != "" && withoutSpaces(strings.Join(lines, " ")) == folderPrefix+withoutSpaces(dir)
+}
+
+// withoutSpaces is s without its white space.
+func withoutSpaces(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // isRule reports whether a line is a rule, as the dialog draws one at its
 // top.
@@ -263,30 +435,24 @@ func belowNotice(lines []screenLine) (below []screenLine, ok bool) {
 // choices, and returns the files its line about them names, if any. ok is
 // false when they are not the dialog for the workspace dir.
 func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
-	about := 0
-	for i := range lines {
-		if headerMatches(joined(lineTexts(lines[:i+1])), dir) {
-			about = i + 1
-			break
-		}
-	}
-	if about == 0 {
-		return nil, false
-	}
-	passages, ok := passagesOf(lines[about:])
+	passages, ok := dialogPassages(lines, dir)
 	if !ok {
 		return nil, false
 	}
-	declared, passages, ok := warnings(passages)
+	return filesFromPassages(passages)
+}
+
+func filesFromPassages(passages []passage) (files []string, ok bool) {
+	declared, items, passages, ok := warnings(passages)
 	if !ok || len(passages) != 1 {
 		return nil, false
 	}
-	if passages[0].text == trustGuide {
-		return nil, len(declared) == 0
-	}
-	line, ok := strings.CutSuffix(passages[0].text, " "+trustGuide)
+	line, ok := cutGuide(passages[0].text)
 	if !ok {
 		return nil, false
+	}
+	if line == "" {
+		return nil, len(declared) == 0 && backedBySettings(items, nil)
 	}
 	files = loadedFiles(line)
 	for _, f := range declared {
@@ -294,13 +460,86 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 			return nil, false // a warning about a file the dialog does not load
 		}
 	}
+	if !backedBySettings(items, files) {
+		return nil, false // a warning about settings the dialog does not load
+	}
 	return files, files != nil
+}
+
+// dialogPassages validates the workspace header and reads the passages below it.
+func dialogPassages(lines []screenLine, dir string) ([]passage, bool) {
+	return dialogPassagesWithHeader(lines, dir, trustHeader)
+}
+
+func dialogPassagesWithHeader(lines []screenLine, dir, header string) ([]passage, bool) {
+	about := 0
+	for i := range lines {
+		if headerMatchesTemplate(joined(lineTexts(lines[:i+1])), dir, header) {
+			about = i + 1
+			break
+		}
+	}
+	if about == 0 {
+		return nil, false
+	}
+	return passagesOf(lines[about:])
+}
+
+// directoryHookFiles reads one known directory, alone or with settings.json:
+// skills/agents in 2.1.341 and 2.1.347, and commands in 2.1.348. The latter
+// versions may draw the capabilities warning below the hooks warning.
+// Other declarations or surrounding text retain the unknown-screen behavior.
+func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
+	passages, ok := dialogPassages(lines, dir)
+	if !ok {
+		return nil, false
+	}
+	return directoryHookDeclarations(passages)
+}
+
+func directoryHookDeclarations(passages []passage) ([]string, bool) {
+	if len(passages) != 2 || !passages[0].bold || passages[1].bold {
+		return nil, false
+	}
+	hooks, items := cutCapabilities(passages[0].text)
+	line, ok := cutGuide(passages[1].text)
+	if !ok {
+		return nil, false
+	}
+	for _, directory := range []string{".claude/skills", ".claude/agents", ".claude/commands"} {
+		if hooks == hooksWarning+directory && line == "" && backedBySettings(items, nil) {
+			return []string{directory}, true
+		}
+		const settings = ".claude/settings.json"
+		if hooks == hooksWarning+settings+" and "+directory && line == loadsPrefix+settings+" (runs commands)." {
+			return []string{settings, directory}, true
+		}
+	}
+	return nil, false
+}
+
+// homeDialogFiles recognizes the captured home-folder sentence only within a
+// complete known folder-trust dialog. It is used exclusively for refusal.
+func homeDialogFiles(lines []screenLine, dir string) ([]string, bool) {
+	const homeSentence = "This is your home folder, so Yes lasts for this session only."
+	passages, ok := dialogPassagesWithHeader(lines, dir, trustHeader+" "+homeSentence)
+	if !ok {
+		return nil, false
+	}
+	if files, ok := filesFromPassages(passages); ok {
+		return files, true
+	}
+	return directoryHookDeclarations(passages)
 }
 
 // headerMatches reports whether text is the dialog's header for the
 // workspace dir. The path may be wrapped, so it is compared without spaces.
 func headerMatches(text, dir string) bool {
-	parts := strings.Split(trustHeader, "%s")
+	return headerMatchesTemplate(text, dir, trustHeader)
+}
+
+func headerMatchesTemplate(text, dir, header string) bool {
+	parts := strings.Split(header, "%s")
 	if len(parts) != 2 || dir == "" {
 		return false
 	}
@@ -309,8 +548,7 @@ func headerMatches(text, dir string) bool {
 		return false
 	}
 	path, ok = strings.CutSuffix(path, parts[1])
-	nospace := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	return ok && nospace(path) == nospace(dir)
+	return ok && withoutSpaces(path) == withoutSpaces(dir)
 }
 
 // A passage is what stands between two changes of weight below the dialog's
@@ -338,10 +576,11 @@ func passagesOf(lines []screenLine) (passages []passage, ok bool) {
 }
 
 // warnings reads the warnings the passages below the dialog's header start
-// with, in the CLI's order: the files they name, and the passages below them.
+// with, in the CLI's order: the files they name, the capabilities the
+// capabilities warning lists, and the passages below them.
 // A rule or a directory that holds a warning sign is not read: the dialog
 // quoted to a person is not in bold, and would not tell it from a warning.
-func warnings(passages []passage) (declared []string, below []passage, ok bool) {
+func warnings(passages []passage) (declared, items []string, below []passage, ok bool) {
 	ended := false // permissionsEnd was read
 	for _, w := range []*regexp.Regexp{permissionsWarning, dirsWarning} {
 		if ended || len(passages) < 2 || !passages[0].bold {
@@ -354,7 +593,7 @@ func warnings(passages []passage) (declared []string, below []passage, ok bool) 
 		files := fileList(warningList, m[1])
 		list, rest, found := strings.Cut(passages[1].text, permissionsEnd)
 		if files == nil || strings.TrimSpace(list) == "" || strings.Contains(list, "⚠") {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		declared, passages, ended = append(declared, files...), passages[2:], found
 		if rest = strings.TrimSpace(rest); rest != "" {
@@ -362,17 +601,25 @@ func warnings(passages []passage) (declared []string, below []passage, ok bool) 
 		}
 	}
 	if ended != (len(declared) > 0) {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if len(passages) > 0 && passages[0].bold {
-		list, found := strings.CutPrefix(passages[0].text, hooksWarning)
-		files := fileList(warningList, list)
-		if !found || files == nil {
-			return nil, nil, false
+		// The hooks warning, the capabilities warning or both: their lines
+		// are all in bold, so they make one passage.
+		var hooks string
+		if hooks, items = cutCapabilities(passages[0].text); hooks != "" {
+			list, found := strings.CutPrefix(hooks, hooksWarning)
+			files := fileList(warningList, list)
+			if !found || files == nil || slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(settingsFiles, f) }) {
+				// Directory hooks must go through their own complete-dialog
+				// parser and exact-trust policy, never the file-only bypasses.
+				return nil, nil, nil, false
+			}
+			declared = append(declared, files...)
 		}
-		declared, passages = append(declared, files...), passages[1:]
+		passages = passages[1:]
 	}
-	return declared, passages, true
+	return declared, items, passages, true
 }
 
 // joined joins the words of lines by single spaces.
@@ -812,6 +1059,8 @@ func renderScreen(b []byte) (screen []screenLine, ok bool) {
 		case c == '\t':
 			at.col = (at.col/8 + 1) * 8
 			i++
+		case c == 0x0f:
+			i++ // SI selects G0, which is ASCII: other character sets are refused above
 		case c == 0x07:
 			i++ // the bell
 		case c < 0x20 || c == 0x7f:
@@ -885,7 +1134,15 @@ type screenState struct {
 	mark    int       // how much of seen came before the dialog was confirmed
 	held    time.Time // the first tick that held the first input back
 	anyway  bool      // pasteWait passed: the first input goes without the screen's word
+	resumed bool      // watched again for a later input (resume): seen starts mid-stream
+	fence   int       // how much of seen came before the last Enter
+	looked  bool      // the screen as it stands was read for the MCP server dialog
+	over    bool      // the codec stopped reading the screen of this start: unreadable, or the start failed
 }
+
+// fullClear erases the whole screen. The CLI sends it, then the cursor
+// home and the whole screen, when it redraws everything.
+var fullClear = []byte("\x1b[2J")
 
 // screen keeps more of the terminal's output, and writes the first input
 // if the screen now shows the CLI takes it. Keys for the dialog are sent by
@@ -903,9 +1160,28 @@ func (c *codec) screen(b []byte) Actions {
 	return c.flush()
 }
 
-// endWatch ends the watch of the screen once the first input is reported
-// or has failed, or the session ended; with force, now. Input held for the
-// screen is written then.
+// resume watches the screen again for a later input (#2051), so that the
+// invisible-character warning gets its confirming Enter after the first
+// watch has ended. Only a codec that Open let watch asks: a codec rebuilt
+// after a restart or taken in has no terminal output to read, and a runner
+// that cannot give it from now on (a session on another machine) ignores
+// the request: no Enter is pressed again then, as before. The output comes
+// from where the runner stands, not from the start, so stillInBox reads it
+// only from a full redraw (fence). The CLI is past its start: no dialog and
+// no wait for paste are looked for.
+func (c *codec) resume() Actions {
+	if c.watch || !c.opened || c.closed {
+		return Actions{}
+	}
+	// The codec cannot tell whether the runner honours the request: when it
+	// does not, c.watch stays set, no output comes, and stillInBox stays false.
+	c.watch, c.scr = true, screenState{resumed: true, done: true, anyway: true}
+	return Actions{WatchScreen: true}
+}
+
+// endWatch ends the watch of the screen once the input it was for is
+// reported or has failed, or the session ended; with force, now. Input held
+// for the screen is written then.
 func (c *codec) endWatch(force bool) Actions {
 	if !c.watch || !(force || c.closed || (c.wrote && c.sent == nil)) {
 		return Actions{}
@@ -948,14 +1224,24 @@ func (c *codec) holdPaste(now time.Time) Actions {
 // stillInBox reports whether Enter should be pressed again for the input
 // just sent: the screen is watched, has not changed for screenSettle, Enter
 // was pressed at least againWait ago and fewer than maxAgain times again,
-// and the input box still holds the text.
+// and the input box still holds the text. A resumed watch reads the screen
+// only from a full redraw that came after the last Enter: what came before
+// it was drawn over a screen the codec never saw.
 func (c *codec) stillInBox(now time.Time) bool {
 	s := &c.scr
 	if !c.watch || c.sent.again >= maxAgain || now.Sub(c.sent.entered) < againWait ||
 		s.changed || s.still.IsZero() || now.Sub(s.still) < screenSettle {
 		return false
 	}
-	screen, ok := renderScreen(s.seen)
+	seen := s.seen
+	if s.resumed {
+		i := bytes.LastIndex(seen, fullClear)
+		if i < s.fence {
+			return false
+		}
+		seen = seen[i:]
+	}
+	screen, ok := renderScreen(seen)
 	// The invisible-character warning displays the cleaned paste before
 	// its confirming Enter; the original paste remains unchanged.
 	return ok && (boxHolds(lineTexts(screen), c.sent.typed) || boxHolds(lineTexts(screen), shown(c.sent.typed)))
@@ -995,17 +1281,19 @@ func boxHolds(screen []string, text string) bool {
 // tickScreen notes when the screen last changed, and returns the key the
 // trust dialog needs now, if the screen shows it and has not changed for
 // screenSettle. A move is sent only once the screen shows where the last
-// one took the cursor.
+// one took the cursor. Until the CLI starts, also after the trust dialog
+// was confirmed, a settled screen that shows the MCP server dialog ends the
+// start.
 func (c *codec) tickScreen(now time.Time) Actions {
 	s := &c.scr
 	if !c.watch || len(s.seen) == 0 {
 		return Actions{}
 	}
 	if s.changed {
-		s.changed, s.quiet, s.still = false, now, now
+		s.changed, s.quiet, s.still, s.looked = false, now, now, false
 		return Actions{}
 	}
-	if c.started || s.done {
+	if c.started || s.over || (s.done && s.looked) {
 		return Actions{}
 	}
 	if s.quiet.IsZero() || now.Sub(s.quiet) < screenSettle {
@@ -1013,18 +1301,54 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	}
 	screen, ok := renderScreen(s.seen)
 	if !ok {
-		s.done = true // a screen it cannot read: no key, ever
+		s.done, s.over = true, true // a screen it cannot read: no key, ever
 		return Actions{}
 	}
-	cursor, yes, files, ok := trustDialog(screen, c.spec.Dir)
-	if !ok || (s.moved > 0 && cursor == s.from) {
+	s.looked = true
+	if mcpServerDialog(screen) {
+		// Not answered (#852): the start fails now, naming the dialog.
+		s.done, s.over = true, true
+		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+			Text: mcpBlockedText(lineTexts(screen), c.cliVersion.Load())})
+	}
+	if s.done {
 		return Actions{}
 	}
-	if refused := c.untrusted(files); len(refused) > 0 {
-		// Not answered: the start fails now, naming what the dialog loads.
-		s.done = true
-		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
-			Text: blockedText(lineTexts(screen))})
+	if _, _, declared, homeDialog := readTrustDialog(screen, c.spec.Dir, homeDialogFiles); homeDialog {
+		s.done, s.over = true, true
+		_, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true, HomeDialog: true}, c.spec.TrustFiles)
+		reason := "hataori did not answer Claude Code's home-folder trust dialog: the home folder is never trusted automatically."
+		if len(untrusted) > 0 {
+			reason += " Untrusted hooks or settings: " + strings.Join(untrusted, ", ") + "."
+		}
+		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+			Text: blockedDialogText(reason, lineTexts(screen), c.cliVersion.Load())})
+	}
+	cursor, yes, declared, directoryDialog := readTrustDialog(screen, c.spec.Dir, directoryHookFiles)
+	if directoryDialog {
+		eligible, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true}, c.spec.TrustFiles)
+		if !eligible {
+			s.done, s.over = true, true
+			return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+				Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog because hooks declared in "+
+					strings.Join(untrusted, ", ")+" can run commands without asking. List each untrusted directory or settings file exactly in trust_files to allow it.",
+					lineTexts(screen), c.cliVersion.Load())})
+		}
+	} else {
+		var files []string
+		cursor, yes, files, ok = trustDialog(screen, c.spec.Dir)
+		if !ok {
+			return Actions{}
+		}
+		if refused := c.untrusted(files); len(refused) > 0 {
+			// Not answered: the start fails now, naming what the dialog loads.
+			s.done, s.over = true, true
+			return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
+				Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
+		}
+	}
+	if s.moved > 0 && cursor == s.from {
+		return Actions{}
 	}
 	// A key that was not handed over is pressed on a later Tick.
 	quiet, moved, from, mark := s.quiet, s.moved, s.from, s.mark
@@ -1054,17 +1378,25 @@ func (c *codec) tickScreen(now time.Time) Actions {
 // dialog (#589): why hataori stopped, in plain words, and the dialog as the
 // CLI drew it, from its warning on, one quoted line each. What to do next
 // is the front end's to say: it knows its choices (the state event's
-// trust names the files, #590).
-func blockedText(screen []string) string {
+// trust names the files, #590). Then the CLI's version, when it was read.
+func blockedText(screen []string, version string) string {
+	return blockedDialogText("hataori did not answer Claude Code's folder-trust dialog for you, because the dialog names files of the repository: "+
+		"trusting the folder lets the repository's own settings run commands without asking. "+
+		"hataori stops for any such file, whatever it holds; it has not judged this repository dangerous.", screen, version)
+}
+
+// blockedDialogText quotes the trust dialog after the specific refusal reason.
+func blockedDialogText(reason string, screen []string, version string) string {
 	var b strings.Builder
-	b.WriteString("hataori did not answer Claude Code's folder-trust dialog for you, because the dialog names files of the repository: " +
-		"trusting the folder lets the repository's own settings run commands without asking. " +
-		"hataori stops for any such file, whatever it holds; it has not judged this repository dangerous.")
+	b.WriteString(reason)
 	if lines := dialogBody(screen); len(lines) > 0 {
 		b.WriteString("\nClaude Code showed:")
 		for _, l := range lines {
 			b.WriteString("\n> " + l)
 		}
+	}
+	if version != "" {
+		b.WriteString("\nClaude Code version: " + version)
 	}
 	return b.String()
 }
@@ -1072,9 +1404,10 @@ func blockedText(screen []string) string {
 // dialogBody is the trust dialog's text from its warning on, as the screen
 // shows it, without the blank lines: "Claude Code'll be able to read,
 // edit, and execute files here.", the lines naming the files, the guide's
-// link and the choices. The warning is found by the start of its first
-// line, so a sentence the terminal wrapped is kept whole; without it, the
-// text from the line naming the files on.
+// link and the choices, up to the footer: the workspace's path that 2.1.347
+// may draw below it is left out, as the header is. The warning is found by
+// the start of its first line, so a sentence the terminal wrapped is kept
+// whole; without it, the text from the line naming the files on.
 func dialogBody(screen []string) []string {
 	lines := trimLines(screen)
 	from := -1
@@ -1101,7 +1434,73 @@ func dialogBody(screen []string) []string {
 			out = append(out, l)
 		}
 	}
+	for i := len(out) - 1; i >= 0; i-- {
+		if slices.Contains(trustFooters, out[i]) {
+			return out[:i+1]
+		}
+	}
 	return out
+}
+
+// The MCP server dialog as 2.1.341 draws it (testdata/2.1.341/trust_mcp_one,
+// trust_mcp_three): below a top rule, a header for one server, which names
+// it, or for several; a passage about what servers may do; the choices; and
+// a footer. With one server the choices are to use it, to use it and all
+// future ones, or to go on without it; with several, a checked list of them.
+var (
+	mcpHeaderOne  = regexp.MustCompile(`^New MCP server found in this project: \S.*$`)
+	mcpHeaderMany = regexp.MustCompile(`^[0-9]+ new MCP servers found in this project$`)
+)
+
+const mcpWarning = "MCP servers may execute code or access system resources. All tool calls require approval."
+
+// mcpFooters are the dialog's last line, for one server and for several.
+var mcpFooters = []string{
+	"enter to confirm · esc to reject",
+	"space to select · esc to reject all",
+}
+
+// mcpServerDialog reports whether the screen shows the MCP server dialog:
+// its top rule, then its header, its warning and, last, its footer.
+func mcpServerDialog(screen []screenLine) bool {
+	raw, ok := belowNotice(trimBlank(screen))
+	if !ok {
+		return false
+	}
+	lines := trimLines(lineTexts(raw))
+	if len(lines) < 4 || !isRule(lines[0]) || !slices.Contains(mcpFooters, lines[len(lines)-1]) {
+		return false
+	}
+	if !mcpHeaderOne.MatchString(lines[1]) && !mcpHeaderMany.MatchString(lines[1]) {
+		return false
+	}
+	return strings.Contains(joined(lines[2:len(lines)-1]), mcpWarning)
+}
+
+// mcpBlockedText is what a person reads of a start blocked at the MCP
+// server dialog: why hataori stopped, the dialog as the CLI drew it, one
+// quoted line each, and the CLI's version, when it was read.
+func mcpBlockedText(screen []string, version string) string {
+	var b strings.Builder
+	b.WriteString("hataori stopped at Claude Code's MCP server dialog and did not answer it: " +
+		"trusting the folder loaded .mcp.json, and Claude Code asks which of the MCP servers it declares to use. " +
+		"hataori does not answer this dialog yet, so the session did not start.")
+	var lines []string
+	for _, l := range trimLines(screen) {
+		if l != "" && !isRule(l) {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > 0 {
+		b.WriteString("\nClaude Code showed:")
+		for _, l := range lines {
+			b.WriteString("\n> " + l)
+		}
+	}
+	if version != "" {
+		b.WriteString("\nClaude Code version: " + version)
+	}
+	return b.String()
 }
 
 // settingsFiles are the files --setting-sources user leaves out: a launch

@@ -19,10 +19,16 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.10**. Both hellos carry it.
+The protocol version is `major.minor`, now **5.1**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
+
+**5.1:** `Scopes` may report `unlisted: true` for a stored scope absent
+from configuration. It remains visible to its authorized callers; the dashboard
+labels it as not listed. Omission means the configured policy applies. The field
+does not grant start permission; ordinary starts there require the host command
+line. Callers never set this flag or the daemon's internal start permission.
 
 **A 3.x client and a 4.0 daemon.** 4.0 changes `Limits` from complete-report replacement to per-window merging. Omitted windows retain their value and age. `AgentLimits.at` is the oldest retained observation, and `every` is the shortest retained refresh interval. These meanings differ from 3.x, so the two refuse each other even though the JSON fields have the same shape. See `Limits`, `AgentLimits` and [the observation contract](design/limit-observations.md).
 
@@ -46,7 +52,7 @@ So a reader must ignore what it does not know: a field it does not know, an even
 
 Events are stored, and a reader reads them from a position, possibly long after they were written. Their schema is part of this version: an event kind or a field changes under the same rules.
 
-**Golden files.** `internal/wire/testdata/protocol/<version>/` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. `internal/wire/testdata/protocol/SUMS` holds the checksum of each version's directory. A test fails when an encoding differs from its golden file, and when a version's golden files differ from the checksum recorded for that version. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's directory and its line in `SUMS`. The directories of earlier versions stay as they are.
+**Golden files.** `internal/wire/testdata/protocol/<version>.jsonl` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. Each JSON Lines record has `name` (the original message filename) and `data` (a string preserving its exact bytes, including the trailing newline). `internal/wire/testdata/protocol/SUMS` holds each version's checksum over its sorted message names, byte lengths and bytes, unchanged from the former directory format. A test fails when an encoding differs from its golden message, when a recorded version's messages differ from its checksum, or when an archive is missing or unrecorded. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's archive and its line in `SUMS`. The archives of earlier versions stay as they are. The storage budget grows with the number of recorded versions: at most one archive per version plus `SUMS`, with 64 KiB per version and the space for `SUMS` and the directory, measured in 4 KiB blocks. This checks that messages remain packed into archives without imposing a ceiling on protocol versions. The original goal of at most 100 files and under 3 MiB applies to the fixture set compacted in #2612, not to all future versions; no rollover or rewriting of frozen archives is required.
 
 **Text is optional.** Every field that holds text written by a person or an agent (prompts, answers, questions, terminal output) is optional, so it can be left out for a reader that may not read it.
 
@@ -185,7 +191,7 @@ Result: [`ChatLayout`]
 
 Starts a thread in a scope. The same `key` starts nothing twice and returns the thread the first call started.
 
-Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
+Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, including whether the scope permits local when worker placement is unavailable, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
 
 Since 3.18, when plugins handle the input hook points in the scope, the daemon runs them in the call, before it accepts the input (design, section 7.3): `before_agent_run`, then `before_prompt_build`. One that stops the input makes the call `stopped`: no thread, no chat thread and no workspace is made, and nothing is recorded; the daemon logs the stop, without the text or the reason. The text `before_prompt_build` adds reaches the agent around the input, on lines of their own; the `input` event has the input as given in `text`, and the added text in `before` and `after`. A key accepted before runs no hook again.
 
@@ -386,7 +392,7 @@ Result: `LinkRef`
 
 ### Operation `Close`
 
-Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, as the idle period does not put one to sleep (a turn ended by a `Stop` does not hold it open, and one that failed or was interrupted otherwise only until the thread's session has had no event for an hour), and an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
+Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, for as long as they hold off the idle period's sleep ([design section 4.5](design/overview.md#45-sleep-wake-restart)): those of a turn that completed until the thread's session has had no event for six hours, after which the idle period puts the thread to sleep and `Close` closes it; those of a turn that failed, met a usage limit or was interrupted other than by a `Stop` only until the session has had no event for an hour, except that a turn that failed only because its input was not delivered or not taken holds as long as the newest turn before it that did not fail so, six hours after a turn that completed with background tasks; a turn ended by a `Stop` does not hold it open. So is an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -408,6 +414,24 @@ It writes a `state` event to `asleep` with reason `reopen`, then a `reopened` ev
 | `id` | integer | required | the thread's number |
 
 Result: `Reopened`
+
+### Operation `SwitchAgent`
+
+Since 4.17. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and, of a local workspace, its branch, its head commit and the branch's open pull request with its state, as the worker fallback finds them) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller. The head commit and pull request (#2932) change no encoding or protocol version.
+
+It is checked as `Start` is for `agent` on the thread's machine: a caller whose person may not start in the thread's scope, a connection whose calls are proposals (a supervisor's under the autonomy `propose`) and a caller whose starts the scope's subscription rules refuse are answered `forbidden`; a thread of another scope is `not_found`, and a disabled scope `disabled`. An unknown agent and an unknown effort are answered `error`. It is answered `refused` for the agent the thread runs on now, an agent the thread's machine does not offer, a thread that is not an ordinary worker's (a supervisor's own thread, a conversation, a look-up, any confined thread), a thread taken in from a window (`TakeIn`) and a thread with no workspace yet. A thread with a running turn, an open request, input no turn has reported, a deferred input on its way or a start that waits for a machine is answered `busy`. None of these changes anything. The same `key` switches once: a key accepted before switches nothing again and returns the session it started.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | integer | required | the thread's number |
+| `key` | string | required | makes the call safe to repeat |
+| `agent` | string | required | the registered name of the agent the next session runs on |
+| `model` | string | optional | the model; absent for the agent's configured one |
+| `effort` | string | optional | the effort; absent for the agent's configured one |
+
+Result: integer
+
+The new session's number. A daemon before 4.17 answers `not_supported`; the project's client does not send it to one.
 
 ### Operation `TakeIn`
 
@@ -811,7 +835,7 @@ Result: `ForgeAnswer`
 
 ### Operation `Remind`
 
-Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are the scope's, kept in the store: a daemon restart keeps them, and a new supervisor thread of the scope gets the open ones. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
+Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels only the reminders that wake its thread, so the own thread also those of a closed, failed or gone conversation (#2919): another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -1167,6 +1191,7 @@ One scope the caller may see; since 3.5.
 |---|---|---|---|
 | `key` | string | required | the scope's key |
 | `name` | string | optional | the config's name for it, else its channel's as the chat service shows it (`SetName`), which is text and absent for a caller that may not read text; absent when neither is known |
+| `unlisted` | boolean | optional | true for a stored scope absent from configuration; omitted for configured policies; policy origin, never a permission (since 5.1) |
 
 ### Type `TrustedFile`
 
@@ -1194,8 +1219,22 @@ One file the owner let through with `Trust`; since 3.28.
 
 ### Type `ThreadInfo`
 
+Since 5.0, `restricted: true` is the minimal view of a private confined
+conversation for a different session or a plugin. Only `id`, `kind` and `state`
+carry information about that thread. `scope`, `repo` and `started_by` are empty,
+`links` is an empty array, `created` and `updated` are zero times, and other
+metadata is absent or zero. These placeholders do not reveal the actual scope,
+starter, timestamps, title, chat name, location, agent or activity. Omission of
+`restricted` means the ordinary summary contract below applies. The thread's
+own session and authorized person-facing callers retain their permitted views.
+A restricted caller cannot read its details, events, terminal output or linked
+chat metadata, or publish another link to it. Unknown privacy is treated as
+private. Required metadata therefore has different meaning in this view;
+4.x peers must refuse 5.0 through the major-version check.
+
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `restricted` | boolean | optional | true for the minimal other-session/plugin view described above; does not grant access; since 5.0 |
 | `machine` | string | optional | the configured machine key, or absent for an older daemon; not an SSH address; since 3.44 |
 | `placement_pending` | boolean | optional | unplaced or waiting for admission on its fixed machine; since 3.46 |
 | `placement_reason` | string | optional | why placement waits; since 3.46 |
@@ -1222,6 +1261,20 @@ One file the owner let through with `Trust`; since 3.28.
 | `terminal` | string | optional | the terminal device the agent of its current session runs in, as its session host opened it, such as `/dev/pts/3` or `/dev/ttys003`; absent for a session on pipes, while the thread is asleep, closed, removed or failed, once the agent's command has exited, while its session host does not answer within a second, and for a session host started before 1.12 until the session's next start; not text; since 1.12 |
 | `confined` | boolean | optional | it was started confined, as a scope's supervisor thread is: its directory is the scope's, not a workspace with a repository, so `Workspace` has nothing to read there and fails; since 3.36 |
 | `kind` | string | optional | what it is to its scope, set at its start and never changed ([design section 5.1](design/overview.md#51-the-control-api)): `ordinary`; `supervisor`, a supervisor's own thread, which its wakes go to and of which a scope has one open at a time; `conversation`, one with the supervisor beside its own thread; or `lookup`, which answers one question for it and is never reopened. No operation sets it: `Start` always starts an `ordinary` thread. Always given since 3.38 |
+| `outside` | [`OutsideText`] | optional | sources permanently marking the current logical conversation; absent when unmarked; since 4.11 |
+| `last_outside` | [`OutsideText`] | optional | sources marking the last turn, retained when its wake conversation has ended; absent when unmarked; since 4.11 |
+| `title_outside` | [`OutsideText`] | optional | sources marking the conversation `title` came from: the thread's own, which took its first input; absent when unmarked; since 4.15 |
+| `last_text_outside` | [`OutsideText`] | optional | sources marking the turn that wrote `last`: of the session its `text` event names, the last turn started by the event's time, or, when there is none, every conversation of the thread; absent when unmarked, and with `last`; since 4.15 |
+| `last_turn` | `TurnCost` | optional | what the thread's last turn did, while it runs and after it ended; absent before its first turn; since 4.13 |
+
+### Type `OutsideText`
+
+Since 4.11. Provenance supplied by the daemon, never by a socket argument. A logical conversation is the thread's own, or a supervisor's own-thread wake identified by its key, independent of the agent's conversation ID. No operation clears a mark.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `kind` | string | required | the kind of outside source: for example message, file, lookup or turn |
+| `id` | string | required | the source's identifier, without its text |
 
 ### Type `ThreadDetail`
 
@@ -1229,6 +1282,7 @@ The fields of `ThreadInfo`, and:
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `restricted` | boolean | optional | inherited from ThreadInfo; since 5.0; callers with a restricted summary are refused detail reads, rather than given a restricted ThreadDetail |
 | `placement_pending` | boolean | optional | as in ThreadInfo; since 3.46 |
 | `placement_reason` | string | optional | as in ThreadInfo; since 3.46 |
 | `availability` | `MachineAvailability` | optional | as in ThreadInfo; since 3.46 |
@@ -1255,7 +1309,12 @@ The fields of `ThreadInfo`, and:
 | `terminal` | string | optional | as in `ThreadInfo` |
 | `confined` | boolean | optional | as in `ThreadInfo` |
 | `kind` | string | optional | as in `ThreadInfo` |
-| `requests` | [`Request`] | required | the open questions and approvals; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
+| `outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `title_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_text_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_turn` | `TurnCost` | optional | as in `ThreadInfo` |
+| `requests` | [`Request`] | required | the open questions and approvals; a question the agent asked without stopping its work stays listed while the thread runs or is idle, as one that stops it is while the thread waits, and `Send` and `Answer` answer it then, a `Send` to a running thread only with `busy` 1 or 2, which interrupts nothing; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
 | `recent` | string | required | the end of its last output, at most the bytes asked for: its `text` events in order, each a whole message of the agent, with a blank line (`\n\n`) between two of them, also between two turns; cut at the start of a character, and with no part of a blank line left at the cut. Before 3.12 the messages were joined with nothing between them, and the cut could fall inside a character |
 | `events` | [`Event`] | optional | its last events, as many as `events` asked for, newest last, each as `Events` delivers it; since 1.5 |
 | `cancelled` | [`CancelledPost`] | optional | its last posts that a plugin's `message_sending` handler cancelled, at most 20, newest last, from its `post_cancelled` events; absent for none. A summary, as `recent` is: a caller limited to some event kinds gets it whatever kinds it was granted; since 3.19 |
@@ -1313,6 +1372,18 @@ A context use, in tokens; since 1.8.
 | `used` | integer | required | tokens in the context |
 | `size` | integer | required | the context window |
 
+### Type `TurnCost`
+
+What one turn did: how many tools it called and the split of its tokens. The split is that of the `usage` report with the turn's highest total, so it adds up to the turn's total in `TokenCount.turn` when that turn is the last that reported usage. Since 4.13.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `tools` | integer | required | the turn's `tool_started` events, those of its subagents included |
+| `input` | integer | required | input tokens not read from a cache |
+| `cache_read` | integer | required | input tokens read from a cache |
+| `cache_write` | integer | required | input tokens written to a cache |
+| `output` | integer | required | output tokens |
+
 ### Type `TokenCount`
 
 Tokens counted from the `usage` events: input, output, cache reads and cache writes together; since 1.8.
@@ -1351,7 +1422,7 @@ Since 1.4.
 | `uncommitted` | integer | required | files modified, staged or untracked, each once; ignored files are not counted, and untracked files add no lines |
 | `unpushed` | integer | required | commits reachable from the checked-out commit or a local branch and from no remote-tracking ref |
 | `fetched` | time | optional | when the remote-tracking refs were last updated, by a fetch, a push or the clone; absent when the repository does not say |
-| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.9 |
+| `filters_disabled` | boolean | optional | a file the counts include, tracked or untracked, in the workspace or a submodule, is under a Git filter that its repository configures, and that filter was disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change. Every configured filter is disabled, but one that no such file uses does not set it; since 4.9 |
 
 ### Type `Reopened`
 
@@ -1824,6 +1895,27 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
+| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, a `pending` notice since 4.21, or a withdrawn or unaccepted queued input or answer since 4.23 |
+
+Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Since 4.23 the refusals of queued input that is withdrawn or no longer accepted (`initial input`, `pending input` and a queued `answer`) carry `reason_code` too, again with the same `reason` as before. Other refusals carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+
+- `unauthorized`: `current person, scope or operation no longer authorizes this action`
+- `not_open`: `the original request is no longer open`
+- `changed`: `the original session, run, turn or request changed`
+- `unsafe`: `the queued action could not safely target its original operation; it was not retried`
+- `answer_not_accepted` (since 4.23): `the original request no longer accepts this answer; no replacement request was answered`
+- `answer_withdrawn` (since 4.23): `authorization or scope changed; queued answer was withdrawn`
+- `pending_withdrawn` (since 4.23): `authorization or scope changed; queued delivery was withdrawn`
+- `initial_withdrawn` (since 4.23): `authorization or scope changed; initial delivery was withdrawn`
+
+Since 4.21 the once-per-thread/absence `pending` notice (`action: held`) carries
+`reason_code: machine_unavailable`, retaining these exact `reason` bytes:
+`The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.`
+Chat renders this code in the thread's scope language. An unknown nonempty
+pending code uses a bounded generic pending notice; an absent or empty code
+keeps the original opaque `reason`, including replay of historical events.
+English prose is never classified to infer a code. This optional code does not
+change acceptance, reconciliation, dispatch ordering or stop delivery.
 
 ### Event `placement`
 
@@ -1888,7 +1980,7 @@ Exactly one per turn.
 | `by` | string | required | who started it, as in `turn_started` |
 | `principal` | string | optional | as in `turn_started` |
 | `from` | string | optional | as in `turn_started`; since 1.6 |
-| `outcome` | string | required | `completion`, `blocked` (on a question) or `failure` |
+| `outcome` | string | required | `completion`, `blocked` (on an approval or a question that stops the agent's work) or `failure`. A `completion` (or a `failure`) may leave a non-blocking question open (see `request`): a reader finds the open ones in `ThreadDetail`'s `requests`, or as the `request` events of the current session with no later `answer` or `request_withdrawn` that names them |
 | `reason` | string | optional | for a failure: `limit`, `login`, `api_error`, `crashed`, `interrupted`, `not delivered`, `the window took no input`, ...; since 3.45, `unavailable` means the provider rejected access, distinct from quota exhaustion or an expired login |
 | `detail` | string | optional | the agent's explanation of a failed turn, when supplied; text, omitted for a reader that may not read it; since 3.45 |
 | `background` | integer | required | background tasks still running; a reader that wants "really finished" waits for 0. After a failure it is the last count the agent gave, with the starts and ends learned since, an estimate until a turn completes |
@@ -1945,7 +2037,27 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code`, the same reason as a stable code, listed below, since 4.18; text, omitted for a reader without text access; since 4.5 |
+
+Since 4.18 a skipped file in `files` carries `reason_code`, chosen where the file was skipped, and `reason` keeps the same words as before. A delivered file has no code. A file skipped before 4.18 has none either, also when the same message is resolved again later: its `reason` is not sorted into a code. A front end shows a skipped file's reason in its own language from a code it knows. It shows a generic reason for a non-empty code it does not know, and it never translates `reason`: for a file without a code, it shows `reason` unchanged. The codes have no parameters. The codes and their `reason`:
+
+- `attachmentreason.skip.confined`: `attachments for confined sessions are not enabled`
+- `attachmentreason.skip.remote`: `attachments for remote workers are not enabled`
+- `attachmentreason.skip.storage_unavailable`: `attachment storage is unavailable`
+- `attachmentreason.skip.identity_missing`: `attachment message identity is missing`
+- `attachmentreason.skip.copy_changed`: `the saved copy changed or is unavailable`
+- `attachmentreason.skip.copy_expired`: `copy expired at session storage limit`
+- `attachmentreason.skip.count_limit`: `too many files (limit 10)`
+- `attachmentreason.skip.cannot_fetch`: `the chat service cannot fetch attachments`
+- `attachmentreason.skip.not_fetched`: `not fetched`
+- `attachmentreason.skip.file_limit`: `file byte limit (8 MB)`
+- `attachmentreason.skip.message_limit`: `message byte limit (20 MB)`
+- `attachmentreason.skip.unsupported_type`: `unsupported file type`
+- `attachmentreason.skip.type_mismatch`: `file type does not match its name`
+- `attachmentreason.skip.storage_prepare`: `attachment storage cannot be measured or prepared`
+- `attachmentreason.skip.session_limit`: `session storage limit (100 MB), no safe copy to remove`
+- `attachmentreason.skip.create_failed`: `a new attachment file could not be created`
+- `attachmentreason.skip.save_failed`: `the attachment copy could not be saved`
 
 ### Event `input_failed`
 
@@ -1989,14 +2101,14 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `session` | integer | required | the session |
-| `turn` | integer | required | the turn the answer starts |
+| `turn` | integer | required | the turn the answer starts; an answer given while a turn runs, to a non-blocking question (see `request`), starts no turn and names the running turn, in which it is recorded |
 | `text` | string | optional | the answer |
 | `principal` | string | optional | the person who gave it; since 2.2 |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created`; since 2.2 |
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code` since 4.18, as in `input`; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -2018,6 +2130,15 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `text` | string | optional | text the agent wrote |
 | `final` | boolean | required | the turn's final answer |
 
+### Event `plan_updated`
+
+Since 4.20. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `session` | integer | required | the session |
+| `text` | string | optional | bounded, scrubbed visible plan checklist; omitted without text-read permission |
+
 ### Event `tool_started`
 
 | Field | Type | Presence | Meaning |
@@ -2025,6 +2146,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.20 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
@@ -2067,6 +2189,7 @@ An interrupt approval request in the asker's thread, since 3.10.
 | `reason` | string | optional | the reason, text |
 | `principal` | string | optional | the person who asked |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created` |
+| `outside` | array | optional | the proposing conversation's outside-text sources (`OutsideText`), shown with the request in every autonomy; since 4.11 |
 
 ### Event `approval_answered`
 
@@ -2108,6 +2231,7 @@ Optional `machine` retains an explicit start selection since 3.46.
 | `principal` | string | optional | the supervisor's person |
 | `from` | string | optional | the supervisor's id, as in `thread_created` |
 | `research` | boolean | optional | for `start`, `true` when the thread would be started as research (`Start`): without its repository's settings; absent otherwise; since 3.34 |
+| `outside` | array | optional | the proposing conversation's outside-text sources (`OutsideText`), shown with the request in every autonomy; since 4.11 |
 
 ### Event `proposal_answered`
 
@@ -2123,14 +2247,32 @@ A person's decision of a proposal, in the thread it was shown in, and what came 
 | `outcome` | string | required | `run`: the call was made; `refused`: a person refused it; `busy`: approved, but the thread ran a turn or waited on a question it was not proposed to answer, so nothing was sent; `ended`: approved, but the question it answered was no longer open; `closed`: approved, but the thread is closed or removed; `failed`: approved, but the call was refused for another reason, in `reason` |
 | `target` | integer | optional | the thread: for `send` its target, for a `start` that ran the thread it made |
 | `reason` | string | optional | for `failed`, why, in the daemon's words: such as `not allowed`, when the supervisor's person may no longer act in the scope, or `the thread takes no input in its state` |
+| `reason_code` | string | optional | for `failed`, the same reason as a stable code, listed below; since 4.12 |
+| `reason_params` | object | optional | the parameters of `reason_code`, strings by name, listed below; absent when it has none; since 4.12 |
 | `principal` | string | optional | the person who decided |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created` |
 | `link` | object | optional | the conversation where decided |
 | `via` | string | optional | as in `input` |
 
+Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and `reason` keeps the same words as before. A chat front end shows the reason in its own language from the code and its parameters, and shows a generic reason for an event without a code, written before 4.12, or with a code it does not know: it does not translate `reason`. The codes, with their parameters and their `reason`:
+
+- `plugin_stopped`, with `plugin` and `point`, the plugin and the hook point that stopped the call: `the plugin <plugin> stopped it at <point>`
+- `not_allowed`: `not allowed`
+- `channel_disabled`: `the channel is not enabled`
+- `no_thread`: `no such thread`
+- `unknown_agent`: `unknown agent`
+- `unknown_effort`: `unknown effort`
+- `input_copies`: `the required file copies could not be verified or stored`
+- `scope_machine_forbidden` (since 4.19): `the scope does not permit the local machine`
+- `machine_not_configured` (since 4.19): `the requested machine is not configured`
+- `machine_refused` (since 4.19): `the requested machine refused the start`
+- `supervisor_thread_open` (since 4.19): `another supervisor's own thread of the scope is open`
+- `no_input`: `the thread takes no input in its state`
+- `deferred_changed` (since 4.24): `deferred authorization or target changed`, for a deferred proposal (`deferred` set) whose authorization or target no longer held when it was approved. A deferred proposal's `failed` outcome written before 4.24 carries `reason` only
+
 ### Event `request`
 
-The agent asks a question or an approval; the turn ends `blocked`.
+The agent asks a question or an approval. An approval, and a question that stops the agent's work, end the turn `blocked`: the thread waits for the answer. A question the agent asks without stopping its work (non-blocking, as Codex's asynchronous questions are) ends nothing: the turn goes on and usually ends `completion`, and the question can be answered while it runs or after it ended. Either way the question stays open until an `answer` or a `request_withdrawn` names it, or its session ends; while it is open, `ThreadDetail` lists it in `requests`.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2192,15 +2334,31 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 | `threads` | array | required | the numbers of the threads it stopped; since 3.0, before it `{scope, key}` objects |
 | `scopes` | array | required | their scopes; a caller that may not see all of them does not get the event |
 
-### Event `session_replaced`
+### Event `agent_switch`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`); a new session started in the same workspace.
+Since 4.22. A person's in-process request to switch a worker at its next idle
+boundary was recorded, or was refused at application. Each accepted key writes
+one `pending` event; replacing a request uses a new key and writes its own event.
+Consuming a refused request and its `not_applied` event are one transaction.
+The existing `SwitchAgent` socket operation remains idle-only. Successful
+application writes the existing `session_replaced` event.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
-| `session` | integer | required | the session that could not be resumed, or that a start-up dialog blocked |
+| `agent` | string | required | the requested registered agent |
+| `state` | string | required | `pending` or `not_applied` |
+| `reason` | string | optional | for `not_applied`: `agent_not_configured`, `agent_unavailable`, or `not_allowed`; absent or empty while pending |
+
+### Event `session_replaced`
+
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent (since 4.17 with `SwitchAgent`); a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `session` | integer | required | the session that could not be resumed, that a start-up dialog blocked, or whose agent was switched |
 | `new_session` | integer | required | the new session |
-| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28) |
+| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28), or `agent switched` (since 4.14) |
+| `agent` | string | optional | the registered name of the agent the new session runs on; present for `agent switched`; since 4.14 |
 
 ### Event `start_chosen`
 

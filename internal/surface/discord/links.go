@@ -5,6 +5,7 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/yousan/hataori/internal/surface"
+	"net"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -39,13 +40,17 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 	links := m.Links
 	m.Links = nil
 	for _, link := range links {
-		if utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
+		// Discord's link buttons require HTTPS. A configured loopback dashboard
+		// uses HTTP; keep its complete navigation URL in text instead.
+		u, err := url.Parse(link.URL)
+		localHTTP := err == nil && u.Scheme == "http" && u.User == nil && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
+		if !localHTTP && utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
 			m.Links = append(m.Links, link)
 		} else {
 			m.Text += "\n" + link.Label + ": <" + link.URL + ">"
 		}
 	}
-	if (hadLinks || m.AttachmentNotice != "") && length(m.Text) > maxText {
+	if (hadLinks || m.AttachmentNotice != "" || m.AttachmentText != "") && length(m.Text) > maxText {
 		return surface.Message{}, &linkOverflow{message: original}
 	}
 	return m, nil
@@ -82,6 +87,9 @@ func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, e
 	}
 	if m.AttachmentNotice != "" {
 		body["content"] = m.AttachmentNotice + "\nDownload report-draft.txt for the complete report."
+	}
+	if m.AttachmentText != "" {
+		body["content"] = m.AttachmentText
 	}
 	route := rest.CreateMessage.Compile(nil, ch)
 	if editID != "" {

@@ -43,7 +43,7 @@ var points = map[string]Failure{
 // operations are the operations of the control protocol, as
 // docs/protocol.md lists them; a test keeps the two equal.
 var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWorker", "Clients", "Close", "DashboardSetup", "DeferredSend", "End", "Events", "Files", "Forge", "HostKeys", "HostScreen", "HostStatus", "HostTerminals", "HostView", "Layout", "Limits", "Link", "OperateHost", "PluginView", "PluginViews",
-	"Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
+	"Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "SwitchAgent", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
 
 // never are the operations no plugin is given, whatever its manifest and
 // its config say: the dashboard's setup and sign-in; the terminals on the host, read
@@ -54,11 +54,13 @@ var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWor
 // does, with the forge's token; setting a reminder, which only that
 // connection does either; reading or writing the files of a supervisor's
 // directory, its alone too; trusting the files a start-up dialog
-// named, which lets a repository run commands, or withdrawing that; and
-// answering such a dialog otherwise, which a person does from chat.
+// named, which lets a repository run commands, or withdrawing that;
+// answering such a dialog otherwise, which a person does from chat; and
+// switching a thread to another agent, which ends its session and starts
+// the next on the agent the caller names.
 // Durable management sends and local host status also require the daemon's supervisor-only grant.
 var never = []string{"HostStatus", "PluginViews", "PluginView", "DashboardSetup", "SignInLink", "HostTerminals", "HostScreen", "HostView", "OperateHost", "HostKeys", "End",
-	"AttachTerminal", "AttachWorker", "Close", "Remove", "Reopen", "TakeIn", "Release", "Forge", "Remind", "Files", "Trust", "Untrust", "StartWithoutSettings", "DeferredSend"}
+	"AttachTerminal", "AttachWorker", "Close", "Remove", "Reopen", "TakeIn", "Release", "Forge", "Remind", "Files", "Trust", "Untrust", "StartWithoutSettings", "DeferredSend", "SwitchAgent"}
 
 // classes are the classes of Caller.May that the operations a plugin may
 // be given need; the core checks the operation's name besides

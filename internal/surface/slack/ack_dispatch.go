@@ -25,8 +25,9 @@ type ackDispatchOutcome struct {
 // outside the queue's locks, and must honor ctx if it can block. No ACK deadline,
 // connection management, event deduplication or retry is implemented here.
 //
-// Unadmitted means ACK failed or cancellation prevented queue admission;
-// undelivered means ACK succeeded but the queue refused admission. Admitted
+// Unadmitted means ACK was not called or failed, so the service still owns
+// redelivery; undelivered means ACK succeeded but the event was not admitted,
+// whether the queue refused it or cancellation prevented admission. Admitted
 // is not delivery: result reports completion or cancellation by dispatchQueue.
 // Context cancellation is checked before ACK and at the admission decision
 // under the queue lock. Once admitted, ctx does not revoke work; the queue owns
@@ -37,6 +38,10 @@ func acknowledgeAndDispatch(ctx context.Context, q *dispatchQueue, conv surface.
 	}
 	if ack == nil || q == nil || conv.Channel == "" || callback == nil {
 		return ackDispatchOutcome{}, errors.New("slack: ACK dispatch requires a queue, conversation and callbacks")
+	}
+	if q.deliveries {
+		// Refuse before ACK: a delivery queue never runs inbound callbacks.
+		return ackDispatchOutcome{}, errDispatchRole
 	}
 	if err := ack(ctx); err != nil {
 		return ackDispatchOutcome{}, err
@@ -49,13 +54,17 @@ func acknowledgeAndDispatch(ctx context.Context, q *dispatchQueue, conv surface.
 // the queue lock, so cancellation during lock contention cannot invoke a sink.
 // Keep queue invariants aligned with admit; the ordinary admission entry point
 // has no context and cannot make this decision on the caller's behalf.
+// It runs only after a successful ACK, so every refusal is undelivered.
 func (q *dispatchQueue) admitAcknowledged(ctx context.Context, conv surface.Conversation, callback func()) (ackDispatchOutcome, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return ackDispatchOutcome{}, err
-	}
 	refused := ackDispatchOutcome{state: ackUndelivered}
+	if err := ctx.Err(); err != nil {
+		return refused, err
+	}
+	if q.deliveries {
+		return refused, errDispatchRole
+	}
 	if q.closed {
 		return refused, errDispatchClosed
 	}

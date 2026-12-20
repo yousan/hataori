@@ -1,0 +1,79 @@
+{"name":"event-answer.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"answer\",\"data\":{\"from\":\"discord:W1\",\"link\":{\"channel\":\"C0123\",\"client\":\"discord\",\"thread\":\"T0456\"},\"principal\":\"dispatch\",\"request\":\"3:toolu_2\",\"session\":3,\"text\":\"blue\",\"turn\":13}}}\n"}
+{"name":"event-approval_answered.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"approval_answered\",\"data\":{\"request\":\"approval-1\",\"allow\":true,\"outcome\":\"interrupted\",\"target\":8,\"principal\":\"alice\",\"from\":\"discord:W1\",\"link\":{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}}}}\n"}
+{"name":"event-approval_asked.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"approval_asked\",\"data\":{\"request\":\"approval-1\",\"action\":\"interrupt\",\"target\":8,\"turn\":12,\"reason\":\"urgent\",\"principal\":\"sv1\",\"from\":\"supervisor:C0123\"}}}\n"}
+{"name":"event-caught_up.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"caught_up\"}}\n"}
+{"name":"event-file_out.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"file_out\",\"data\":{\"caption\":\"The report and its data.\",\"file\":\"/srv/hataori/state/sessions/3/out/report.pdf\",\"more\":[\"/srv/hataori/state/sessions/3/out/data.csv\"],\"session\":3}}}\n"}
+{"name":"event-input.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"input\",\"data\":{\"from\":\"discord:W1\",\"link\":{\"channel\":\"C0123\",\"client\":\"discord\",\"thread\":\"T0456\"},\"principal\":\"dispatch\",\"session\":3,\"text\":\"Run the tests.\",\"turn\":12}}}\n"}
+{"name":"event-login_lost.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"login_lost\",\"data\":{\"agent\":\"claude-code\",\"outage\":1,\"thread\":7}}}\n"}
+{"name":"event-login_restored.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"login_restored\",\"data\":{\"agent\":\"claude-code\",\"outage\":1,\"scopes\":[\"C0123\"],\"threads\":[7]}}}\n"}
+{"name":"event-named.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"named\",\"data\":{\"channel\":\"C0123\",\"client\":\"discord\",\"name\":\"Fix the build\",\"thread\":\"T0456\"}}}\n"}
+{"name":"event-removal_refused.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"removal_refused\",\"data\":{\"detail\":\"commit 9fceb02 on refs/heads/fix-build\",\"kind\":\"submodule\",\"principal\":\"dispatch\",\"reason\":\"unpushed commit on a branch\",\"repo\":\"vendor/lib\",\"session\":3,\"trigger\":\"command\"}}}\n"}
+{"name":"event-request.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"request\",\"data\":{\"approval\":false,\"choices\":[\"red\",\"blue\"],\"multi\":true,\"request\":\"3:toolu_2\",\"session\":3,\"text\":\"Which colours?\"}}}\n"}
+{"name":"event-request_withdrawn.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"request_withdrawn\",\"data\":{\"request\":\"3:toolu_2\",\"session\":3}}}\n"}
+{"name":"event-session_replaced.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"session_replaced\",\"data\":{\"new_session\":4,\"reason\":\"cannot resume\",\"session\":3}}}\n"}
+{"name":"event-state.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"state\",\"data\":{\"detail\":\"last lines of the terminal\",\"from\":\"running\",\"reason\":\"interrupted\",\"session\":3,\"to\":\"asleep\"}}}\n"}
+{"name":"event-subagent_ended.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"subagent_ended\",\"data\":{\"id\":\"agent_1\",\"session\":3}}}\n"}
+{"name":"event-subagent_started.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"subagent_started\",\"data\":{\"id\":\"agent_1\",\"name\":\"general-purpose\",\"session\":3}}}\n"}
+{"name":"event-text.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"text\",\"data\":{\"final\":true,\"session\":3,\"text\":\"All tests pass.\"}}}\n"}
+{"name":"event-thread_created.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"thread_created\",\"data\":{\"effort\":\"high\",\"from\":\"discord:W1\",\"model\":\"opus\",\"principal\":\"dispatch\",\"repo\":\"https://example.com/repo.git\",\"session\":3,\"thread\":7}}}\n"}
+{"name":"event-tool_ended.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"tool_ended\",\"data\":{\"id\":\"toolu_1\",\"session\":3,\"tool\":\"Bash\"}}}\n"}
+{"name":"event-tool_started.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"tool_started\",\"data\":{\"id\":\"toolu_1\",\"parent\":\"agent_1\",\"session\":3,\"tool\":\"Bash\"}}}\n"}
+{"name":"event-turn_ended.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"turn_ended\",\"data\":{\"background\":0,\"by\":\"caller\",\"from\":\"discord:W1\",\"outcome\":\"failure\",\"principal\":\"dispatch\",\"reason\":\"limit\",\"session\":3,\"turn\":12}}}\n"}
+{"name":"event-turn_started.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"turn_started\",\"data\":{\"by\":\"caller\",\"from\":\"discord:W1\",\"key\":\"M0789\",\"principal\":\"dispatch\",\"session\":3,\"turn\":12}}}\n"}
+{"name":"event-usage.json","data":"{\"id\":1,\"event\":{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"usage\",\"data\":{\"cache_read\":1200,\"cache_write\":300,\"context_size\":200000,\"context_used\":45000,\"input\":800,\"model\":\"opus\",\"output\":150,\"session\":3,\"turn\":12}}}\n"}
+{"name":"hello-refusal.json","data":"{\"version\":\"3.14\",\"error\":\"wire: protocol version mismatch: client speaks 2.0, daemon speaks 3.14\"}\n"}
+{"name":"hello-token.json","data":"{\"version\":\"3.14\",\"token\":\"example-token-never-issued\"}\n"}
+{"name":"hello.json","data":"{\"version\":\"3.14\"}\n"}
+{"name":"operate-ended.json","data":"{\"id\":1,\"ended\":\"idle\"}\n"}
+{"name":"request-Answer.json","data":"{\"id\":1,\"op\":\"Answer\",\"args\":{\"request\":\"3:toolu_2\",\"answer\":{\"text\":\"blue\",\"choices\":[\"blue\"],\"allow\":false,\"link\":{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}}}}\n"}
+{"name":"request-AskInterrupt.json","data":"{\"id\":1,\"op\":\"AskInterrupt\",\"args\":{\"id\":7,\"key\":\"ask-1\",\"reason\":\"urgent\"}}\n"}
+{"name":"request-AttachTerminal.json","data":"{\"id\":1,\"op\":\"AttachTerminal\",\"args\":{\"id\":7}}\n"}
+{"name":"request-Close.json","data":"{\"id\":1,\"op\":\"Close\",\"args\":{\"id\":7}}\n"}
+{"name":"request-End.json","data":"{\"id\":1,\"op\":\"End\",\"args\":{}}\n"}
+{"name":"request-Events.json","data":"{\"id\":1,\"op\":\"Events\",\"args\":{\"filter\":{\"scope\":\"\",\"thread\":0},\"after\":41}}\n"}
+{"name":"request-HostKeys.json","data":"{\"id\":1,\"op\":\"HostKeys\",\"args\":{\"keys\":[{\"key\":\"C-c\"},{\"text\":\"make test\"},{\"key\":\"Enter\"},{\"text\":\"line one\\nline two\",\"paste\":true}]}}\n"}
+{"name":"request-HostScreen.json","data":"{\"id\":1,\"op\":\"HostScreen\",\"args\":{\"pane\":\"%3\"}}\n"}
+{"name":"request-HostTerminals.json","data":"{\"id\":1,\"op\":\"HostTerminals\",\"args\":{}}\n"}
+{"name":"request-HostView.json","data":"{\"id\":1,\"op\":\"HostView\",\"args\":{\"pane\":\"%3\"}}\n"}
+{"name":"request-Limits.json","data":"{\"id\":1,\"op\":\"Limits\",\"args\":{}}\n"}
+{"name":"request-Link.json","data":"{\"id\":1,\"op\":\"Link\",\"args\":{\"id\":7,\"link\":{\"client\":\"discord\",\"channel\":\"C0999\",\"thread\":\"\"}}}\n"}
+{"name":"request-OperateHost.json","data":"{\"id\":1,\"op\":\"OperateHost\",\"args\":{\"pane\":\"%3\"}}\n"}
+{"name":"request-Remove.json","data":"{\"id\":1,\"op\":\"Remove\",\"args\":{\"id\":7}}\n"}
+{"name":"request-Scopes.json","data":"{\"id\":1,\"op\":\"Scopes\",\"args\":{}}\n"}
+{"name":"request-Send.json","data":"{\"id\":1,\"op\":\"Send\",\"args\":{\"id\":7,\"key\":\"M0790\",\"input\":{\"text\":\"And the docs.\",\"link\":{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}},\"busy\":1}}\n"}
+{"name":"request-SetName.json","data":"{\"id\":1,\"op\":\"SetName\",\"args\":{\"link\":{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"\"},\"name\":\"#builds\"}}\n"}
+{"name":"request-SignInLink.json","data":"{\"id\":1,\"op\":\"SignInLink\",\"args\":{\"way\":\"web\"}}\n"}
+{"name":"request-Start.json","data":"{\"id\":1,\"op\":\"Start\",\"args\":{\"key\":\"M0789\",\"scope\":\"C0123\",\"thread\":\"\",\"agent\":\"codex\",\"repo\":\"https://example.com/repo.git\",\"input\":{\"text\":\"Fix the build.\"},\"model\":\"opus\",\"effort\":\"high\"}}\n"}
+{"name":"request-Stop.json","data":"{\"id\":1,\"op\":\"Stop\",\"args\":{\"id\":7,\"turn\":12}}\n"}
+{"name":"request-Terminal.json","data":"{\"id\":1,\"op\":\"Terminal\",\"args\":{\"id\":7,\"run\":\"5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f\",\"after\":1024}}\n"}
+{"name":"request-Thread.json","data":"{\"id\":1,\"op\":\"Thread\",\"args\":{\"id\":7,\"recent\":2000,\"events\":5}}\n"}
+{"name":"request-ThreadEvents.json","data":"{\"id\":1,\"op\":\"ThreadEvents\",\"args\":{\"id\":7,\"before\":42,\"limit\":100}}\n"}
+{"name":"request-Threads.json","data":"{\"id\":1,\"op\":\"Threads\",\"args\":{\"filter\":{\"scope\":\"C0123\",\"thread\":0,\"link\":{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}}}}\n"}
+{"name":"request-Workspace.json","data":"{\"id\":1,\"op\":\"Workspace\",\"args\":{\"id\":7}}\n"}
+{"name":"response-Answer.json","data":"{\"id\":1}\n"}
+{"name":"response-AskInterrupt.json","data":"{\"id\":1,\"result\":\"approval-1\"}\n"}
+{"name":"response-AttachTerminal.json","data":"{\"id\":1,\"result\":{\"socket\":\"/srv/hataori/state/sessions/7/host.sock\",\"number\":7}}\n"}
+{"name":"response-Close.json","data":"{\"id\":1}\n"}
+{"name":"response-End.json","data":"{\"id\":1}\n"}
+{"name":"response-Events.json","data":"{\"id\":1}\n"}
+{"name":"response-HostKeys.json","data":"{\"id\":1}\n"}
+{"name":"response-HostScreen.json","data":"{\"id\":1,\"result\":\"$ make\\nok\\n\"}\n"}
+{"name":"response-HostTerminals.json","data":"{\"id\":1,\"result\":[{\"device\":\"/dev/pts/3\",\"process\":\"vim\",\"activity\":\"2026-01-02T03:04:05.678Z\",\"tmux\":{\"pane\":\"%3\",\"session\":\"work\",\"window\":\"1\",\"window_name\":\"editor\",\"index\":\"0\",\"dir\":\"/home/alice/src\",\"attached\":true}},{\"device\":\"/dev/pts/5\",\"process\":\"bash\"}]}\n"}
+{"name":"response-HostView.json","data":"{\"id\":1,\"result\":{\"screen\":\"$ make\\nok\\n$ \",\"cursor_x\":2,\"cursor_y\":2}}\n"}
+{"name":"response-Limits.json","data":"{\"id\":1,\"result\":[{\"agent\":\"claude-code\",\"at\":\"2026-01-02T03:04:05.678Z\",\"every\":300,\"windows\":[{\"name\":\"five_hour\",\"minutes\":300,\"used\":4,\"resets\":\"2026-01-02T03:04:05.678Z\"},{\"name\":\"seven_day\",\"minutes\":10080,\"used\":21,\"resets\":\"2026-01-02T03:04:05.678Z\"}]}]}\n"}
+{"name":"response-Link.json","data":"{\"id\":1,\"result\":{\"client\":\"discord\",\"channel\":\"C0999\",\"thread\":\"T0999\"}}\n"}
+{"name":"response-OperateHost.json","data":"{\"id\":1,\"result\":{\"idle\":300}}\n"}
+{"name":"response-Remove.json","data":"{\"id\":1}\n"}
+{"name":"response-Scopes.json","data":"{\"id\":1,\"result\":[{\"key\":\"C0123\",\"name\":\"#builds\"},{\"key\":\"C0456\"}]}\n"}
+{"name":"response-Send.json","data":"{\"id\":1}\n"}
+{"name":"response-SetName.json","data":"{\"id\":1}\n"}
+{"name":"response-SignInLink.json","data":"{\"id\":1,\"result\":\"https://dashboard.example.com/signin#t=Q2hhbmdlIG1lIGV2ZXJ5IHRpbWU\"}\n"}
+{"name":"response-Start.json","data":"{\"id\":1,\"result\":7}\n"}
+{"name":"response-Stop.json","data":"{\"id\":1}\n"}
+{"name":"response-Terminal.json","data":"{\"id\":1}\n"}
+{"name":"response-Thread.json","data":"{\"id\":1,\"result\":{\"id\":7,\"scope\":\"C0123\",\"links\":[{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}],\"title\":\"Fix the build\",\"name\":\"Build fix, take two\",\"repo\":\"https://example.com/repo.git\",\"state\":\"running\",\"started_by\":\"webhook:W1\",\"created\":\"2026-01-02T03:04:05.678Z\",\"updated\":\"2026-01-02T03:04:05.678Z\",\"agent\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\",\"turns\":12,\"last\":\"Running the tests...\",\"background\":1,\"context\":{\"used\":45000,\"size\":200000},\"tokens\":{\"turn\":2450,\"today\":98000},\"terminal\":\"/dev/pts/3\",\"requests\":[{\"id\":\"3:toolu_2\",\"kind\":0,\"text\":\"Which colour?\",\"choices\":[{\"label\":\"red\",\"token\":\"red\"},{\"label\":\"blue\",\"token\":\"blue\"}]}],\"recent\":\"Reading the code.\\n\\nRunning the tests...\",\"events\":[{\"pos\":42,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"text\",\"data\":{\"final\":false,\"session\":3,\"text\":\"Running the tests...\"}}]}}\n"}
+{"name":"response-ThreadEvents.json","data":"{\"id\":1,\"result\":[{\"pos\":41,\"thread\":7,\"scope\":\"C0123\",\"time\":\"2026-01-02T03:04:05.678Z\",\"kind\":\"input\",\"data\":{\"from\":\"discord:U0456\",\"principal\":\"alice\",\"session\":3,\"text\":\"Fix the build.\",\"turn\":1}}]}\n"}
+{"name":"response-Threads.json","data":"{\"id\":1,\"result\":[{\"id\":7,\"scope\":\"C0123\",\"links\":[{\"client\":\"discord\",\"channel\":\"C0123\",\"thread\":\"T0456\"}],\"title\":\"Fix the build\",\"name\":\"Build fix, take two\",\"repo\":\"https://example.com/repo.git\",\"state\":\"running\",\"started_by\":\"webhook:W1\",\"created\":\"2026-01-02T03:04:05.678Z\",\"updated\":\"2026-01-02T03:04:05.678Z\",\"agent\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\",\"turns\":12,\"last\":\"Running the tests...\",\"background\":1,\"context\":{\"used\":45000,\"size\":200000},\"tokens\":{\"turn\":2450,\"today\":98000},\"terminal\":\"/dev/pts/3\"}]}\n"}
+{"name":"response-Workspace.json","data":"{\"id\":1,\"result\":{\"branch\":\"fix-build\",\"base\":\"9fceb02d0ae598e95dc970b74767f19372d61af8\",\"added\":12,\"removed\":3,\"uncommitted\":2,\"unpushed\":1,\"fetched\":\"2026-01-02T03:04:05.678Z\"}}\n"}
+{"name":"response-error.json","data":"{\"id\":5,\"error\":{\"code\":\"not_supported\",\"message\":\"wire: operation \\\"Unheard\\\": not supported\"}}\n"}
+{"name":"terminal.json","data":"{\"id\":1,\"terminal\":{\"run\":\"5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f\",\"pos\":1046,\"reset\":false,\"cols\":120,\"rows\":40,\"data\":\"G1szMm1vaxtbMG0gdGVzdHMgcGFzcw0K\"}}\n"}

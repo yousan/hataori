@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -30,22 +31,47 @@ import (
 // starts it from a shell that exits at once, so neither process is under
 // hataori's own processes, and the copy has another name than the test
 // binary, so the host's terminal list does not take it for hataori's.
+//
+// It notes each step on its standard error, which the test keeps in a
+// file: a test that times out waiting for FILE can say which step the
+// holder reached (#1705).
 func orphanTerminal(file string) int {
+	step := func(format string, a ...any) {
+		fmt.Fprintf(os.Stderr, "%s holder: %s\n", time.Now().Format("15:04:05.000"), fmt.Sprintf(format, a...))
+	}
+	step("started, pid %d", os.Getpid())
 	// Its own pid first, so the test can end it whatever happens next.
 	if err := os.WriteFile(file+".holder", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		step("writing its pid: %v", err)
 		return 1
 	}
 	cmd := exec.Command("sleep", "600")
 	f, err := pty.Start(cmd)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		step("starting the command on a terminal: %v", err)
 		return 1
 	}
 	defer f.Close()
+	stop := func() { // the command it started, before it gives up
+		cmd.Process.Kill()
+		cmd.Wait()
+	}
+	tty := "its terminal"
+	if in, ok := cmd.Stdin.(*os.File); ok {
+		tty = in.Name()
+	}
+	step("the command runs on %s, pid %d", tty, cmd.Process.Pid)
 	if err := os.WriteFile(file+".tmp", []byte(fmt.Sprintf("%d %d", os.Getpid(), cmd.Process.Pid)), 0o600); err != nil {
+		step("writing the pids: %v", err)
+		stop()
 		return 1
 	}
-	os.Rename(file+".tmp", file)
+	if err := os.Rename(file+".tmp", file); err != nil {
+		step("renaming the pids into place: %v", err)
+		stop()
+		return 1
+	}
+	step("ready")
 	go func() { // drain the terminal; nothing is written to it
 		buf := make([]byte, 256)
 		for {
@@ -86,6 +112,42 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 		}
 		t.Skip("no tmux")
 	}
+	// The terminal outside tmux first: a test binary that holds it, as
+	// TestFixtureCopiesEndWithTheTestBinary runs one, starts no tmux server.
+	dir := t.TempDir()
+	holder := filepath.Join(dir, "terminal-holder")
+	b, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(holder, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "pids")
+	// The cleanup comes first too: it ends the holder and its command from
+	// what they wrote, whatever got written.
+	t.Cleanup(func() {
+		for _, f := range []string{file, file + ".holder"} {
+			b, _ := os.ReadFile(f)
+			for _, w := range strings.Fields(string(b)) {
+				if pid, err := strconv.Atoi(w); err == nil && pid > 1 {
+					syscall.Kill(pid, syscall.SIGKILL) // only the processes it started
+				}
+			}
+		}
+	})
+	pid, err := startOrphanTerminal(holder, file, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
+	tty := strings.TrimSpace(string(out))
+	if tty == "" || tty == "?" || tty == "??" {
+		t.Fatalf("the terminal outside tmux has no device: %q", out)
+	}
+	outside := "/dev/" + tty
+	holdFixture("terminal-outside-tmux")
+
 	r := hostTerminalRig{socket: []string{"-L", ownTmuxServer("hataori-dash-test"), "-f", "/dev/null"}}
 	tmux := func(args ...string) string {
 		t.Helper()
@@ -121,48 +183,69 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 	}
 	r.pane, r.device = got[0], got[1]
 
-	dir := t.TempDir()
-	holder := filepath.Join(dir, "terminal-holder")
-	b, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(holder, b, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "pids")
-	// The cleanup comes first too: it ends the holder and its command from
-	// what they wrote, whatever got written.
-	t.Cleanup(func() {
-		for _, f := range []string{file, file + ".holder"} {
-			b, _ := os.ReadFile(f)
-			for _, w := range strings.Fields(string(b)) {
-				if pid, err := strconv.Atoi(w); err == nil && pid > 1 {
-					syscall.Kill(pid, syscall.SIGKILL) // only the processes it started
-				}
-			}
-		}
-	})
-	if out, err := exec.Command("sh", "-c", `"$0" orphan-terminal "$1" </dev/null >/dev/null 2>&1 &`, holder, file).CombinedOutput(); err != nil {
-		t.Fatalf("terminal holder: %v\n%s", err, out)
+	r.outside = outside
+	return r
+}
+
+// startOrphanTerminal starts holder as orphanTerminal from a shell that exits
+// at once, and waits up to timeout for it to write FILE. It returns the pid
+// of the command on the terminal, or, when FILE is not there in time, what
+// the holder got to: the files it wrote, whether it still runs, and its
+// standard error, which holds the shell's error too if the holder never ran.
+// The holder, and its command with it, ends with the test run, also when
+// the run is killed and runs no t.Cleanup (#2937).
+func startOrphanTerminal(holder, file string, timeout time.Duration) (int, error) {
+	sh := exec.Command("sh", "-c", `"$0" orphan-terminal "$1" </dev/null >/dev/null 2>"$1.log" &`, holder, file)
+	sh.Env = append(os.Environ(), runMarker())
+	if out, err := sh.CombinedOutput(); err != nil {
+		return 0, fmt.Errorf("terminal holder: %v\n%s", err, out)
 	}
 	var holderPID, pid int
-	eventually(t, "the terminal outside tmux", 10*time.Second, func() bool {
+	if waitFor(timeout, func() bool {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			return false
 		}
 		_, err = fmt.Sscan(string(b), &holderPID, &pid)
 		return err == nil && pid > 1
-	})
-	_ = holderPID
-	out, _ := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
-	tty := strings.TrimSpace(string(out))
-	if tty == "" || tty == "?" || tty == "??" {
-		t.Fatalf("the terminal outside tmux has no device: %q", out)
+	}) {
+		return pid, nil
 	}
-	r.outside = "/dev/" + tty
-	return r
+	return 0, fmt.Errorf("timed out waiting for the terminal outside tmux after %v: %s", timeout, orphanTerminalState(file))
+}
+
+// orphanTerminalState says how far the holder writing file got.
+func orphanTerminalState(file string) string {
+	var s []string
+	if b, err := os.ReadFile(file + ".holder"); err != nil {
+		s = append(s, fmt.Sprintf("no pid of the holder (%v)", err))
+	} else if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err != nil || p <= 1 {
+		s = append(s, fmt.Sprintf("the holder's pid file holds %q", b))
+	} else if err := syscall.Kill(p, 0); errors.Is(err, syscall.EPERM) {
+		s = append(s, fmt.Sprintf("the holder, pid %d, is gone; its pid is another user's process now", p))
+	} else if err != nil {
+		s = append(s, fmt.Sprintf("the holder, pid %d, is gone (%v)", p, err))
+	} else {
+		s = append(s, fmt.Sprintf("the holder, pid %d, still runs", p))
+	}
+	for _, f := range []string{file + ".tmp", file} {
+		if b, err := os.ReadFile(f); err != nil {
+			s = append(s, fmt.Sprintf("no %s", filepath.Base(f)))
+		} else {
+			s = append(s, fmt.Sprintf("%s holds %q", filepath.Base(f), b))
+		}
+	}
+	stderr, err := os.ReadFile(file + ".log")
+	if err != nil {
+		s = append(s, fmt.Sprintf("no standard error of the holder (%v)", err))
+	} else {
+		const limit = 4096
+		if len(stderr) > limit {
+			stderr = append(stderr[:limit:limit], "..."...)
+		}
+		s = append(s, fmt.Sprintf("its standard error:\n%s", stderr))
+	}
+	return strings.Join(s, "; ")
 }
 
 // hostTerminals reads the route: its status, body and list.
@@ -330,4 +413,77 @@ func TestDashboardHostTerminalsRoute(t *testing.T) {
 	if codeOff != http.StatusForbidden || bodyOff != bodyOther {
 		t.Fatalf("off: %d %q; not the owner: %d %q; want the same 403", codeOff, bodyOff, codeOther, bodyOther)
 	}
+}
+
+// When the terminal outside tmux is not ready in time, the wait says how far
+// the holder got, from its own steps or the shell's error (#1705).
+func TestOrphanTerminalSaysHowFarItGot(t *testing.T) {
+	t.Parallel()
+	until := func(t *testing.T, file, want string) string {
+		t.Helper()
+		var s string
+		if !waitFor(time.Minute, func() bool { s = orphanTerminalState(file); return strings.Contains(s, want) }) {
+			t.Fatalf("no %q in %s", want, s)
+		}
+		return s
+	}
+
+	t.Run("the holder never runs", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		holder, file := filepath.Join(dir, "no-such-holder"), filepath.Join(dir, "pids")
+		if _, err := startOrphanTerminal(holder, file, 50*time.Millisecond); err == nil {
+			t.Fatal("ready without a holder")
+		}
+		s := until(t, file, holder) // the shell's error names it
+		for _, want := range []string{"no pid of the holder", "no pids.tmp", "no pids;"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("no %q in %s", want, s)
+			}
+		}
+	})
+
+	t.Run("the holder stops before it is ready", func(t *testing.T) {
+		t.Parallel()
+		holder, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A directory where the pids go: the holder writes them, then cannot
+		// rename them into place.
+		file := filepath.Join(t.TempDir(), "pids")
+		if err := os.MkdirAll(filepath.Join(file, "in-the-way"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// The holder ends its command and itself once it has given up; only
+		// if the test stops before that are they still to be ended here, so
+		// no pid is killed after it may have been reused.
+		var done bool
+		t.Cleanup(func() {
+			if done {
+				return
+			}
+			for _, f := range []string{file + ".tmp", file + ".holder"} {
+				b, _ := os.ReadFile(f)
+				for _, w := range strings.Fields(string(b)) {
+					if pid, err := strconv.Atoi(w); err == nil && pid > 1 {
+						syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			}
+		})
+		if _, err := startOrphanTerminal(holder, file, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out waiting for the terminal outside tmux after 50ms") {
+			t.Fatalf("ready: %v", err)
+		}
+		s := until(t, file, "holder: renaming the pids into place")
+		done = true // from here on it ends its command itself
+		for _, want := range []string{"the holder, pid ", "pids.tmp holds ", "holder: started, pid ", "holder: the command runs on "} {
+			if !strings.Contains(s, want) {
+				t.Errorf("no %q in %s", want, s)
+			}
+		}
+		if strings.Contains(s, "holder: ready") {
+			t.Errorf("ready in %s", s)
+		}
+	})
 }

@@ -47,6 +47,18 @@ test('empty, truncated, changed and growing streams never succeed', async () => 
   assert.equal(reader.closes, 1);
 });
 
+test('bytes on the end-of-stream read after a complete payload are refused', async () => {
+  for (const extra of [Uint8Array.of(0), Buffer.from('!!')]) {
+    const reader = source(bytes, bytes.length);
+    reader.read = async function () {
+      return this.reads++ === 0 ? { done: false, value: bytes } : { done: true, value: extra };
+    };
+    await assert.rejects(verifyUpdatePayload(reader, expected()), /Invalid payload EOF/u);
+    assert.equal(reader.reads, 2);
+    assert.equal(reader.closes, 1);
+  }
+});
+
 test('matching digest cannot excuse a shorter stream than the declared length', async () => {
   const reader = source(bytes);
   await assert.rejects(verifyUpdatePayload(reader, { ...expected(), byteLength: bytes.length + 1, maxBytes: bytes.length + 1 }), /length mismatch/u);
@@ -72,6 +84,19 @@ test('invalid, stalled and oversized reader results stop consumption', async () 
     await assert.rejects(verifyUpdatePayload(reader, expected()));
     assert.equal(reader.reads, 1); assert.equal(reader.closes, 1);
   }
+});
+
+test('reader chunks larger than the requested bound are refused after one read', async () => {
+  const data = Buffer.alloc(UPDATE_PAYLOAD_CHUNK_BYTES * 4, 7);
+  const reader = source(data);
+  reader.read = async function ({ maxBytes }) {
+    this.requests.push(maxBytes);
+    return this.reads++ === 0 ? { done: false, value: data } : { done: true };
+  };
+  await assert.rejects(verifyUpdatePayload(reader, expected(data)), /Payload length mismatch/u);
+  assert.deepEqual(reader.requests, [UPDATE_PAYLOAD_CHUNK_BYTES]);
+  assert.equal(reader.reads, 1);
+  assert.equal(reader.closes, 1);
 });
 
 test('cancellation before, during and after reads cannot yield success', async () => {

@@ -54,9 +54,9 @@ func TestLoginUsesTheConfigDirOfASessionTakenIn(t *testing.T) {
 	// A stand-in CLI that is logged in in one directory only.
 	cli := filepath.Join(t.TempDir(), "claude")
 	script := `#!/bin/sh
-case "$1" in
+case "$*" in
 --version) echo "2.1.331 (Claude Code)" ;;
-auth) if [ "$CLAUDE_CONFIG_DIR" = /home/user/.claude-work ]; then echo '{"loggedIn": true}'; else echo '{"loggedIn": false}'; exit 1; fi ;;
+"--setting-sources user auth status") if [ "$CLAUDE_CONFIG_DIR" = /home/user/.claude-work ]; then echo '{"loggedIn": true}'; else echo '{"loggedIn": false}'; exit 1; fi ;;
 esac
 `
 	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {

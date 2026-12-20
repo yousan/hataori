@@ -37,7 +37,17 @@ export async function createWindow(electron, transport, preload) {
   contents.on('will-attach-webview', event => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('render-process-gone', () => transport.close());
-  window.on('closed', () => { quit.dispose(); dispose(); });
-  await window.loadURL(origin + '/');
+  let disposed = false;
+  const release = () => { if (disposed) return; disposed = true; quit.dispose(); dispose(); };
+  window.on('closed', release);
+  try {
+    await window.loadURL(origin + '/');
+  } catch (error) {
+    // The caller keeps no reference to a window whose first load failed, so
+    // release its IPC channels here or the next createWindow cannot register them.
+    release();
+    if (!window.isDestroyed()) window.destroy();
+    throw error;
+  }
   return window;
 }
