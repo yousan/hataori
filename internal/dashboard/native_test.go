@@ -642,3 +642,62 @@ func TestNativeAttachAuthenticationAndShutdown(t *testing.T) {
 		t.Fatal("host terminal outlived shutdown")
 	}
 }
+
+// failingTerminal is an attached terminal whose writes and resizes fail.
+type failingTerminal struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (*failingTerminal) Input([]byte) error    { return errors.New("fixture input failure") }
+func (*failingTerminal) Resize(int, int) error { return errors.New("fixture resize failure") }
+func (t *failingTerminal) Wait() error         { <-t.closed; return nil }
+func (t *failingTerminal) Close() error        { t.once.Do(func() { close(t.closed) }); return nil }
+
+// TestAttachTagsTheFailedRequest checks that each error frame answering a
+// failed request names that request, keeps its text, and leaves the page
+// attached.
+func TestAttachTagsTheFailedRequest(t *testing.T) {
+	term := &failingTerminal{closed: make(chan struct{})}
+	s, _ := nativeServer(t, nativeAttachAPI{}, Config{AttachHost: func(string) (TerminalInput, error) { return term, nil }})
+	c := nativeWebSocket(t, s, AttachPath)
+	c.WriteJSON(attachFirst{Thread: 71})
+	var out attachOut
+	if err := c.ReadJSON(&out); err != nil || out.Attached == nil {
+		t.Fatalf("attach start: %+v %v", out, err)
+	}
+	for _, step := range []struct {
+		name string
+		send attachIn
+		want map[string]string
+	}{
+		{"keys", attachIn{Keys: "fixture keys"}, map[string]string{
+			"error": "the keys could not be written to the terminal", "failed": "keys"}},
+		{"out-of-bounds size", attachIn{Resize: &attachSize{MaxCols + 1, 24}}, map[string]string{
+			"error": "a terminal of 501x24 is not given: it must be from 40x10 to 500x200", "failed": "resize"}},
+		{"resize", attachIn{Resize: &attachSize{80, 24}}, map[string]string{
+			"error": "the terminal could not be resized", "failed": "resize"}},
+	} {
+		if err := c.WriteJSON(step.send); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var got map[string]string
+		if err := c.ReadJSON(&got); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if len(got) != len(step.want) || got["error"] != step.want["error"] || got["failed"] != step.want["failed"] {
+			t.Fatalf("%s: frame %q, want %q", step.name, got, step.want)
+		}
+		select {
+		case <-term.closed:
+			t.Fatalf("%s: the attachment ended", step.name)
+		default:
+		}
+	}
+	// Still attached: the end is answered as an attachment's end.
+	c.WriteJSON(attachIn{End: true})
+	out = attachOut{}
+	if err := c.ReadJSON(&out); err != nil || out.Ended != "ended" {
+		t.Fatalf("attach end: %+v %v", out, err)
+	}
+}

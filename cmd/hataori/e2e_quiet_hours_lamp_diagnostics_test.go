@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -119,11 +121,42 @@ func TestQuietHoursLampFailureDiagnostics(t *testing.T) {
 		return
 	}
 	rt := newReportTest(t, nil)
+	// Hold the wake answer until both failed-turn lamps are pending, so the
+	// outbox deterministically supersedes the unsent working lamp.
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	frontEnd := hooksAt(t, rt.r.root).frontEnd
+	hooksAt(t, rt.r.root).frontEnd = func(fe *chat.FrontEnd) {
+		frontEnd(fe)
+		fe.Outbox.Hooks = reportPostHook(func(ctx context.Context, call control.HookCall) control.HookResult {
+			if call.Text == "synthetic wake" {
+				select {
+				case held <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			return control.HookResult{Text: call.Text}
+		})
+	}
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
 	rt.wake(t, owner, sv, "synthetic wake")
+	eventually(t, "the wake answer to hold the outbox", 15*time.Second, func() bool { return len(held) > 0 })
 	failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
-	eventually(t, "fixture lamps before injection", 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed))
+	eventually(t, "both failed-turn lamps to queue", 15*time.Second, func() bool {
+		var n int
+		err := rt.db.QueryRow(`SELECT count(*) FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ?
+			AND json_extract(message, '$.op') = 'lamp' AND json_extract(message, '$.on.id') = ? AND state = 'pending'`,
+			fakeSurface, conv.Channel, conv.Thread, failing.Ref.ID).Scan(&n)
+		return err == nil && n == 2
+	})
+	unblock()
+	eventually(t, "fixture lamps before injection", 15*time.Second, lampsAre(rt.r.driver, failing.Ref, failed))
 	facts := quietHoursLampObservation(rt, sv.ID, failing.Ref)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -136,7 +169,7 @@ func TestQuietHoursLampFailureDiagnostics(t *testing.T) {
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
 		t.Fatalf("control must fail its assertion: %v", err)
 	}
-	for _, want := range []string{"timed out waiting for the failed turn's lamp", "quiet-hours lamp observation:", `"Lamps":["working","failed"]`, `"Thread":1`, `"Turns":[{"ID":`, `"Status":"failure"`, `"WakePos":`, `"ThreadReadError":false`, `"TurnReadError":false`, `"WakeReadError":false`} {
+	for _, want := range []string{"timed out waiting for the failed turn's lamp", "quiet-hours lamp observation: " + facts, `"Lamps":["failed"]`, `"Thread":1`, `"Turns":[{"ID":`, `"Status":"failure"`, `"WakePos":`, `"ThreadReadError":false`, `"TurnReadError":false`, `"WakeReadError":false`} {
 		if !strings.Contains(string(output), want) {
 			t.Errorf("ordinary failure output lacks %s", want)
 		}

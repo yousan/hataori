@@ -94,6 +94,20 @@ for (const source of ['releases', 'hosts', 'hooks']) {
     assert.equal(result.complete, false);
     assert.deepEqual(result.unreferenced, []);
   });
+  if (source !== 'releases') test(`running out of ${source} pages before a later page references an old release is incomplete`, async () => {
+    const { state, options } = fixture();
+    state[source].push({ identity: `later-${source}`, releaseIdentity: 'unused', resolution: 'exact', generation: 7 });
+    // Without the bound, the later page retains the old release.
+    const unbounded = await collectBinaryInventory(options);
+    assert.equal(unbounded.complete, true);
+    assert.ok(unbounded.retained.includes('unused'));
+    assert.deepEqual(unbounded.unreferenced, []);
+    options.bounds[source] = { pageSize: 1, maxPages: 1 };
+    const result = await collectBinaryInventory(options);
+    assert.equal(result.complete, false);
+    assert.equal(result.reason, 'inventory_incomplete');
+    assert.deepEqual(result.unreferenced, []);
+  });
   for (const bound of ['maxEntries', 'maxPages', 'pageSize']) test(`validates ${source} ${bound} separately`, async () => {
     const { options } = fixture(); options.bounds[source][bound] = 0;
     assert.equal((await collectBinaryInventory(options)).reason, 'bounds_invalid');

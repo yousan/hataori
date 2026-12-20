@@ -22,13 +22,13 @@ func TestDashboardChannelSelector(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			for _, scheme := range []string{"light", "dark"} {
-				t.Run(scheme, func(t *testing.T) { channelSelectorBrowser(t, lang, scheme) })
+				t.Run(scheme, func(t *testing.T) { channelSelectorBrowser(t, lang, scheme, false) })
 			}
 		})
 	}
 }
 
-func channelSelectorBrowser(t *testing.T, lang, scheme string) {
+func channelSelectorBrowser(t *testing.T, lang, scheme string, sidebar bool) {
 	screenshotName := lang
 	if scheme == "dark" {
 		screenshotName += "-dark-start"
@@ -133,7 +133,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 			}
 			answer(scopes)
 		case "/api/layout":
-			channels := []any{map[string]any{"id": "lobby", "name": "#Lobby", "threads": []any{}}, map[string]any{"id": "build", "name": "#Builds", "scope": "build", "threads": []any{map[string]any{"id": "open", "thread": 1}}}}
+			channels := []any{map[string]any{"id": "lobby", "name": "#Lobby", "threads": []any{}}, map[string]any{"id": "build", "name": "#Builds", "scope": "build", "threads": []any{map[string]any{"id": "open", "thread": 1}, map[string]any{"id": "chat-only", "name": "Synthetic chat thread", "url": "https://chat.example.test/chat-only"}}}}
 			if !revoked {
 				channels = append(channels, map[string]any{"id": "design", "name": "#設計", "scope": "design", "threads": []any{map[string]any{"id": "review", "thread": 3}}})
 			}
@@ -173,6 +173,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
+	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false})
 	b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}}})
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `if (!localStorage.getItem('hataori-session')) localStorage.setItem('hataori-session', 'fixture-session-a');`})
 	navigate := func() {
@@ -181,8 +182,13 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	}
 	navigate()
 	b.until("permitted identity", `document.querySelector('.me-name')?.textContent === 'fixture-a'`)
+	if sidebar {
+		sidebarFiltersBrowser(t, b, lang, scheme)
+		return
+	}
 	// Baseline is the delivered page with the selector collapsed/showing all.
 	channelScreenshot(t, b, "before-"+screenshotName)
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("selector choices", `document.querySelectorAll('[data-channel-option]').length === 3`)
 	setSearch := func(query string) {
@@ -246,6 +252,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	channelScreenshot(t, b, "after-"+screenshotName)
 	// Reload the same identity restores favorites/preset without storing a bearer.
 	navigate()
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("restored favorite preset", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-channel-option="scope:build"] button')?.getAttribute('aria-pressed') === 'true'`)
 	var safe bool
@@ -256,6 +263,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	// Another person starts with defaults; resetting B cannot erase A's favorites.
 	b.eval(`localStorage.setItem('hataori-session','fixture-session-b'); true`, nil)
 	navigate()
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("different person starts with all channels", `document.querySelector('[data-preset="all"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-channel-option="scope:build"] button')?.getAttribute('aria-pressed') === 'false'`)
 	b.click(`.channel-filter [data-preset="favorites"]`)
@@ -263,11 +271,13 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	b.click(`.channel-filter-heading button`)
 	b.eval(`localStorage.setItem('hataori-session','fixture-session-a'); true`, nil)
 	navigate()
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("first person's favorites preserved", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true'`)
 	// Narrow mode uses the same choices and always retains needs-attention access.
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false})
 	b.until("narrow selector", `!!document.querySelector('.channel-narrow-list .channel-filter')`)
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("narrow running choice", `!!document.querySelector('[data-section="running"] .row[data-thread="1"]')`)
 	b.click(`[data-channel-option="scope:build"] input`)
@@ -285,6 +295,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 		t.Fatal("reset did not remove this person's preference")
 	}
 	// Persist a soon-revoked key, reload with reduced permitted layout: no resurrection.
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.click(`[data-channel-option="scope:design"] button`)
 	b.click(`.channel-filter [data-preset="favorites"]`)
@@ -293,6 +304,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	mu.Unlock()
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("revoked channel reconciled", `document.querySelector('.channel-filter summary')?.textContent.includes('0') && document.querySelector('.channel-filter summary')?.textContent.includes('2')`)
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("no revoked preference retained", `!document.querySelector('[data-channel-option="scope:design"]') && Object.keys(localStorage).filter(k=>k.startsWith('hataori.channels.')).every(k=>!localStorage[k].includes('scope:design'))`)
 	mu.Lock()
@@ -300,6 +312,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	mu.Unlock()
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("no available channels empty state", `document.querySelector('.channel-filter summary')?.textContent.includes('0')`)
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("empty options explanation", `!!document.querySelector('.channel-filter details [role="status"]') && document.querySelectorAll('[data-channel-option]').length === 0`)
 	// A missing identity cannot adopt or overwrite the preceding person's filter.
@@ -309,6 +322,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	noIdentity = true
 	mu.Unlock()
 	navigate()
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.until("unknown identity defaults to all", `document.querySelector('[data-preset="all"]')?.getAttribute('aria-pressed') === 'true'`)
 	var persistedBefore, persistedAfter string
@@ -325,6 +339,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	mu.Unlock()
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `for (const name of ['getItem','setItem','removeItem']) { const original = Storage.prototype[name]; Storage.prototype[name] = function(key,...args) { if (key.startsWith('hataori.channels.')) throw new Error('fixture storage denied'); return original.call(this,key,...args); }; }`})
 	navigate()
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.click(`.channel-filter [data-preset="favorites"]`)
 	b.until("storage failure leaves usable in-memory choice", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('.channel-filter > [role="status"]')`)

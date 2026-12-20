@@ -1,0 +1,43 @@
+{"Time":"2026-12-06T05:17:06.294945608Z","Action":"start","Package":"example.com/m/c"}
+{"Time":"2026-12-06T05:17:06.298320765Z","Action":"run","Package":"example.com/m/c","Test":"TestQuick"}
+{"Time":"2026-12-06T05:17:06.298521023Z","Action":"output","Package":"example.com/m/c","Test":"TestQuick","Output":"=== RUN   TestQuick\n","OutputType":"frame"}
+{"Time":"2026-12-06T05:17:06.298562772Z","Action":"output","Package":"example.com/m/c","Test":"TestQuick","Output":"--- PASS: TestQuick (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-06T05:17:06.298568032Z","Action":"pass","Package":"example.com/m/c","Test":"TestQuick","Elapsed":0}
+{"Time":"2026-12-06T05:17:06.298574404Z","Action":"run","Package":"example.com/m/c","Test":"TestHangs"}
+{"Time":"2026-12-06T05:17:06.298579162Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"=== RUN   TestHangs\n","OutputType":"frame"}
+{"Time":"2026-12-06T05:17:06.298582479Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"    hang_test.go:10: hang private-log-marker\n"}
+{"Time":"2026-12-06T05:17:07.30075251Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"panic: test timed out after 1s\n"}
+{"Time":"2026-12-06T05:17:07.300849483Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\trunning tests:\n"}
+{"Time":"2026-12-06T05:17:07.300861215Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\t\tTestHangs (1s)\n"}
+{"Time":"2026-12-06T05:17:07.300868188Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\n"}
+{"Time":"2026-12-06T05:17:07.300873098Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"goroutine 33 [running]:\n"}
+{"Time":"2026-12-06T05:17:07.300876684Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.(*M).startAlarm.func1()\n"}
+{"Time":"2026-12-06T05:17:07.300879349Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2961 +0x34a\n"}
+{"Time":"2026-12-06T05:17:07.300881994Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"created by time.goFunc\n"}
+{"Time":"2026-12-06T05:17:07.300884629Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttime/sleep.go:182 +0x2d\n"}
+{"Time":"2026-12-06T05:17:07.300887124Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\n"}
+{"Time":"2026-12-06T05:17:07.30089017Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"goroutine 1 [chan receive]:\n"}
+{"Time":"2026-12-06T05:17:07.300898916Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.(*T).Run(0x2d14fae08488, {0x555f16?, 0x2d14faf24aa0?}, 0x6d3c68)\n"}
+{"Time":"2026-12-06T05:17:07.300904787Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2268 +0x4f2\n"}
+{"Time":"2026-12-06T05:17:07.300907883Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.runTests.func1(0x2d14fae08488)\n"}
+{"Time":"2026-12-06T05:17:07.300911139Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2744 +0x37\n"}
+{"Time":"2026-12-06T05:17:07.300913914Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.tRunner(0x2d14fae08488, 0x2d14faf24bc8)\n"}
+{"Time":"2026-12-06T05:17:07.300917842Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-06T05:17:07.300920727Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.runTests({0x5572aa, 0xd}, {0x557c3d, 0xf}, 0x2d14fae020c0, {0x6ef930, 0x2, 0x2}, {0xc2bd59d4d1c55ad9, 0x3b9e3f94, ...})\n"}
+{"Time":"2026-12-06T05:17:07.300923523Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2742 +0x510\n"}
+{"Time":"2026-12-06T05:17:07.300926087Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.(*M).Run(0x2d14fae941e0)\n"}
+{"Time":"2026-12-06T05:17:07.300942418Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2602 +0x6af\n"}
+{"Time":"2026-12-06T05:17:07.300945264Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"main.main()\n"}
+{"Time":"2026-12-06T05:17:07.300947808Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\t_testmain.go:48 +0x9b\n"}
+{"Time":"2026-12-06T05:17:07.300950243Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\n"}
+{"Time":"2026-12-06T05:17:07.300952728Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"goroutine 6 [sleep]:\n"}
+{"Time":"2026-12-06T05:17:07.300955242Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"time.Sleep(0x2540be400)\n"}
+{"Time":"2026-12-06T05:17:07.300957877Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\truntime/time.go:368 +0x165\n"}
+{"Time":"2026-12-06T05:17:07.300960612Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"example.com/m/c.TestHangs(0x2d14fae08908?)\n"}
+{"Time":"2026-12-06T05:17:07.300963318Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\texample.com/m/c/hang_test.go:10 +0x48\n"}
+{"Time":"2026-12-06T05:17:07.300966413Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"testing.tRunner(0x2d14fae08908, 0x6d3c68)\n"}
+{"Time":"2026-12-06T05:17:07.300969048Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-06T05:17:07.300981582Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-06T05:17:07.300984608Z","Action":"output","Package":"example.com/m/c","Test":"TestHangs","Output":"\ttesting/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-12-06T05:17:07.301756322Z","Action":"output","Package":"example.com/m/c","Output":"FAIL\texample.com/m/c\t1.006s\n","OutputType":"frame"}
+{"Time":"2026-12-06T05:17:07.301779626Z","Action":"fail","Package":"example.com/m/c","Elapsed":1.007}

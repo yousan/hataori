@@ -158,9 +158,11 @@ func (r Remover) RemoveRegistered(ctx context.Context, dir, entry string, p core
 	if err := ownedParent(filepath.Dir(entry)); err != nil {
 		return err
 	}
-	if err := r.check(ctx, abs, root); err != nil {
+	release, err := r.check(ctx, abs, root, true)
+	if err != nil {
 		return err
 	}
+	defer release()
 	if !samePlacement(abs, p) {
 		return errors.New("workspace: workspace replaced during proof")
 	}

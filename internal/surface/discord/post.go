@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -44,6 +46,7 @@ type Error struct {
 	Message string // the service's message
 	// Local is a failure before the request reached the service, such as
 	// a file that cannot be read: trying again does not help.
+	Delay time.Duration
 	Local bool
 	Err   error
 }
@@ -109,6 +112,13 @@ func wrap(op string, err error) error {
 	if errors.As(err, &re) {
 		if re.Response != nil {
 			e.Status = re.Response.StatusCode
+			if e.Status == http.StatusTooManyRequests {
+				seconds, _ := strconv.ParseFloat(re.Response.Header.Get("Retry-After"), 64)
+				e.Delay = time.Duration(seconds * float64(time.Second))
+				if e.Delay <= 0 {
+					e.Delay = 5 * time.Second
+				}
+			}
 		}
 		e.Code = int(re.Code)
 		e.Message = re.Message
@@ -216,6 +226,15 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 // after the command; after that, or after a restart, the Post fails with an
 // Error that is not temporary.
 func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	return d.post(ctx, conv, key, m, d.client)
+}
+
+// PostDecoration preserves the service's 429 response for the durable sender.
+func (d *Driver) PostDecoration(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	return d.post(ctx, conv, key, m, d.decorationClient())
+}
+
+func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string, m surface.Message, client rest.Client) (surface.MessageRef, error) {
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
@@ -316,7 +335,7 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 			plain["components"] = buttons
 			body = plain
 		}
-		err = d.client.Do(rest.CreateMessage.Compile(nil, ch), body, &out, rest.WithCtx(ctx))
+		err = client.Do(rest.CreateMessage.Compile(nil, ch), body, &out, rest.WithCtx(ctx))
 		if err != nil {
 			return first, wrap("post", err)
 		}
@@ -383,7 +402,15 @@ func nonce(key string, i int) string {
 // Edit replaces the text of a posted message. A text longer than one
 // message is refused: an edit cannot become several messages.
 func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
-	hadLinks := len(m.Links) > 0
+	return d.edit(ctx, ref, m, d.client)
+}
+
+func (d *Driver) EditDecoration(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
+	return d.edit(ctx, ref, m, d.decorationClient())
+}
+
+func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Message, client rest.Client) error {
+	hadReport := len(m.Links) > 0 || m.AttachmentNotice != "" || m.AttachmentText != ""
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
@@ -412,10 +439,21 @@ func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	// An edit replaces the message: no choices remove its buttons and its
 	// menu.
 	body := map[string]any{"content": m.Text, "components": buttons}
-	if hadLinks {
+	if hadReport {
 		body["attachments"] = []any{}
 	} // Replace any previous downloadable report.
-	return wrap("edit", d.client.Do(rest.UpdateMessage.Compile(nil, ch, id), body, nil, rest.WithCtx(ctx)))
+	return wrap("edit", client.Do(rest.UpdateMessage.Compile(nil, ch, id), body, nil, rest.WithCtx(ctx)))
+}
+
+type noRetry struct{ rest.RateLimiter }
+
+func (noRetry) MaxRetries() int { return 0 }
+
+func (d *Driver) decorationClient() rest.Client {
+	// Share both identity protection and route buckets with ordinary requests.
+	// Only the retry loop changes; outbox persists Retry-After before retrying.
+	return rest.NewClient(d.token, rest.WithURL(d.restURL), rest.WithLogger(libraryLog),
+		rest.WithHTTPClient(d.client.HTTPClient()), rest.WithRateLimiter(noRetry{d.client.RateLimiter()}))
 }
 
 // Delete deletes a posted message. A message that is already gone counts as
@@ -648,7 +686,10 @@ func (d *Driver) PrivateThread(ctx context.Context, conv surface.Conversation) (
 		return true, wrap("look up thread privacy", err)
 	}
 	if c.ID != ch || c.ParentID.String() != conv.Channel || !isThread(c.Type) {
-		return true, nil
+		return true, fmt.Errorf("discord: cannot establish this thread's privacy or parent")
 	}
 	return c.Type == 12, nil
 }
+
+// RetryAfter returns a service rate-limit delay to decoration senders.
+func (e *Error) RetryAfter() time.Duration { return e.Delay }

@@ -78,9 +78,14 @@ test("native first-use branding retains the request flow and historical output",
   const css = await readFile(join(root, "src/desktop.css"), "utf8");
   for (const selectors of css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/(?:^|[{}])\s*([^{}]+)\{/gu)) {
     if (selectors[1].trim().startsWith("@")) continue;
+    if (/^(?:from|to|\d+%)(?:\s*,\s*(?:from|to|\d+%))*$/u.test(selectors[1].trim())) continue; // @keyframes steps
     for (const selector of selectors[1].split(",")) assert.ok(selector.trim().startsWith(".desktop-shell"), selector);
   }
   assert.match(css, /\.desktop-shell :focus-visible \{ outline: 3px solid/u); // visible focus for every control
-  assert.equal(/animation|transition/u.test(css), false); // no motion to reduce
+  // The working view permits one pulse only when motion is allowed. Everything
+  // else retains the first-use view's no-motion contract.
+  const pulse = css.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.desktop-shell \.desktop-work-pulse \{ animation: desktop-work-pulse 1\.4s ease-in-out infinite; \}\s*\}/u);
+  assert.ok(pulse, "the pulse must respect reduced motion");
+  assert.equal(/animation|transition/u.test(css.replace(pulse[0], "")), false);
   assert.equal(/url\s*\(|@import|\.machine-status|\.cached|\.channel-filter|\.tree-top/u.test(css), false);
 });

@@ -1,0 +1,9 @@
+agent on test-instance is logged out.
+Its configuration directory:
+[verbatim]
+example-config
+[end of verbatim]
+Stopped threads (2):
+- #1 first
+- #2 second
+Logged in again.

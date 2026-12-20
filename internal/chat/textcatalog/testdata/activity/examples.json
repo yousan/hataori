@@ -1,0 +1,254 @@
+[
+  {
+    "name": "activity.progress/ordinary",
+    "id": "activity.progress",
+    "params": {
+      "elapsed": "1m 05s"
+    },
+    "en": "Still working: 1m 05s without output.",
+    "ja": "作業中: 1m 05s の間、出力がありません。"
+  },
+  {
+    "name": "activity.progress/empty",
+    "id": "activity.progress",
+    "params": {
+      "elapsed": ""
+    },
+    "en": "Still working:  without output.",
+    "ja": "作業中:  の間、出力がありません。"
+  },
+  {
+    "name": "activity.progress/opaque",
+    "id": "activity.progress",
+    "params": {
+      "elapsed": "elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>"
+    },
+    "en": "Still working: elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> without output.",
+    "ja": "作業中: elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> の間、出力がありません。"
+  },
+  {
+    "name": "activity.progress_running/ordinary",
+    "id": "activity.progress_running",
+    "params": {
+      "elapsed": "1m 05s",
+      "tool": "shell"
+    },
+    "en": "Still working: 1m 05s without output. Running shell.",
+    "ja": "作業中: 1m 05s の間、出力がありません。shell を実行中です。"
+  },
+  {
+    "name": "activity.progress_running/empty",
+    "id": "activity.progress_running",
+    "params": {
+      "elapsed": "",
+      "tool": ""
+    },
+    "en": "Still working:  without output. Running .",
+    "ja": "作業中:  の間、出力がありません。 を実行中です。"
+  },
+  {
+    "name": "activity.progress_running/opaque",
+    "id": "activity.progress_running",
+    "params": {
+      "elapsed": "elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>",
+      "tool": "tool {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>"
+    },
+    "en": "Still working: elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> without output. Running tool {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>.",
+    "ja": "作業中: elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> の間、出力がありません。tool {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> を実行中です。"
+  },
+  {
+    "name": "activity.subagent_started/ordinary",
+    "id": "activity.subagent_started",
+    "params": {
+      "name": "worker"
+    },
+    "en": "Subagent worker started.",
+    "ja": "サブエージェント worker を開始しました。"
+  },
+  {
+    "name": "activity.subagent_started/empty",
+    "id": "activity.subagent_started",
+    "params": {
+      "name": ""
+    },
+    "en": "Subagent  started.",
+    "ja": "サブエージェント  を開始しました。"
+  },
+  {
+    "name": "activity.subagent_started/opaque",
+    "id": "activity.subagent_started",
+    "params": {
+      "name": "name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>"
+    },
+    "en": "Subagent name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> started.",
+    "ja": "サブエージェント name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> を開始しました。"
+  },
+  {
+    "name": "activity.subagent_ended/ordinary",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker",
+      "how": " with its turn",
+      "elapsed": "1m 05s",
+      "calls": "2 tool calls"
+    },
+    "en": "Subagent worker ended with its turn after 1m 05s, 2 tool calls.",
+    "ja": "サブエージェント worker は 1m 05s 後に with its turn終了しました。2 tool calls。"
+  },
+  {
+    "name": "activity.subagent_ended/empty",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "",
+      "how": "",
+      "elapsed": "",
+      "calls": ""
+    },
+    "en": "Subagent  ended after , .",
+    "ja": "サブエージェント  は  後に終了しました。。"
+  },
+  {
+    "name": "activity.subagent_ended/opaque",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>",
+      "how": "how {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>",
+      "elapsed": "elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>",
+      "calls": "calls {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>"
+    },
+    "en": "Subagent name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> endedhow {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> after elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>, calls {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>.",
+    "ja": "サブエージェント name {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> は elapsed {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> 後にhow {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>終了しました。calls {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>。"
+  },
+  {
+    "name": "activity.ended_with_turn/ordinary",
+    "id": "activity.ended_with_turn",
+    "params": {},
+    "en": " with its turn",
+    "ja": "ターンとともに"
+  },
+  {
+    "name": "activity.ended_with_turn/empty",
+    "id": "activity.ended_with_turn",
+    "params": {},
+    "en": " with its turn",
+    "ja": "ターンとともに"
+  },
+  {
+    "name": "activity.ended_with_turn/opaque",
+    "id": "activity.ended_with_turn",
+    "params": {},
+    "en": " with its turn",
+    "ja": "ターンとともに"
+  },
+  {
+    "name": "activity.ended_with_agent/ordinary",
+    "id": "activity.ended_with_agent",
+    "params": {},
+    "en": " with its agent",
+    "ja": "エージェントとともに"
+  },
+  {
+    "name": "activity.ended_with_agent/empty",
+    "id": "activity.ended_with_agent",
+    "params": {},
+    "en": " with its agent",
+    "ja": "エージェントとともに"
+  },
+  {
+    "name": "activity.ended_with_agent/opaque",
+    "id": "activity.ended_with_agent",
+    "params": {},
+    "en": " with its agent",
+    "ja": "エージェントとともに"
+  },
+  {
+    "name": "activity.tool_call/ordinary",
+    "id": "activity.tool_call",
+    "params": {},
+    "en": "1 tool call",
+    "ja": "ツール呼び出し 1 回"
+  },
+  {
+    "name": "activity.tool_call/empty",
+    "id": "activity.tool_call",
+    "params": {},
+    "en": "1 tool call",
+    "ja": "ツール呼び出し 1 回"
+  },
+  {
+    "name": "activity.tool_call/opaque",
+    "id": "activity.tool_call",
+    "params": {},
+    "en": "1 tool call",
+    "ja": "ツール呼び出し 1 回"
+  },
+  {
+    "name": "activity.tool_calls/ordinary",
+    "id": "activity.tool_calls",
+    "params": {
+      "count": "2"
+    },
+    "en": "2 tool calls",
+    "ja": "ツール呼び出し 2 回"
+  },
+  {
+    "name": "activity.tool_calls/empty",
+    "id": "activity.tool_calls",
+    "params": {
+      "count": ""
+    },
+    "en": " tool calls",
+    "ja": "ツール呼び出し  回"
+  },
+  {
+    "name": "activity.tool_calls/opaque",
+    "id": "activity.tool_calls",
+    "params": {
+      "count": "count {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&>"
+    },
+    "en": "count {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> tool calls",
+    "ja": "ツール呼び出し count {{.name}} {{if .tool}} Stop /approve 日本語\n\t\"<&> 回"
+  },
+  {
+    "name": "activity.attachment_failed/ordinary",
+    "id": "activity.attachment_failed",
+    "params": {},
+    "en": "Detailed activity could not be attached.",
+    "ja": "詳細なアクティビティを添付できませんでした。"
+  },
+  {
+    "name": "activity.attachment_failed/empty",
+    "id": "activity.attachment_failed",
+    "params": {},
+    "en": "Detailed activity could not be attached.",
+    "ja": "詳細なアクティビティを添付できませんでした。"
+  },
+  {
+    "name": "activity.attachment_failed/opaque",
+    "id": "activity.attachment_failed",
+    "params": {},
+    "en": "Detailed activity could not be attached.",
+    "ja": "詳細なアクティビティを添付できませんでした。"
+  },
+  {
+    "name": "activity.consolidated/ordinary",
+    "id": "activity.consolidated",
+    "params": {},
+    "en": "Final consolidated activity (bounded full turn).",
+    "ja": "最終的なアクティビティのまとめ（上限内のターン全体）。"
+  },
+  {
+    "name": "activity.consolidated/empty",
+    "id": "activity.consolidated",
+    "params": {},
+    "en": "Final consolidated activity (bounded full turn).",
+    "ja": "最終的なアクティビティのまとめ（上限内のターン全体）。"
+  },
+  {
+    "name": "activity.consolidated/opaque",
+    "id": "activity.consolidated",
+    "params": {},
+    "en": "Final consolidated activity (bounded full turn).",
+    "ja": "最終的なアクティビティのまとめ（上限内のターン全体）。"
+  }
+]

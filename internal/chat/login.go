@@ -108,12 +108,12 @@ func (f *FrontEnd) LoginUpdate(u relay.Update) {
 		fl = &loginFlow{}
 		l.flows[k] = fl
 	}
-	reply := ""
+	var reply loginReply
 	switch {
 	case u.Link != "":
 		fl.link, fl.showCode, fl.expires, fl.waiting, fl.noCode = u.Link, u.ShowCode, u.Expires, !u.NoCode, u.NoCode
 	case u.Refused != "":
-		reply = "The code was refused: " + u.Refused
+		reply = loginReply{"login.reply.refused", map[string]string{"detail": u.Refused}, "The code was refused: " + u.Refused}
 		fl.waiting = true
 	case u.Done != "":
 		fl.done, fl.detail, fl.waiting, fl.link, fl.showCode = u.Done, u.Detail, false, "", ""
@@ -122,11 +122,11 @@ func (f *FrontEnd) LoginUpdate(u relay.Update) {
 			// Nothing to keep: the message says so once the outage closes,
 			// and the next outage starts afresh.
 			delete(l.flows, k)
-			reply = "Logged in again."
+			reply = loginReply{"login.reply.logged_in", nil, "Logged in again."}
 		case relay.Restored:
 			delete(l.flows, k)
 		case relay.Failed:
-			reply = "The login failed: " + u.Detail
+			reply = loginReply{"login.reply.failed", map[string]string{"detail": u.Detail}, "The login failed: " + u.Detail}
 		}
 	}
 	l.mu.Unlock()
@@ -141,9 +141,41 @@ func (f *FrontEnd) LoginUpdate(u relay.Update) {
 			`UPDATE chat_logins SET ended = ? WHERE client = ? AND outage = ? AND closed = 0`, ended, f.Name, u.Outage)
 	}
 	l.poke()
-	if reply != "" {
-		f.postLogin(f.context(), reply, u.Outage)
+	if reply.id != "" {
+		f.postLogin(f.context(), f.loginReplyText(reply), u.Outage)
 	}
+}
+
+// loginReply is a reply about a relay flow: its catalog entry, and its
+// English words as they were before the catalog.
+type loginReply struct {
+	id      string
+	params  map[string]string
+	english string
+}
+
+// loginReplyText is the reply in the owner's language (MessageLanguage), or
+// its English words when the language or the catalog cannot be read: the
+// reply is never lost.
+func (f *FrontEnd) loginReplyText(r loginReply) string {
+	c, err := f.ownerLoginText()
+	if err != nil {
+		return r.english
+	}
+	text, err := c.reply(r.id, r.params)
+	if err != nil {
+		return r.english
+	}
+	return text
+}
+
+// ownerLoginText is the login text composer in the owner's language.
+func (f *FrontEnd) ownerLoginText() (*loginTextComposer, error) {
+	language, err := f.MessageLanguage(f.People.Owner())
+	if err != nil {
+		return nil, err
+	}
+	return newLoginTextComposer(language)
 }
 
 // ownerConv opens the owner's direct conversation on this service, at the
@@ -234,27 +266,33 @@ func (f *FrontEnd) direct(in surface.Inbound) {
 	code := strings.TrimSpace(in.Text)
 	switch {
 	case len(waiting) == 0:
-		f.postDirect(f.context(), "Not waiting for a code.")
+		f.postDirect(f.context(), f.loginReplyText(notWaitingReply))
 		return
 	case len(waiting) > 1:
 		// A code given to the wrong login is refused there, and is spent.
-		f.postDirect(f.context(), "More than one login waits for a code: send it as a reply to the message whose link you used.")
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.several_waiting", nil,
+			"More than one login waits for a code: send it as a reply to the message whose link you used."}))
 		return
 	case code == "" || strings.IndexFunc(code, func(c rune) bool { return unicode.IsSpace(c) || !unicode.IsPrint(c) }) >= 0:
-		f.postDirect(f.context(), "That does not look like a code: a code is one word without spaces.")
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.not_a_code", nil,
+			"That does not look like a code: a code is one word without spaces."}))
 		return
 	}
 	if f.Relay == nil {
-		f.postDirect(f.context(), "Not waiting for a code.")
+		f.postDirect(f.context(), f.loginReplyText(notWaitingReply))
 		return
 	}
 	// The relay tells how the code went (a refusal, or the end).
 	k := waiting[0]
 	if err := f.Relay.Code(f.context(), f.from(in.Author), k.agent, k.outage, code); err != nil {
 		f.Log.Warn("chat: the relay took no code", "agent", k.agent, "outage", k.outage, "err", err)
-		f.postDirect(f.context(), "The code was not taken: "+err.Error())
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.code_not_taken",
+			map[string]string{"error": err.Error()}, "The code was not taken: " + err.Error()}))
 	}
 }
+
+// notWaitingReply is the reply to a code when no login waits for one.
+var notWaitingReply = loginReply{"login.direct.not_waiting", nil, "Not waiting for a code."}
 
 // waitingLogins returns the logins that wait for a code.
 func (f *FrontEnd) waitingLogins() []loginKey {
@@ -275,7 +313,20 @@ func (f *FrontEnd) waitingLogins() []loginKey {
 // link". A press that
 // does nothing writes one log line.
 func (f *FrontEnd) Choice(s surface.Selection) {
+	if f.Scopes[s.Ref.Conv.Channel].Unlisted && s.Author.Kind != surface.Person {
+		return
+	}
+	if rest, ok := strings.CutPrefix(s.Token, reportSendToken); ok {
+		f.bg.Add(1)
+		go func() { defer f.bg.Done(); f.pressReportSend(s, rest) }()
+		return
+	}
 	if rest, ok := strings.CutPrefix(s.Token, reportSummaryToken); ok {
+		// Report offers live in DMs, outside the originating scope's
+		// channel. They still require a person, even with an owner's ID.
+		if s.Author.Kind != surface.Person {
+			return
+		}
 		f.bg.Add(1)
 		go func() { defer f.bg.Done(); f.pressReportSummary(s, rest) }()
 		return
@@ -317,7 +368,8 @@ func (f *FrontEnd) Choice(s surface.Selection) {
 	}
 	if err := f.Relay.Start(f.context(), f.from(s.Author), k.agent, k.outage); err != nil {
 		f.Log.Warn("chat: a new sign-in link failed", "agent", k.agent, "outage", k.outage, "err", err)
-		f.postDirect(f.context(), "No new link: "+err.Error())
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.no_new_link",
+			map[string]string{"error": err.Error()}, "No new link: " + err.Error()}))
 	}
 }
 
@@ -565,29 +617,47 @@ func (f *FrontEnd) showOutage(ctx context.Context, o *outage, m surface.Message,
 	return nil
 }
 
-// loginMessage is what the owner's message about an outage shows.
+// loginMessage is what the owner's message about an outage shows, in the
+// owner's language (MessageLanguage). When the language or the catalog
+// cannot be read, it is the English message (englishLoginMessage): the
+// message is never lost.
 func (f *FrontEnd) loginMessage(ctx context.Context, o outage) surface.Message {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s on %s is logged out.\n", o.agent, f.Instance)
-	if o.dir != "" {
-		fmt.Fprintf(&b, "Its configuration directory:\n%s\n", f.verbatim(o.dir))
+	p := f.loginPresentation(ctx, o)
+	token := loginKey{o.agent, o.id}.token()
+	c, err := f.ownerLoginText()
+	if err != nil {
+		return englishLoginMessage(p, token)
 	}
-	fmt.Fprintf(&b, "Stopped threads (%d):\n", len(o.threads))
+	t, err := c.outage(p)
+	if err != nil {
+		return englishLoginMessage(p, token)
+	}
+	m := surface.Message{Text: t.Text}
+	if t.NewLinkLabel != "" {
+		m.Choices = []surface.Choice{{Label: t.NewLinkLabel, Token: token}}
+	}
+	return m
+}
+
+// loginPresentation is what the owner's message about an outage shows, in
+// no language yet.
+func (f *FrontEnd) loginPresentation(ctx context.Context, o outage) loginOutagePresentation {
+	p := loginOutagePresentation{Agent: o.agent, Instance: f.Instance}
+	if o.dir != "" {
+		p.ConfigDirectory = f.verbatim(o.dir)
+	}
 	api := f.API(control.Caller{Principal: f.ownerPrincipal(), Scopes: f.scopeList(), May: control.OpRead})
 	for i, t := range o.threads {
-		if i == maxListed {
-			fmt.Fprintf(&b, "…and %d more.\n", len(o.threads)-maxListed)
-			break
-		}
 		name := fmt.Sprintf("#%d", t)
-		if d, err := api.Thread(ctx, t, 0, 0); err == nil {
-			name = fmt.Sprintf("#%d %s", d.ID, d.Title)
+		// The threads past maxListed are only counted: not looked up.
+		if i < maxListed {
+			if d, err := api.Thread(ctx, t, 0, 0); err == nil {
+				name = fmt.Sprintf("#%d %s", d.ID, d.Title)
+			}
 		}
-		fmt.Fprintf(&b, "- %s\n", name)
+		p.Threads = append(p.Threads, name)
 	}
-	m := surface.Message{}
 	k := loginKey{o.agent, o.id}
-	button := []surface.Choice{{Label: "New link", Token: k.token()}}
 	l := f.loginState()
 	l.mu.Lock()
 	fl := l.flows[k]
@@ -598,25 +668,60 @@ func (f *FrontEnd) loginMessage(ctx context.Context, o outage) surface.Message {
 	l.mu.Unlock()
 	switch {
 	case o.closed:
-		b.WriteString("Logged in again.")
+		p.State = "restored"
 	case f.Relay == nil:
-		b.WriteString("Log the agent in again at the host.")
+		p.State = "no-relay"
 	case flow.link != "":
-		b.WriteString("Sign in at " + flow.link + "\n")
-		if flow.showCode != "" {
-			b.WriteString("Code to enter there: " + flow.showCode + "\n")
+		p.State, p.Link, p.Code, p.NoCode, p.Deadline = "link", flow.link, flow.showCode, flow.noCode, flow.expires
+	case flow.done == relay.Expired:
+		p.State = "expired"
+	case flow.done == relay.Failed:
+		p.State, p.Detail = "failed", flow.detail
+	default:
+		p.State = "start"
+	}
+	return p
+}
+
+// englishLoginMessage is the owner's message about an outage in English,
+// as it was before the catalog. token is the "New link" button's.
+func englishLoginMessage(p loginOutagePresentation, token string) surface.Message {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s on %s is logged out.\n", p.Agent, p.Instance)
+	if p.ConfigDirectory != "" {
+		fmt.Fprintf(&b, "Its configuration directory:\n%s\n", p.ConfigDirectory)
+	}
+	fmt.Fprintf(&b, "Stopped threads (%d):\n", len(p.Threads))
+	for i, name := range p.Threads {
+		if i == maxListed {
+			fmt.Fprintf(&b, "…and %d more.\n", len(p.Threads)-maxListed)
+			break
 		}
-		if flow.noCode {
-			b.WriteString("Nothing to send back here: the login ends by itself once you have signed in, until " + flow.expires.UTC().Format("15:04 UTC") + ".")
+		fmt.Fprintf(&b, "- %s\n", name)
+	}
+	m := surface.Message{}
+	button := []surface.Choice{{Label: "New link", Token: token}}
+	switch p.State {
+	case "restored":
+		b.WriteString("Logged in again.")
+	case "no-relay":
+		b.WriteString("Log the agent in again at the host.")
+	case "link":
+		b.WriteString("Sign in at " + p.Link + "\n")
+		if p.Code != "" {
+			b.WriteString("Code to enter there: " + p.Code + "\n")
+		}
+		if p.NoCode {
+			b.WriteString("Nothing to send back here: the login ends by itself once you have signed in, until " + p.Deadline.UTC().Format("15:04 UTC") + ".")
 		} else {
-			b.WriteString("Then send the code you get here, until " + flow.expires.UTC().Format("15:04 UTC") + ".")
+			b.WriteString("Then send the code you get here, until " + p.Deadline.UTC().Format("15:04 UTC") + ".")
 		}
 		m.Choices = button
-	case flow.done == relay.Expired:
+	case "expired":
 		b.WriteString("The sign-in link has expired. Press the button for a new one.")
 		m.Choices = button
-	case flow.done == relay.Failed:
-		b.WriteString("The login failed: " + flow.detail + "\nPress the button to try again.")
+	case "failed":
+		b.WriteString("The login failed: " + p.Detail + "\nPress the button to try again.")
 		m.Choices = button
 	default:
 		b.WriteString("Press the button for a sign-in link.")

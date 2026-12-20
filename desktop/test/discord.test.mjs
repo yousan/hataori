@@ -49,6 +49,18 @@ test('verified account requires native consent; token is stdin-only and saved ou
   await assert.rejects(f.connection.request({ action: 'confirm', nonce }, f.context));
 });
 
+test('saved outcome ends the helper stdin so confirm and Quit return without killing it', async () => {
+  const f = fixture();
+  await f.begin(); f.event({ event: 'verified', nonce, account });
+  let killed = false; f.child.kill = () => { killed = true; };
+  const confirm = f.connection.request({ action: 'confirm', nonce }, f.context);
+  await Promise.resolve();
+  f.event({ event: 'saved', nonce, account });
+  // The fixture helper exits only once its stdin ends, like one blocked reading it.
+  assert.equal((await confirm).status, 'saved'); assert.equal(f.child.stdin.writableEnded, true);
+  await f.connection.cancel(); assert.equal(f.connection.attempt, undefined); assert.equal(killed, false);
+});
+
 test('cancellation before/after proof, native refusal, expiry and wrong frame grant nothing', async () => {
   for (const mode of ['before', 'after', 'native', 'expired', 'frame']) {
     const f = fixture(async () => false); await f.begin();
