@@ -189,11 +189,20 @@ type WorkerFallback struct {
 
 // Supervisor is the "supervisor" section of a scope.
 type Supervisor struct {
-	Agent        string              // "agent": the adapter that runs it; the instance's when empty
-	Model        string              // "model": the selected agent's model order when empty
-	Effort       string              // "effort": supervisor.DefaultEffort when empty
-	Fallback     *SupervisorFallback // "fallback": explicit alternative while the main usage window is exhausted; nil disables it
-	Instructions string              // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	// Answer policy for person messages; defaults preserve called-only channels
+	// and existing threads, and plain input in threads opened by hataori.
+	RequireMention             bool
+	RequireMentionInThreads    bool
+	RequireMentionInOwnThreads bool
+	IgnoreOtherMentions        bool
+	// PrivateThreads permits private conversations, whose shared scope context
+	// is still available to the scope's people and other conversations.
+	PrivateThreads bool
+	Agent          string              // "agent": the adapter that runs it; the instance's when empty
+	Model          string              // "model": the selected agent's model order when empty
+	Effort         string              // "effort": supervisor.DefaultEffort when empty
+	Fallback       *SupervisorFallback // "fallback": explicit alternative while the main usage window is exhausted; nil disables it
+	Instructions   string              // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
 	// "window_pace", "window_margin" (5 when absent) and "window_stop" (95
 	// when absent): the provider window pace (#1813). Margin and Stop are
 	// percentages.
@@ -382,33 +391,38 @@ type SupervisorFallback struct {
 }
 
 type fileSupervisor struct {
-	Agent          string              `json:"agent"`
-	Model          string              `json:"model"`
-	Effort         string              `json:"effort"`
-	Fallback       *SupervisorFallback `json:"fallback"`
-	Instructions   string              `json:"instructions"`
-	WindowPace     bool                `json:"window_pace"`
-	WindowMargin   *float64            `json:"window_margin"`
-	WindowStop     *float64            `json:"window_stop"`
-	Quiet          string              `json:"quiet"`
-	WakeEvery      string              `json:"wake_every"`
-	OutputMax      *int                `json:"output_max"`
-	ThreadsMax     *int                `json:"threads_max"`
-	TurnsPerHour   *int                `json:"turns_per_hour"`
-	SendsPerHour   *int                `json:"sends_per_hour"`
-	TokensPerDay   *int64              `json:"tokens_per_day"`
-	LoopCycles     *int                `json:"loop_cycles"`
-	RemindersMax   *int                `json:"reminders_max"`
-	Conversations  *bool               `json:"conversations"`
-	AtOnce         *int                `json:"conversations_at_once"`
-	Repos          []string            `json:"repos"`
-	Autonomy       string              `json:"autonomy"`
-	Report         string              `json:"report"`
-	ReportEvery    string              `json:"report_every"`
-	Mention        string              `json:"mention"`
-	TrustedAuthors []string            `json:"trusted_authors"`
-	Files          []string            `json:"files"`
-	QuietHours     *struct {
+	RequireMention             *bool               `json:"require_mention"`
+	RequireMentionInThreads    *bool               `json:"require_mention_in_threads"`
+	RequireMentionInOwnThreads *bool               `json:"require_mention_in_own_threads"`
+	IgnoreOtherMentions        *bool               `json:"ignore_other_mentions"`
+	PrivateThreads             *bool               `json:"private_threads"`
+	Agent                      string              `json:"agent"`
+	Model                      string              `json:"model"`
+	Effort                     string              `json:"effort"`
+	Fallback                   *SupervisorFallback `json:"fallback"`
+	Instructions               string              `json:"instructions"`
+	WindowPace                 bool                `json:"window_pace"`
+	WindowMargin               *float64            `json:"window_margin"`
+	WindowStop                 *float64            `json:"window_stop"`
+	Quiet                      string              `json:"quiet"`
+	WakeEvery                  string              `json:"wake_every"`
+	OutputMax                  *int                `json:"output_max"`
+	ThreadsMax                 *int                `json:"threads_max"`
+	TurnsPerHour               *int                `json:"turns_per_hour"`
+	SendsPerHour               *int                `json:"sends_per_hour"`
+	TokensPerDay               *int64              `json:"tokens_per_day"`
+	LoopCycles                 *int                `json:"loop_cycles"`
+	RemindersMax               *int                `json:"reminders_max"`
+	Conversations              *bool               `json:"conversations"`
+	AtOnce                     *int                `json:"conversations_at_once"`
+	Repos                      []string            `json:"repos"`
+	Autonomy                   string              `json:"autonomy"`
+	Report                     string              `json:"report"`
+	ReportEvery                string              `json:"report_every"`
+	Mention                    string              `json:"mention"`
+	TrustedAuthors             []string            `json:"trusted_authors"`
+	Files                      []string            `json:"files"`
+	QuietHours                 *struct {
 		From string `json:"from"`
 		To   string `json:"to"`
 		Zone string `json:"zone"`
@@ -465,6 +479,9 @@ type Cleanup struct {
 	// of a thread closed for longer is removed, through the same proof as
 	// hataori remove; "remove_closed_after". Zero, when absent: off.
 	RemoveClosedAfter time.Duration
+	// CloseAsleepAfter closes ordinary worker threads asleep longer than this.
+	// Zero, when absent: off.
+	CloseAsleepAfter time.Duration
 	// CheckTimeout bounds one removal check, the fetch of every remote's
 	// refs included; "check_timeout", DefaultCheckTimeout when absent.
 	CheckTimeout time.Duration
@@ -478,12 +495,13 @@ const DefaultTrashRetention = 7 * 24 * time.Hour
 const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
-	UnreadableIgnore []string `json:"unreadable_ignore"`
-	Disposable       []string `json:"disposable"`
-	TrashRetention   string   `json:"trash_retention"`
-	OtherRoots       []string `json:"other_roots"`
-	RemoveClosed     string   `json:"remove_closed_after"`
-	CheckTimeout     string   `json:"check_timeout"`
+	UnreadableIgnore []string        `json:"unreadable_ignore"`
+	Disposable       []string        `json:"disposable"`
+	TrashRetention   string          `json:"trash_retention"`
+	OtherRoots       []string        `json:"other_roots"`
+	RemoveClosed     string          `json:"remove_closed_after"`
+	CloseAsleep      json.RawMessage `json:"close_asleep_after"`
+	CheckTimeout     string          `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -848,6 +866,23 @@ func ParseConfig(data []byte) (*Config, error) {
 				TurnsPerHour: DefaultTurnsPerHour, SendsPerHour: DefaultSendsPerHour, TokensPerDay: DefaultTokensPerDay,
 				LoopCycles: DefaultLoopCycles, RemindersMax: DefaultRemindersMax, Conversations: true,
 				ConversationsAtOnce: DefaultConversationsAtOnce, Autonomy: AutonomyPropose}
+			sc.Supervisor.RequireMention = true
+			sc.Supervisor.RequireMentionInThreads = true
+			sc.Supervisor.IgnoreOtherMentions = true
+			for _, b := range []struct {
+				value *bool
+				to    *bool
+			}{
+				{sv.RequireMention, &sc.Supervisor.RequireMention},
+				{sv.RequireMentionInThreads, &sc.Supervisor.RequireMentionInThreads},
+				{sv.RequireMentionInOwnThreads, &sc.Supervisor.RequireMentionInOwnThreads},
+				{sv.IgnoreOtherMentions, &sc.Supervisor.IgnoreOtherMentions},
+				{sv.PrivateThreads, &sc.Supervisor.PrivateThreads},
+			} {
+				if b.value != nil {
+					*b.to = *b.value
+				}
+			}
 			switch a := strings.TrimSpace(sv.Autonomy); a {
 			case "":
 			case AutonomyWatch, AutonomyPropose, AutonomyAct:
@@ -1089,6 +1124,18 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 			return c, fmt.Errorf("config: key %q: %q is not an absolute path", key, r)
 		}
 		c.OtherRoots = append(c.OtherRoots, filepath.Clean(r))
+	}
+	if f.CloseAsleep != nil {
+		var value string
+		if err := json.Unmarshal(f.CloseAsleep, &value); err != nil || string(f.CloseAsleep) == "null" {
+			return c, fmt.Errorf("config: key %q: expected a positive Go duration string", "cleanup.close_asleep_after")
+		}
+		r := strings.TrimSpace(value)
+		d, err := time.ParseDuration(r)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"720h\"", "cleanup.close_asleep_after", r)
+		}
+		c.CloseAsleepAfter = d
 	}
 	if r := strings.TrimSpace(f.RemoveClosed); r != "" {
 		d, err := time.ParseDuration(r)

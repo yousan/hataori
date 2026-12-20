@@ -301,17 +301,19 @@ func (f *FrontEnd) litOf(ctx context.Context, r *reader, thread control.ThreadID
 
 // pingRow is the one ping at a turn's end: a short line that names how it
 // ended, in the thread, as a reply to the sender's message when that is in
-// the thread, else to the thread's prompt. A confined thread (sv), such as
+// the thread, else to the thread's prompt. The line is the thread catalog's
+// thread.ping entry of the event's scope's language (ScopeLanguage); the
+// English words here are its fallback. A confined thread (sv), such as
 // a conversation a call opened, is never started with a prompt row
 // (FrontEnd.start): there the ping replies to nothing, rather than wait for
 // that row through the outbox's retries and come after later output (#2015).
 func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *lit, ping, outcome string, sv bool, convs []surface.Conversation) Row {
-	text := "Done."
+	text := f.scopeLine(e.Scope, "thread.ping.done", "Done.")
 	switch outcome {
 	case "failure":
-		text = "The turn failed."
+		text = f.scopeLine(e.Scope, "thread.ping.failed", "The turn failed.")
 	case "blocked":
-		text = "Waiting for your answer."
+		text = f.scopeLine(e.Scope, "thread.ping.waiting", "Waiting for your answer.")
 	}
 	conv := convs[0]
 	row := Row{Event: e.Pos, Part: pingPart, Decoration: true, Message: surface.Message{Text: text, Notify: []string{ping}}}

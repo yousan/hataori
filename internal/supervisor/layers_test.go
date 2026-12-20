@@ -171,7 +171,7 @@ func TestUserFilesGrantNothing(t *testing.T) {
 		t.Fatalf("the token is bound to %#v with SOUL.md, and to %#v without", tokens.bound[1], tokens.bound[0])
 	}
 	key := "" // a bound launch keeps this identity during shutdown too
-	if !reflect.DeepEqual(tokens.bound[1], s.apiOf("c1", 1, Propose, &key)) {
+	if !reflect.DeepEqual(tokens.bound[1], s.apiOf("c1", 1, Propose, &key, 1)) {
 		t.Fatalf("the token is not bound to the supervisor's caller under propose")
 	}
 	if !reflect.DeepEqual(without.MCP, with.MCP) {
