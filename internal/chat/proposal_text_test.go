@@ -27,8 +27,8 @@ func TestProposalHeadingWithoutALanguageIsUnchanged(t *testing.T) {
 			"start a thread in repo {{.machine}} <b>&</b>?"},
 		{"start all settings", eventData{Number: 3, Action: "start", Repo: "r", Agent: "agent {{.agent}}", Model: "opus", Effort: "high", Machine: "mac-1"},
 			"start a thread in r (agent agent {{.agent}}, model opus, effort high, machine mac-1)?"},
-		{"research", eventData{Number: 4, Action: "start", Research: true, Repo: "r", Agent: "claude"},
-			"start a read-only research thread, without the repository's settings, in r (agent claude)?"},
+		{"research", eventData{Number: 4, Action: "start", Research: true, Repo: "r", Agent: "agent-1"},
+			"start a read-only research thread, without the repository's settings, in r (agent agent-1)?"},
 		{"send", eventData{Number: 5, Action: "send", Target: 42},
 			"send to thread 42?"},
 		{"send as answer", eventData{Number: 5, Action: "send", Target: 42, Question: "q1", Model: "opus"},
@@ -42,15 +42,12 @@ func TestProposalHeadingWithoutALanguageIsUnchanged(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, scope := range []string{channel, "unknown"} {
-				if got := f.proposalTextInScope(scope, c.data); got != c.want {
-					t.Errorf("proposalTextInScope in %q: %q, want %q", scope, got, c.want)
+				if got := f.proposalText(scope, c.data); got != c.want {
+					t.Errorf("proposalText in %q: %q, want %q", scope, got, c.want)
 				}
 				if got, want := f.proposalHeading(scope, c.data), "Proposal "+strconv.FormatInt(c.data.Number, 10)+" of the supervisor:\n"+c.want; got != want {
 					t.Errorf("proposalHeading in %q: %q, want %q", scope, got, want)
 				}
-			}
-			if got := proposalText(c.data); got != c.want {
-				t.Errorf("proposalText: %q, want %q", got, c.want)
 			}
 		})
 	}
@@ -67,15 +64,17 @@ func TestProposalHeadingWithoutALanguageIsUnchanged(t *testing.T) {
 // pass through byte for byte in both languages.
 func TestProposalHeadingFollowsTheScope(t *testing.T) {
 	f := &FrontEnd{Scopes: map[string]Scope{channel: {Enabled: true, Language: "ja"}, "c2": {Enabled: true}}}
+	// No language anywhere: its lines are pinned by the test above.
+	english := &FrontEnd{}
 	for _, c := range []struct {
 		name string
 		data eventData
 		ja   string
 	}{
-		{"start all settings", eventData{Number: 3, Action: "start", Repo: "repo {{.repo}}", Agent: "claude {{.agent}}", Model: "opus", Effort: "high", Machine: "mac-1"},
-			"スーパーバイザーの提案 3:\nrepo {{.repo}} でスレッドを開始する (エージェント claude {{.agent}}, モデル opus, 推論の強度 high, マシン mac-1)?"},
-		{"research", eventData{Number: 4, Action: "start", Research: true, Repo: "r", Agent: "claude"},
-			"スーパーバイザーの提案 4:\nr でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (エージェント claude)?"},
+		{"start all settings", eventData{Number: 3, Action: "start", Repo: "repo {{.repo}}", Agent: "agent-1 {{.agent}}", Model: "opus", Effort: "high", Machine: "mac-1"},
+			"スーパーバイザーの提案 3:\nrepo {{.repo}} でスレッドを開始する (エージェント agent-1 {{.agent}}, モデル opus, 推論の強度 high, マシン mac-1)?"},
+		{"research", eventData{Number: 4, Action: "start", Research: true, Repo: "r", Agent: "agent-1"},
+			"スーパーバイザーの提案 4:\nr でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (エージェント agent-1)?"},
 		{"send", eventData{Number: 5, Action: "send", Target: 42},
 			"スーパーバイザーの提案 5:\nスレッド 42 に送信する?"},
 		{"send as answer", eventData{Number: 5, Action: "send", Target: 42, Question: "q1", Model: "opus"},
@@ -91,7 +90,7 @@ func TestProposalHeadingFollowsTheScope(t *testing.T) {
 			if got := f.proposalHeading(channel, c.data); got != c.ja {
 				t.Errorf("proposalHeading in ja scope: %q, want %q", got, c.ja)
 			}
-			if got, want := f.proposalHeading("c2", c.data), "Proposal "+strconv.FormatInt(c.data.Number, 10)+" of the supervisor:\n"+proposalText(c.data); got != want {
+			if got, want := f.proposalHeading("c2", c.data), english.proposalHeading("c2", c.data); got != want {
 				t.Errorf("proposalHeading in untranslated scope: %q, want %q", got, want)
 			}
 		})
@@ -109,8 +108,8 @@ func TestProposalMadeFollowsTheThreadsScope(t *testing.T) {
 		want    string
 	}{
 		{channel,
-			map[string]any{"request": "req1", "number": 7, "action": "start", "repo": "repo-ja", "agent": "claude", "model": "opus", "text": "stored {{.text}} text"},
-			"スーパーバイザーの提案 7:\n[verbatim]\nrepo-ja でスレッドを開始する (エージェント claude, モデル opus)?\n[end of verbatim]\n[verbatim]\nstored {{.text}} text\n[end of verbatim]"},
+			map[string]any{"request": "req1", "number": 7, "action": "start", "repo": "repo-ja", "agent": "agent-1", "model": "opus", "text": "stored {{.text}} text"},
+			"スーパーバイザーの提案 7:\n[verbatim]\nrepo-ja でスレッドを開始する (エージェント agent-1, モデル opus)?\n[end of verbatim]\n[verbatim]\nstored {{.text}} text\n[end of verbatim]"},
 		{"c2",
 			map[string]any{"request": "req2", "number": 8, "action": "send", "target": 42, "question": "q1", "text": "stored send"},
 			"Proposal 8 of the supervisor:\n[verbatim]\nsend to thread 42, as the answer to its open question?\n[end of verbatim]\n[verbatim]\nstored send\n[end of verbatim]"},

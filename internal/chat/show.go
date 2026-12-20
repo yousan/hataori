@@ -275,52 +275,12 @@ type eventData struct {
 	ReasonParams map[string]string `json:"reason_params"`
 }
 
-// proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which agent, model and effort, and its text.
-func proposalText(d eventData) string {
-	var with []string
-	if d.Agent != "" {
-		with = append(with, "agent "+d.Agent)
-	}
-	if d.Model != "" {
-		with = append(with, "model "+d.Model)
-	}
-	if d.Effort != "" {
-		with = append(with, "effort "+d.Effort)
-	}
-	if d.Machine != "" {
-		with = append(with, "machine "+d.Machine)
-	}
-	what := fmt.Sprintf("start a thread in %s", d.Repo)
-	if d.Research {
-		what = fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo)
-	}
-	if d.Action == "send" {
-		what = fmt.Sprintf("send to thread %d", d.Target)
-		if d.Deferred != 0 {
-			what = fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target)
-		}
-		if d.Question != "" {
-			what += ", as the answer to its open question"
-		}
-	}
-	if len(with) > 0 {
-		what += " (" + strings.Join(with, ", ") + ")"
-	}
-	text := what + "?"
-	if line := store.OutsideLine(d.Outside); line != "" {
-		text = line + "\n" + text
-	}
-	return text
-}
-
-// proposalTextInScope is proposalText in the language of scope: the target
-// and the settings come from the question catalog, with the English words
-// of proposalText as the fallback for each entry, so a scope with no
-// language set renders byte for byte as proposalText. The repository,
-// numbers, setting values, the outside-text line and the final question
-// mark stay as the event stored them.
-func (f *FrontEnd) proposalTextInScope(scope string, d eventData) string {
+// proposalText is how a supervisor's proposal is put to a person, in the
+// language of scope: what it would do, where, and with which agent, model,
+// effort and machine. The values and the outside-text line are shown as they
+// are. The English words are the text when the catalog cannot be read; the
+// question catalog's inventory points at them.
+func (f *FrontEnd) proposalText(scope string, d eventData) string {
 	var with []string
 	if d.Agent != "" {
 		with = append(with, f.questionText(scope, "question.setting.agent", "agent "+d.Agent, map[string]string{"agent": d.Agent}))
@@ -366,15 +326,11 @@ func (f *FrontEnd) proposalTextInScope(scope string, d eventData) string {
 	return text
 }
 
-// proposalHeading is the confirmation heading for a proposal of scope:
-// the question catalog's heading, with the target of
-// proposalTextInScope shown verbatim. A scope with no language set renders
-// byte for byte as before the catalog.
+// proposalHeading is the heading of a proposal's confirmation in the language
+// of scope, with proposalText shown verbatim.
 func (f *FrontEnd) proposalHeading(scope string, d eventData) string {
-	target := f.verbatim(f.proposalTextInScope(scope, d))
-	return f.questionText(scope, "question.proposal.heading",
-		fmt.Sprintf("Proposal %d of the supervisor:\n%s", d.Number, f.verbatim(proposalText(d))),
-		map[string]string{"proposal": strconv.FormatInt(d.Number, 10), "target": target})
+	target := f.verbatim(f.proposalText(scope, d))
+	return f.questionText(scope, "question.proposal.heading", fmt.Sprintf("Proposal %d of the supervisor:\n%s", d.Number, target), map[string]string{"proposal": strconv.FormatInt(d.Number, 10), "target": target})
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
