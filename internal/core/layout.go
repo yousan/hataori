@@ -163,6 +163,15 @@ func (a *api) Layout(ctx context.Context) ([]control.ChatLayout, error) {
 				}
 				nc := control.LayoutChannel{ID: ch.ID, Name: a.layoutText(ch.Name), URL: a.layoutText(ch.URL), Scope: scope, Threads: []control.LayoutThread{}}
 				for _, th := range ch.Threads {
+					if t, ok := linked[[2]string{ch.ID, th.ID}]; ok {
+						hidden, err := a.privateFromSession(ctx, t.id)
+						if err != nil {
+							return nil, err
+						}
+						if hidden {
+							continue
+						}
+					}
 					nt := control.LayoutThread{ID: th.ID, Name: a.layoutText(th.Name), URL: a.layoutText(th.URL)}
 					if t, ok := linked[[2]string{ch.ID, th.ID}]; ok && a.sees(t.scope) {
 						nt.Thread = t.id
