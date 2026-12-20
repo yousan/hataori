@@ -99,7 +99,7 @@ func TestNoticesGoToTheOwnThread(t *testing.T) {
 				t.Fatalf("the budget held nothing: %v, %v", until, err)
 			}
 			g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Tell: tell, Log: c.Log}
-			g.tell(ctx, worker, 3, 0)
+			g.tell(ctx, worker, 3, 0, 0)
 			if fmt.Sprint(told) != fmt.Sprint([]control.ThreadID{own, own}) {
 				t.Errorf("told in threads %v, want twice in %d", told, own)
 			}

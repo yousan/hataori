@@ -133,7 +133,7 @@ func (c *Core) reopenOnWorker(ctx context.Context, id control.ThreadID, principa
 		if err := c.Machine.ApplyTx(done, tx, r.session, session.Input{Kind: session.Reopen, Principal: principal, Reason: session.ReasonReopen}); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(done, `UPDATE threads SET workspace=?,trash='',reopen_placed='' WHERE id=?`, handle, int64(id)); err != nil {
+		if _, err := tx.ExecContext(done, `UPDATE threads SET workspace=?,trash='',reopen_placed='',closed_by_age=0 WHERE id=?`, handle, int64(id)); err != nil {
 			return err
 		}
 		data, _ := json.Marshal(map[string]any{"session": r.session, "workspace": how, "conversation": out.Conversation, "principal": principal})

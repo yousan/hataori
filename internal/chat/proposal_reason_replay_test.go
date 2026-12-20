@@ -333,6 +333,7 @@ func replayProposalReason(t *testing.T, source control.Event, language, want str
 // replay neither runs the approved call again nor changes the proposal.
 func TestProposalReasonDurableReplay(t *testing.T) {
 	const line = "Approved by alice, but proposal 3 was not sent: %s."
+	const jaLine = "alice が承認しましたが、提案 3 は送信されませんでした: %s。"
 	type replayCase struct {
 		name   string
 		source func(t *testing.T) control.Event
@@ -343,16 +344,16 @@ func TestProposalReasonDurableReplay(t *testing.T) {
 			return proposalReasonEvent(t, "4.12", "event-proposal_answered.json", nonDeferred)
 		},
 		fmt.Sprintf(line, "the plugin guard stopped it at before_agent_run"),
-		fmt.Sprintf(line, "プラグイン guard が before_agent_run で操作を停止しました")}}
+		fmt.Sprintf(jaLine, "プラグイン guard が before_agent_run で操作を停止しました")}}
 	for _, ex := range proposalExamples(t) {
 		cases = append(cases, replayCase{"code_" + ex.Code,
 			func(t *testing.T) control.Event {
 				return proposalReasonEvent(t, "4.22", "event-proposal_answered.json", nonDeferred, withReason(ex.Code, ex.Values, ex.EN))
 			},
-			fmt.Sprintf(line, ex.EN), fmt.Sprintf(line, ex.JA)})
+			fmt.Sprintf(line, ex.EN), fmt.Sprintf(jaLine, ex.JA)})
 	}
 	generic := func(name string, source func(t *testing.T) control.Event) replayCase {
-		return replayCase{name, source, fmt.Sprintf(line, "the call was refused"), fmt.Sprintf(line, "呼び出しは拒否されました")}
+		return replayCase{name, source, fmt.Sprintf(line, "the call was refused"), fmt.Sprintf(jaLine, "呼び出しは拒否されました")}
 	}
 	cases = append(cases,
 		// Stored before codes: its English words are never translated.
@@ -402,7 +403,7 @@ func TestProposalReasonDurableReplay(t *testing.T) {
 // losing reason_code, the notice taking another scope's language, and the
 // outbox forgetting the identity of a notice it posted.
 func TestProposalReasonDurableReplayControls(t *testing.T) {
-	const want = "Approved by alice, but proposal 3 was not sent: プラグイン guard が before_agent_run で操作を停止しました."
+	const want = "alice が承認しましたが、提案 3 は送信されませんでした: プラグイン guard が before_agent_run で操作を停止しました。"
 	for _, tc := range []struct {
 		name  string
 		fault proposalReplayFault

@@ -48,12 +48,15 @@ func (f *FrontEnd) questionMessage(request, text string, choices []string, multi
 // confirmationMessage shows exactly the stored text, with its target and
 // other metadata outside it. Drivers split long posts and put choices only
 // on the last part. Lookup and release requests use this same presentation.
-func (f *FrontEnd) confirmationMessage(request, heading, text string) surface.Message {
-	choices := []string{"Approve", "Refuse"}
+// The Approve and Refuse labels and the no-buttons line are in the language
+// of the scope the confirmation is shown in; the choice tokens, the request
+// and the option's index, are the same in every language.
+func (f *FrontEnd) confirmationMessage(scope, request, heading, text string) surface.Message {
+	choices := []string{f.questionText(scope, "question.approve", "Approve", nil), f.questionText(scope, "question.refuse", "Refuse", nil)}
 	m := f.questionMessage(request, "", choices, false)
 	m.Text = heading + "\n" + f.verbatim(text)
 	if !f.withButtons(choices, false) {
-		m.Text += "\nThis chat service shows no buttons, so this cannot be approved here."
+		m.Text += f.questionText(scope, "question.no_buttons", "\nThis chat service shows no buttons, so this cannot be approved here.", nil)
 	}
 	return m
 }
