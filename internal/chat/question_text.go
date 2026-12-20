@@ -30,6 +30,16 @@ func (f *FrontEnd) questionEnd(scope string, answered bool, answer string) strin
 	if answered {
 		id, english, values = "question.answered", "Answered: "+answer, map[string]string{"answer": answer}
 	}
+	return f.questionText(scope, id, english, values)
+}
+
+// questionText renders the question catalog's entry id, with the values
+// params, in the language of scope's threads (ScopeLanguage), from the
+// catalog that loadQuestionText reads. The values are inserted as they are,
+// never translated or read as a template. english is the entry's English
+// words: the line when the language or the embedded catalog cannot be read,
+// which the catalog's tests rule out.
+func (f *FrontEnd) questionText(scope, id, english string, values map[string]string) string {
 	language, err := f.ScopeLanguage(scope)
 	if err != nil {
 		return english
