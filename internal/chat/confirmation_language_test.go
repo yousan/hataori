@@ -133,9 +133,9 @@ func TestAPressedConfirmationAnswersAsInEnglish(t *testing.T) {
 					}
 					return false
 				})
-				approve, refuse := "Approve", "Refuse"
+				approve, refuse, proposal := "Approve", "Refuse", "Proposal 7 of the supervisor:\n"
 				if language == "ja" {
-					approve, refuse = "承認", "拒否"
+					approve, refuse, proposal = "承認", "拒否", "スーパーバイザーの提案 7:\n"
 				}
 				if msg.Message.Choices[0].Label != approve || msg.Message.Choices[1].Label != refuse {
 					t.Fatalf("choices %+v, want %q and %q", msg.Message.Choices, approve, refuse)
@@ -158,7 +158,7 @@ func TestAPressedConfirmationAnswersAsInEnglish(t *testing.T) {
 				}
 				waitFor(t, "the proposal", func() bool {
 					for _, call := range f.driver.Calls(f.conv(asksIn)) {
-						if call.Op == fake.OpPost && strings.HasPrefix(call.Message.Text, "Proposal 7 of the supervisor:\n") && len(call.Message.Choices) == 2 {
+						if call.Op == fake.OpPost && strings.HasPrefix(call.Message.Text, proposal) && len(call.Message.Choices) == 2 {
 							if call.Message.Choices[0].Label != approve || call.Message.Choices[1].Label != refuse {
 								t.Errorf("proposal choices %+v, want %q and %q", call.Message.Choices, approve, refuse)
 							}

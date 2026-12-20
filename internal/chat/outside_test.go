@@ -96,7 +96,7 @@ func TestOutsideAnswerNamingAnotherPersonIsReported(t *testing.T) {
 
 func TestOutsideRequestsShowProvenance(t *testing.T) {
 	line := store.OutsideLine([]control.OutsideText{{Kind: "message", ID: "source-message"}})
-	text := proposalText(eventData{Number: 3, Action: "send", Target: 4, Text: "do it", Outside: []control.OutsideText{{Kind: "message", ID: "source-message"}}})
+	text := (&FrontEnd{}).proposalText("", eventData{Number: 3, Action: "send", Target: 4, Text: "do it", Outside: []control.OutsideText{{Kind: "message", ID: "source-message"}}})
 	if !strings.HasPrefix(text, line+"\n") || !strings.Contains(text, "send to thread 4") {
 		t.Fatalf("proposal omitted mark or text: %s", text)
 	}

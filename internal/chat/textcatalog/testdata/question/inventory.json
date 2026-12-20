@@ -74,9 +74,9 @@
     {
       "id": "question.proposal.heading",
       "path": "internal/chat/show.go",
-      "function": "rowsFor",
+      "function": "proposalHeading",
       "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
-      "source": "fmt.Sprintf(\"Proposal %d of the supervisor:\\n\", d.Number)+f.verbatim(proposalText(d))"
+      "source": "fmt.Sprintf(\"Proposal %d of the supervisor:\\n%s\", d.Number, target)"
     },
     {
       "id": "question.target.start",

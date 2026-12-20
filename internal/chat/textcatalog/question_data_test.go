@@ -291,7 +291,7 @@ func TestQuestionExamples(t *testing.T) {
 					case "OutsideLine":
 						want = questionEnglishOutsideLine(ex.Event.Outside)
 					case "proposalText":
-						want = questionEnglishProposalText(ex.Event)
+						want = questionEnglishProposalText("", ex.Event)
 					case "proposalDone":
 						want = questionEnglishProposalDone("", ex.Event)
 					case "":
@@ -396,33 +396,44 @@ func TestQuestionSourceInventory(t *testing.T) {
 }
 
 // Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01,
-// with the agent shown first since #2140.
-func questionEnglishProposalText(d questionEvent) string {
+// with the agent shown first since #2140, and the words rendered from the
+// question catalog in the scope's language since #3010. Here questionText
+// gives the English words the producer passes as its fallback.
+func questionEnglishProposalText(scope string, d questionEvent) string {
 	var with []string
 	if d.Agent != "" {
-		with = append(with, "agent "+d.Agent)
+		with = append(with, f.questionText(scope, "question.setting.agent", "agent "+d.Agent, map[string]string{"agent": d.Agent}))
 	}
 	if d.Model != "" {
-		with = append(with, "model "+d.Model)
+		with = append(with, f.questionText(scope, "question.setting.model", "model "+d.Model, map[string]string{"model": d.Model}))
 	}
 	if d.Effort != "" {
-		with = append(with, "effort "+d.Effort)
+		with = append(with, f.questionText(scope, "question.setting.effort", "effort "+d.Effort, map[string]string{"effort": d.Effort}))
 	}
 	if d.Machine != "" {
-		with = append(with, "machine "+d.Machine)
+		with = append(with, f.questionText(scope, "question.setting.machine", "machine "+d.Machine, map[string]string{"machine": d.Machine}))
 	}
-	what := fmt.Sprintf("start a thread in %s", d.Repo)
-	if d.Research {
-		what = fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo)
+	var what string
+	switch {
+	case d.Action == "send" && d.Deferred != 0:
+		what = f.questionText(scope, "question.target.deferred",
+			fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target),
+			map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
+	case d.Action == "send":
+		what = f.questionText(scope, "question.target.send",
+			fmt.Sprintf("send to thread %d", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+	case d.Research:
+		what = f.questionText(scope, "question.target.research",
+			fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
+	default:
+		what = f.questionText(scope, "question.target.start",
+			fmt.Sprintf("start a thread in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
 	}
-	if d.Action == "send" {
-		what = fmt.Sprintf("send to thread %d", d.Target)
-		if d.Deferred != 0 {
-			what = fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target)
-		}
-		if d.Question != "" {
-			what += ", as the answer to its open question"
-		}
+	if d.Action == "send" && d.Question != "" {
+		what += f.questionText(scope, "question.target.answer_suffix", ", as the answer to its open question", map[string]string{})
 	}
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
