@@ -26,30 +26,6 @@ func interruptRow(t *testing.T, f *FrontEnd, scope string, kind control.EventKin
 	return rows[0]
 }
 
-// With no language set, the interrupt confirmation's heading and its four
-// outcome lines are the words they were before the catalog (#3008), byte
-// for byte, with the event's principal and thread number as they are.
-func TestInterruptLinesWithoutALanguageAreUnchanged(t *testing.T) {
-	d := fake.New()
-	f := &FrontEnd{Driver: d}
-	const reason = "finish the migration first"
-	asked := `{"request":"approval-1","action":"interrupt","target":42,"turn":7,"reason":"` + reason + `","principal":"boss"}`
-	if got, want := interruptRow(t, f, channel, "approval_asked", asked).Message.Text, "Interrupt thread 42?\n"+d.Verbatim(reason); got != want {
-		t.Errorf("heading:\n got %q\nwant %q", got, want)
-	}
-	for outcome, want := range map[string]string{
-		"interrupted":     "Approved by boss: thread 42's turn was interrupted, and it got the reason.",
-		"ended":           "Approved by boss, but thread 42's turn had already ended: nothing was interrupted.",
-		"not_interrupted": "Approved by boss, but thread 42's window did not take the interrupt: the reason was accepted and waits for the turn to end.",
-		"refused":         "Refused by boss: thread 42 was not interrupted.",
-	} {
-		data := `{"request":"approval-1","allow":true,"outcome":"` + outcome + `","target":42,"principal":"boss"}`
-		if got := interruptRow(t, f, channel, "approval_answered", data).Message.Text; got != want {
-			t.Errorf("%s:\n got %q\nwant %q", outcome, got, want)
-		}
-	}
-}
-
 // The heading and the outcome lines are in the language of the event's
 // scope: the scope's language when set, else the instance's, else English
 // (#3008), as the proposal lines in the same thread are.

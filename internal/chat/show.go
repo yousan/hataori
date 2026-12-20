@@ -490,14 +490,12 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if line := store.OutsideLine(d.Outside); line != "" {
 			reason = line + "\n" + reason
 		}
-		// The English words stay here as the heading when the catalog
+		// Here and below, the English words are the text when the catalog
 		// cannot be read; the question catalog's inventory points at them.
 		heading := f.questionText(e.Scope, "question.interrupt.confirm", fmt.Sprintf("Interrupt thread %d?", d.Target),
 			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
 		return row(f.confirmationMessage(e.Scope, d.Request, heading, reason)), nil
 	case "approval_answered":
-		// The English words stay here as the lines when the catalog cannot
-		// be read; the question catalog's inventory points at them.
 		values := map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10)}
 		var text string
 		switch d.Outcome {
