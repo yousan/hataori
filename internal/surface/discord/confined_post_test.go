@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -175,5 +176,112 @@ func TestConfinedPostKeepsDashboardLinks(t *testing.T) {
 	}
 	if bodies[1]["content"] != "```\nNow: Thinking\n```" || bodies[2]["content"] != "Live terminal: <http://localhost:1234/?thread=1>" {
 		t.Fatalf("local dashboard link: %#v, %#v", bodies[1], bodies[2])
+	}
+}
+
+// A confined answer to a command takes the same parts as a confined post, with
+// no previews on the replaced deferred response and on every follow-up; the
+// same text answered as ordinary output keeps today's split and no flags.
+func TestConfinedCommandAnswerAsksForNoPreviews(t *testing.T) {
+	root := "https://forge.example/acme/project"
+	text := root + "/pull/2 " + strings.Repeat("x", 1950) + " https://outside.example/" + strings.Repeat("q", 40)
+	choices := []surface.Choice{{Label: "Approve", Token: "fixture-approve"}, {Label: "Refuse", Token: "fixture-refuse"}}
+	const person = "123456789012345678"
+	answer := func(confined *surface.ConfinedPost) (*Driver, []map[string]any) {
+		r := newFakeREST(t)
+		d := testDriver(t, botID(t), r, nil)
+		in, c := command(t, d, r, "commands/gw-01-INTERACTION_CREATE.json", "commands/rest-command-ack-channel.json")
+		follow := "POST /webhooks/" + id(in["application_id"]) + "/" + in["token"].(string)
+		m := surface.Message{Text: text, Notify: []string{person}, Choices: choices, ReplyTo: c.Reply, Quiet: true, Confined: confined}
+		want := 2 // the ordinary split
+		if confined != nil {
+			parts, err := d.confinedMessages(m)
+			if err != nil || len(parts) < 2 {
+				t.Fatalf("the text needs at least two confined parts: %d, %v", len(parts), err)
+			}
+			want = len(parts)
+		}
+		r.serve(t, "PATCH "+answerKey(in), "commands/rest-command-answer-channel.json")
+		for i := 1; i < want; i++ {
+			r.serve(t, follow, "commands/rest-command-answer-channel.json")
+		}
+		if _, err := d.Post(context.Background(), c.Conv, "k", m); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.called("PATCH " + answerKey(in)); n != 1 {
+			t.Fatalf("the deferred response was replaced %d times", n)
+		}
+		bodies := []map[string]any{}
+		first, _ := content(t, r.requests("PATCH " + answerKey(in))[0])
+		bodies = append(bodies, first)
+		for _, req := range r.requests(follow) {
+			body, _ := content(t, req)
+			bodies = append(bodies, body)
+		}
+		if len(bodies) != want {
+			t.Fatalf("%d messages, want %d", len(bodies), want)
+		}
+		return d, bodies
+	}
+
+	confined := &surface.ConfinedPost{Repositories: []string{root}}
+	d, bodies := answer(confined)
+	parts, err := d.confinedMessages(surface.Message{Text: text, Notify: []string{person}, Confined: confined})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range bodies {
+		// A quiet answer's follow-ups also send no notification; the response
+		// replaced by the first part has no such flag.
+		wantFlags := float64(messageFlagSuppressEmbeds)
+		if i > 0 {
+			wantFlags += messageFlagSuppressNotifications
+		}
+		if body["flags"] != wantFlags {
+			t.Fatalf("message %d of the answer has flags %v, want %v: %#v", i, body["flags"], wantFlags, body)
+		}
+		if body["content"] != parts[i] || length(parts[i]) > maxText {
+			t.Fatalf("message %d is not confined part %d: %#v", i, i, body["content"])
+		}
+		mentions, _ := body["allowed_mentions"].(map[string]any)
+		users, _ := mentions["users"].([]any)
+		if (len(users) != 0) != (i == 0) {
+			t.Fatalf("the pings belong to the first message only: %d: %#v", i, mentions)
+		}
+		if components, _ := body["components"].([]any); (len(components) != 0) != (i == len(bodies)-1) {
+			t.Fatalf("choices must appear only on the last message: %d: %#v", i, body)
+		}
+	}
+	if !strings.HasPrefix(parts[0], "<@"+person+"> "+root+"/pull/2") {
+		t.Fatalf("the ping or the allowed address is missing: %q", parts[0])
+	}
+
+	_, ordinary := answer(nil)
+	for i, body := range ordinary {
+		if want := []any{nil, float64(messageFlagSuppressNotifications)}[min(i, 1)]; body["flags"] != want {
+			t.Fatalf("ordinary answer %d changed its flags: %#v", i, body)
+		}
+	}
+	if want := split("<@"+person+"> "+text, maxText); ordinary[0]["content"] != want[0] || ordinary[1]["content"] != want[1] {
+		t.Fatalf("the ordinary split changed: %#v", ordinary)
+	}
+}
+
+// Navigation that cannot fit in a message of its own is refused for a
+// confined post, not retried: the report-attachment overflow is not used, so
+// no text goes into a file.
+func TestConfinedPostRefusesNavigationOverflow(t *testing.T) {
+	r := newFakeREST(t)
+	th := id(payload(t, "bot/rest-post-thread-1.json")["channel_id"])
+	d := testDriver(t, botID(t), r, nil)
+	conv := surface.Conversation{Channel: "1", Thread: th}
+	local := "http://localhost:1234/?thread=" + strings.Repeat("1", maxText)
+	m := surface.Message{Text: "Now: Thinking", Links: []surface.Link{{Label: "Live terminal", URL: local}}, Confined: &surface.ConfinedPost{}}
+	_, err := d.Post(context.Background(), conv, "overflow", m)
+	if !errors.Is(err, surface.ErrRefused) {
+		t.Fatalf("a navigation overflow is %v, want a refusal", err)
+	}
+	if n := r.called("POST /channels/" + th + "/messages"); n != 0 {
+		t.Fatalf("%d requests were sent", n)
 	}
 }

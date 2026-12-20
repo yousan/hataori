@@ -248,7 +248,11 @@ func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
 		var overflow *linkOverflow
-		if errors.As(renderErr, &overflow) && confined == nil {
+		if errors.As(renderErr, &overflow) {
+			if confined != nil {
+				// The overflow path would put text in a file; a confined post is refused.
+				return surface.MessageRef{}, refusal("confined post", "the daemon's navigation does not fit in one message")
+			}
 			return d.linkFile(ctx, conv, key, "", overflow)
 		}
 		return surface.MessageRef{}, renderErr
