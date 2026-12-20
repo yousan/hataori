@@ -356,9 +356,11 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	return f.questionText(scope, "question.proposal.failed", fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d)), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "result": not, "reason": f.proposalReason(scope, d)})
 }
 
-// typedAtTerminal is the line that goes before the final answer of a turn a
-// person typed at the agent's terminal (`hataori attach`), so that the chat
-// thread shows the whole conversation and says where that turn came from.
+// typedAtTerminal is the English of the thread catalog entry that goes
+// before the final answer of a turn a person typed at the agent's terminal
+// (`hataori attach`), so that the chat thread shows the whole conversation
+// and says where that turn came from. The line is shown in the language of
+// the event's scope (scopeLine).
 const typedAtTerminal = "(typed at the terminal)"
 
 // rowsFor returns the rows that show e. A kind it does not show gives none.
@@ -413,7 +415,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			return nil, err
 		}
 		if !switched {
-			line, err = r.replacedLine(ctx, e)
+			line, err = r.replacedLine(ctx, e, f)
 		}
 		if err != nil || line == "" {
 			return nil, err
@@ -493,22 +495,27 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if line := store.OutsideLine(d.Outside); line != "" {
 			reason = line + "\n" + reason
 		}
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
+		// Here and below, the English words are the text when the catalog
+		// cannot be read; the question catalog's inventory points at them.
+		heading := f.questionText(e.Scope, "question.interrupt.confirm", fmt.Sprintf("Interrupt thread %d?", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+		return row(f.confirmationMessage(e.Scope, d.Request, heading, reason)), nil
 	case "approval_answered":
+		values := map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10)}
 		var text string
 		switch d.Outcome {
 		case "interrupted":
-			text = fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.interrupted", fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target), values)
 		case "ended":
-			text = fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.ended", fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target), values)
 		case "not_interrupted":
-			text = fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.not_interrupted", fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target), values)
 		case "refused":
-			text = fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target)
+			text = f.questionText(e.Scope, "question.interrupt.refused", fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target), values)
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
+		return row(f.confirmationMessage(e.Scope, d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
@@ -591,7 +598,9 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		row = func(m surface.Message) []Row { return []Row{{Event: e.Pos, Conv: conv, Message: m}} }
 		if by == "terminal" {
-			return row(surface.Message{Text: typedAtTerminal + "\n" + d.Text, Notify: notify}), nil
+			// The answer below the marker is the agent's own text.
+			marker := f.scopeLine(e.Scope, "thread.typed_at_terminal", typedAtTerminal)
+			return row(surface.Message{Text: marker + "\n" + d.Text, Notify: notify}), nil
 		}
 		rows := row(surface.Message{Text: d.Text, Notify: notify})
 		if key == "" || !replies {
@@ -653,9 +662,10 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 				return nil, err
 			}
 			if who != "" {
-				return row(surface.Message{Text: "Stopped by " + who + "."}), nil
+				// The name is inserted as it is.
+				return row(surface.Message{Text: f.scopeText(e.Scope, "thread.stopped", "Stopped by "+who+".", map[string]string{"who": who})}), nil
 			}
-			return row(surface.Message{Text: failureDetail(failureLine(d.Reason), d.Detail)}), nil
+			return row(surface.Message{Text: failureDetail(f.failureLine(e.Scope, d.Reason), d.Detail)}), nil
 		}
 	}
 	return nil, nil
@@ -721,21 +731,22 @@ func (f *FrontEnd) stoppedBy(ctx context.Context, outcome, reason string, turn i
 	return who, err
 }
 
-// failureLine is the one line a failed turn gets.
-func failureLine(reason string) string {
+// failureLine is the one line a failed turn gets, in the language of scope.
+// A reason word without its own line is inserted as it is.
+func (f *FrontEnd) failureLine(scope, reason string) string {
 	switch reason {
 	case "unavailable":
-		return "The turn failed: the provider is unavailable."
+		return f.scopeText(scope, "thread.failure.unavailable", "The turn failed: the provider is unavailable.", nil)
 	case "limit":
-		return "The turn failed: the usage limit was reached."
+		return f.scopeText(scope, "thread.failure.limit", "The turn failed: the usage limit was reached.", nil)
 	case "login":
-		return "The turn failed: the agent is not logged in."
+		return f.scopeText(scope, "thread.failure.login", "The turn failed: the agent is not logged in.", nil)
 	case "crashed":
-		return "The turn failed: the agent crashed."
+		return f.scopeText(scope, "thread.failure.crashed", "The turn failed: the agent crashed.", nil)
 	case "":
-		return "The turn failed: error."
+		return f.scopeText(scope, "thread.failure.error", "The turn failed: error.", nil)
 	}
-	return "The turn failed: error (" + reason + ")."
+	return f.scopeText(scope, "thread.failure.unknown", "The turn failed: error ("+reason+").", map[string]string{"reason": reason})
 }
 
 // isTrigger reports whether key is a trigger message this front end
@@ -775,12 +786,13 @@ func (r *reader) turnKey(ctx context.Context, e control.Event) (key, by string, 
 	return r.turn[e.Thread], r.by[e.Thread], err
 }
 
-// replacedLine is the line e, a session_replaced event, gets: ReplacedLine,
-// or, when a choice started the thread again after files blocked its start
-// (#590), StartedAgainLine if the session blocked had run a turn, and so had
-// a conversation, and no line if it had not: there is nothing to say beyond
+// replacedLine is the line e, a session_replaced event, gets, in the
+// language of its scope (scopeLine): ReplacedLine, or, when a choice
+// started the thread again after files blocked its start (#590),
+// StartedAgainLine if the session blocked had run a turn, and so had a
+// conversation, and no line if it had not: there is nothing to say beyond
 // what chosenRows says.
-func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, error) {
+func (r *reader) replacedLine(ctx context.Context, e control.Event, f *FrontEnd) (string, error) {
 	var d struct {
 		Session int64
 		Reason  string
@@ -789,7 +801,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	switch control.StartChoice(d.Reason) {
 	case control.StartTrusted, control.StartWithoutSettings:
 	default:
-		return ReplacedLine, nil
+		return f.scopeLine(e.Scope, "thread.reopen.replaced_conversation", ReplacedLine), nil
 	}
 	ran := false
 	err := r.scan(ctx, e.Thread, e.Pos, func(ev control.Event) {
@@ -798,7 +810,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	if err != nil || !ran {
 		return "", err
 	}
-	return StartedAgainLine, nil
+	return f.scopeLine(e.Scope, "thread.reopen.started_again", StartedAgainLine), nil
 }
 
 // repoOf returns the repository of thread id.
