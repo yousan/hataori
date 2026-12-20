@@ -179,7 +179,7 @@ func examples(t *testing.T) map[string]any {
 		"ThreadEvents": []control.Event{{Pos: 41, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "input",
 			Data: raw(`{"from":"discord:U0456","principal":"alice","session":3,"text":"Fix the build.","turn":1}`)}},
 		"HostStatus": control.HostStatus{ObservedAt: exampleTime, Load1: new(1.25), Load5: new(2.5), Load15: new(3.75), CPUs: new(8), MemoryAvailableBytes: new(uint64(4096)), MemoryTotalBytes: new(uint64(8192)), DiskAvailableBytes: new(uint64(16384))},
-		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
+		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456", Unlisted: true}},
 		"Layout": []control.ChatLayout{{Client: "discord", Groups: []control.LayoutGroup{
 			{Channels: []control.LayoutChannel{{ID: "C0100", Name: "#welcome", URL: "https://chat.example.com/C0100", Threads: []control.LayoutThread{}}}},
 			{ID: "G0200", Name: "Work", Channels: []control.LayoutChannel{{ID: "C0123", Name: "#builds", URL: "https://chat.example.com/C0123", Scope: "C0123",

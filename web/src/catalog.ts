@@ -6,6 +6,7 @@
 // values in braces, such as {n}; t fills them in.
 
 const en = {
+  "scope.unlisted": "{name} (not listed)",
   "terminalWriteNotice.warning": "The affected keys may not have reached the terminal.",
   "terminalWriteNotice.dismiss": "Dismiss terminal write warning",
   "machine.key": "Machine: {machine}",
@@ -645,6 +646,7 @@ export type Key = keyof typeof en;
 export type Catalog = { readonly [K in Key]: string };
 
 const ja: Catalog = {
+  "scope.unlisted": "{name}（設定に未記載）",
   "terminalWriteNotice.warning": "該当するキー入力が端末に届かなかった可能性があります。",
   "terminalWriteNotice.dismiss": "端末への入力の警告を閉じる",
   "machine.key": "マシン: {machine}",

@@ -970,7 +970,7 @@ func (r *waking) loadWaiting(ctx context.Context) error {
 	db := r.w.Core.Store.DB
 	rows, err := db.QueryContext(ctx, `SELECT e.pos, e.thread_id, e.time, e.data FROM events e JOIN threads t ON t.id = e.thread_id
 		WHERE t.scope = ? AND t.kind = ? AND t.state != ? AND e.kind = 'turn_ended' AND e.pos <= ?
-		AND e.pos > max((SELECT since FROM supervisor_wakes WHERE scope = ?),
+		AND e.pos > max((SELECT max(since, dropped) FROM supervisor_wakes WHERE scope = ?),
 			coalesce((SELECT since FROM supervisor_conversation_wakes WHERE scope = ? AND thread = ?), 0))
 		AND e.pos = (SELECT max(pos) FROM events WHERE thread_id = e.thread_id AND kind = 'turn_ended')
 		AND NOT EXISTS (SELECT 1 FROM events s WHERE s.thread_id = e.thread_id AND s.kind = 'turn_started' AND s.pos > e.pos)`,
@@ -1120,6 +1120,15 @@ func (r *waking) attempt(ctx context.Context) error {
 		} else if waiting {
 			r.held = true
 			return nil
+		}
+	}
+	// Unlisted scopes have no own-thread fallback: a wake goes only to its
+	// live conversation home (#877). One with no such home is dropped.
+	if r.w.Core.Scopes[r.w.Scope].Unlisted {
+		if _, live, err := r.home(ctx); err != nil {
+			return err
+		} else if !live {
+			return r.dropWithoutHome(ctx)
 		}
 	}
 	sv, ready, err := r.ready(ctx)

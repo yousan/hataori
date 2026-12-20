@@ -104,6 +104,14 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	agentName := cfg.Agent
+	st, err := store.Open(ctx, abs)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := cfg.RestoreStoredScopes(ctx, st); err != nil {
+		return err
+	}
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.
 	supervisors := map[string]supervisor.Scope{}
@@ -126,7 +134,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			repos = append(repos, supervisor.Repo{Address: r.Address, Forge: r.Forge})
 		}
-		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
+		supervisors[s.Key] = supervisor.Scope{ConversationsOnly: s.Unlisted, Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
 			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
 			QuietHoursShare: sv.QuietHoursShare,
@@ -162,11 +170,6 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		confDir.Close()
 	}
-	st, err := store.Open(ctx, abs)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
 	bindings := make([]store.MachineBinding, 0, len(cfg.Machines))
 	for _, machine := range cfg.Machines {
 		bindings = append(bindings, store.MachineBinding{Key: machine.Key, SSH: machine.SSH, Root: machine.Root})
@@ -258,7 +261,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
+		cs := core.Scope{Unlisted: s.Unlisted, Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
 			Fallback: scopeFallback(s)}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
@@ -467,7 +470,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		defer native.close()
 	}
-	srv, err := wire.Listen(abs, c.As(control.Caller{Principal: control.Principal(cfg.Owner), Scopes: seen, May: owner}), lg)
+	srv, err := wire.Listen(abs, c.As(control.Caller{StartUnlisted: true, Principal: control.Principal(cfg.Owner), Scopes: seen, May: owner}), lg)
 	if err != nil {
 		return err
 	}
@@ -1169,7 +1172,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
+			scopes[s.Key] = chat.Scope{Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.

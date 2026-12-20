@@ -31,6 +31,7 @@ type Scope struct {
 	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
+	Unlisted      bool // no orders or ordinary starts; conversations may still run
 	// Language is the scope's chat language, "en" or "ja"; empty inherits
 	// the front end's Language.
 	Language string
@@ -295,6 +296,9 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 	if in.Service {
 		return nil
 	}
+	if f.Scopes[in.Ref.Conv.Channel].Unlisted && in.Author.Kind != surface.Person {
+		return nil
+	}
 	if in.Ref.Conv.Thread != "" {
 		if done, err := f.textCommandOnce(f.context(), in); done || err != nil {
 			return err
@@ -344,7 +348,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 	case in.Author.Kind == surface.Bot:
 		refuse("the author is a bot account")
 		return nil
-	case !known || !sc.Enabled:
+	case !known || !sc.Enabled || sc.Unlisted:
 		refuse("the scope is not enabled")
 		return nil
 	case o.Repo == "":
