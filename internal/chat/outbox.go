@@ -119,6 +119,10 @@ type Outbox struct {
 	// posted. The daemon sets it when a plugin is granted that event kind;
 	// without one, no reader needs it, and posting writes no event.
 	PostSent bool
+	// Repositories are the canonical web roots of each scope's configured
+	// supervisor repositories, by scope key: the only addresses a confined
+	// thread's post may show as live links (design, section 7.1).
+	Repositories map[string][]string
 
 	once   sync.Once
 	wake   chan struct{}
@@ -570,6 +574,12 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 	if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify, meta.NotifyAt); err != nil {
 		return stuck
 	}
+	if m.Confined, err = o.confinement(ctx, r.link, o.Repositories); err != nil {
+		if errors.Is(err, errConfinement) {
+			return o.refused(ctx, conv, r, k, surface.MessageRef{}, err)
+		}
+		return stuck
+	}
 	var ref surface.MessageRef
 	if driver, ok := o.Driver.(surface.DecorationDriver); meta.Card && ok {
 		ref, err = driver.PostDecoration(ctx, conv, k, m)
@@ -662,6 +672,13 @@ func (o *Outbox) change(ctx context.Context, conv surface.Conversation, r pendin
 	}
 	if meta.Op == Edit {
 		if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify, meta.NotifyAt); err != nil {
+			return stuck
+		}
+		if m.Confined, err = o.confinement(ctx, r.link, o.Repositories); err != nil {
+			if errors.Is(err, errConfinement) {
+				o.Log.Error("chat outbox: dropping an edit of unknown confinement", "key", k, "err", err)
+				return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state = 'dropped' WHERE id = ?`, r.id)
+			}
 			return stuck
 		}
 		if driver, ok := o.Driver.(surface.DecorationDriver); meta.Card && ok {

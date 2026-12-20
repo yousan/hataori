@@ -235,17 +235,34 @@ func (d *Driver) PostDecoration(ctx context.Context, conv surface.Conversation, 
 }
 
 func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string, m surface.Message, client rest.Client) (surface.MessageRef, error) {
+	// A confined post's text is classified whole, before the daemon's own
+	// navigation is added; that keeps the behavior it has elsewhere.
+	confined, err := d.confinedMessages(m)
+	if err != nil {
+		return surface.MessageRef{}, err
+	}
+	if confined != nil {
+		m.Text = ""
+	}
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
 		var overflow *linkOverflow
-		if errors.As(renderErr, &overflow) {
+		if errors.As(renderErr, &overflow) && confined == nil {
 			return d.linkFile(ctx, conv, key, "", overflow)
 		}
 		return surface.MessageRef{}, renderErr
 	}
+	if confined != nil {
+		if links := strings.TrimPrefix(m.Text, "\n"); links != "" {
+			if confined[0] == "" {
+				confined = confined[:0]
+			}
+			confined = append(confined, links)
+		}
+	}
 	if m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.ID, commandReplyPrefix) {
-		return d.postAnswer(ctx, conv, key, m)
+		return d.postAnswer(ctx, conv, key, m, confined)
 	}
 	ch, err := target(conv)
 	if err != nil {
@@ -269,7 +286,11 @@ func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string
 		}
 		text = b.String() + text
 	}
-	if text == "" && len(m.Files) == 0 {
+	parts := confined
+	if parts == nil {
+		parts = split(text, maxText)
+	}
+	if len(parts) == 1 && parts[0] == "" && len(m.Files) == 0 {
 		return surface.MessageRef{}, refusal("post", "nothing to post")
 	}
 	// The files are opened before anything is posted, so that a file that
@@ -283,7 +304,6 @@ func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string
 			f.r.Close()
 		}
 	}()
-	parts := split(text, maxText)
 	var first surface.MessageRef
 	for i, part := range parts {
 		mc := discord.MessageCreate{
@@ -304,6 +324,9 @@ func (d *Driver) post(ctx context.Context, conv surface.Conversation, key string
 		}
 		if m.Quiet {
 			mc.Flags = discord.MessageFlagSuppressNotifications
+		}
+		if confined != nil {
+			mc.Flags |= discord.MessageFlagSuppressEmbeds
 		}
 		if i == 0 && m.ReplyTo != nil {
 			if id, err := snowflake.Parse(m.ReplyTo.ID); err == nil {
@@ -411,6 +434,13 @@ func (d *Driver) EditDecoration(ctx context.Context, ref surface.MessageRef, m s
 
 func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Message, client rest.Client) error {
 	hadReport := len(m.Links) > 0 || m.AttachmentNotice != "" || m.AttachmentText != ""
+	if m.Confined != nil {
+		text, err := d.confinedEdit(m.Text, m.Confined.Repositories)
+		if err != nil {
+			return err
+		}
+		m.Text = text
+	}
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
@@ -439,6 +469,9 @@ func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	// An edit replaces the message: no choices remove its buttons and its
 	// menu.
 	body := map[string]any{"content": m.Text, "components": buttons}
+	if m.Confined != nil {
+		body["flags"] = int(discord.MessageFlagSuppressEmbeds)
+	}
 	if hadReport {
 		body["attachments"] = []any{}
 	} // Replace any previous downloadable report.
