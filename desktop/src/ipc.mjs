@@ -24,10 +24,11 @@ export function installIPC(ipc, contents, transport) {
     if (desktopBusy || typeof transport.desktop !== 'function') throw new Error('Desktop action unavailable');
     desktopAction(value);
     const started = generation;
+    const valid = () => generation === started && senderOK(event, contents);
     desktopBusy = true;
     try {
-      const result = await transport.desktop(value);
-      if (generation !== started || !senderOK(event, contents)) throw new Error('Desktop frame changed');
+      const result = await transport.desktop(value, { valid });
+      if (!valid()) throw new Error('Desktop frame changed');
       return result;
     } finally { desktopBusy = false; }
   });

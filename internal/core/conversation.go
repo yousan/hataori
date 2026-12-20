@@ -44,7 +44,7 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 		return session.ErrRefused
 	}
 	if in.Link != nil {
-		if err := c.checkConfinedLink(ctx, *in.Link, kind); err != nil {
+		if err := c.checkConfinedLink(ctx, *in.Link, kind, scope); err != nil {
 			return err
 		}
 	}
