@@ -107,6 +107,22 @@ func TestThreadOpenRefusesMissingOrContradictoryRoots(t *testing.T) {
 	assertThreadOpenRefused(t, p.plan(request, &receipt))
 }
 
+// A trigger from another workspace refuses even when its binding names that
+// same foreign trigger, so only the trigger-workspace check can refuse it.
+func TestThreadOpenRefusesForeignWorkspaceTrigger(t *testing.T) {
+	for _, threaded := range []bool{false, true} {
+		request := threadOpenFixture(threaded)
+		request.Trigger.Workspace = "other"
+		request.Binding.Trigger.Workspace = "other"
+		var p threadOpenPlanner
+		got := p.plan(request, nil)
+		assertThreadOpenRefused(t, got)
+		if got.Reason != "invalid_root_binding" {
+			t.Fatalf("threaded %v: reason %q, want invalid_root_binding", threaded, got.Reason)
+		}
+	}
+}
+
 func TestThreadOpenBindsOperationAndSnapshotsReferences(t *testing.T) {
 	changes := map[string]func(*threadOpenRequest){
 		"workspace": func(r *threadOpenRequest) { r.Workspace = "other" },

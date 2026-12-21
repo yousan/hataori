@@ -57,8 +57,8 @@ type conversationLoopResetState struct {
 
 var errConversationLoopReset = errors.New("conversation loop reset: unverified or conflicting facts")
 
-// reduceConversationLoopReset is intentionally unwired: it neither parses live
-// events nor changes homes, LoopGuard, admission or notifications. New facts
+// reduceConversationLoopReset applies verified person-reset facts. LoopGuard
+// projects durable events through it using event-time home resolution. New facts
 // must advance in event order; exact replays are no-ops. Any invalid state,
 // scope mismatch or identity conflict refuses without changing caller state.
 func reduceConversationLoopReset(state conversationLoopResetState, fact conversationLoopResetFact) (conversationLoopResetState, error) {

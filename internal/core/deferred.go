@@ -111,7 +111,15 @@ type DeferredBatch struct {
 	Data, Command  [][]byte
 	Digest, Result string
 	CompletedAt    int64
+	// Undecodable marks a frozen handoff whose stored batch no longer
+	// decodes. Only Number is set: no receiver receipt can be asked for.
+	Undecodable bool `json:"-"`
 }
+
+// UndecodableHandoffReason is recorded when a frozen handoff's stored batch no
+// longer decodes. Its bytes may have reached the receiver, so it fails rather
+// than being refused, and it is never sent again.
+const UndecodableHandoffReason = "the stored deferred handoff could not be decoded; delivery is unconfirmed and was not retried"
 
 type deferredRecord struct {
 	control.DeferredSend
@@ -125,6 +133,22 @@ type deferredReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// undecodableDeferred marks a stored deferred record that was read but whose
+// data or batch does not decode. Unlike a failed read it is decided: no retry
+// can decode it. The record's id and state are still filled in.
+type undecodableDeferred struct{ error }
+
+func (e undecodableDeferred) Unwrap() error { return e.error }
+
+// undecodableDeferredReason is recorded when a record that was never sent is
+// refused because its stored data or batch no longer decodes.
+const undecodableDeferredReason = "stored deferred instruction could not be decoded"
+
+func isUndecodableDeferred(err error) bool {
+	var u undecodableDeferred
+	return errors.As(err, &u)
+}
+
 func readDeferred(ctx context.Context, q deferredReader, where string, args ...any) (r deferredRecord, err error) {
 	var raw, batch string
 	var created, updated int64
@@ -134,11 +158,11 @@ func readDeferred(ctx context.Context, q deferredReader, where string, args ...a
 		return r, readFailed(err)
 	}
 	if err = json.Unmarshal([]byte(raw), &r.payload); err != nil {
-		return r, err
+		return r, undecodableDeferred{err}
 	}
 	if batch != "" {
 		if err = json.Unmarshal([]byte(batch), &r.batch); err != nil {
-			return r, err
+			return r, undecodableDeferred{err}
 		}
 	}
 	r.Text = r.payload.Text
@@ -378,7 +402,7 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	if c.ProposeOutside {
 		marks, err := store.BoundMarks(ctx, tx, r.issuer, c.ConversationKey)
 		if err != nil {
-			return control.Caller{}, err
+			return control.Caller{}, readFailed(err) // decided nothing: the record waits
 		}
 		c.Propose = c.Propose || len(marks) != 0
 	}
@@ -530,6 +554,12 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	err := d.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		var e error
 		r, e = readDeferred(ctx, tx, "id=?", n)
+		if isUndecodableDeferred(e) && (r.State == "queued" || r.State == "proposed") {
+			// No retry can decode it, and an open record blocks every later
+			// deferred instruction to its target: end it once. It was never
+			// sent, so it is refused, and its open proposal is closed.
+			return d.transitionTx(ctx, tx, &r, "refused", undecodableDeferredReason)
+		}
 		if e != nil {
 			return e
 		}
@@ -560,9 +590,17 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	caller.RefuseBusy = true
 	caller.OrdinaryOnly = true
 	caller.Via = control.ViaDeferred
+	// An approved proposal's marks, as stored with it, mark the worker's
+	// conversation with this input; an instruction never proposed has none.
+	var outside []control.OutsideText
+	if r.Proposal != 0 {
+		if outside, err = proposalMarks(ctx, d.Core.Store.DB, r.issuer, r.Proposal); err != nil {
+			return err // decided nothing: the record waits for the next dispatch
+		}
+	}
 	a := d.Core.As(caller).(*api)
 	a.deferredID = r.Number
-	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text}, control.Refuse, &sendGuard{deferred: r.Number})
+	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text, Outside: outside}, control.Refuse, &sendGuard{deferred: r.Number})
 	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) || isReadFailure(err) {
 		return nil
 	}

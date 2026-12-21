@@ -91,9 +91,18 @@ type Identified interface {
 	CheckIdentity(ctx context.Context) error
 }
 
+// DecorationDriver returns rate limits to the durable sender instead of
+// retrying a disposable update inside the driver. Other drivers may use their
+// ordinary Post and Edit methods. Retryable errors may expose RetryAfter.
+type DecorationDriver interface {
+	PostDecoration(context.Context, Conversation, string, Message) (MessageRef, error)
+	EditDecoration(context.Context, MessageRef, Message) error
+}
+
 // ThreadPrivacy is implemented by a Driver that can determine whether an
-// existing thread is private. An error means it cannot tell; a caller must
-// treat that as private. The parent channel must match conv.Channel.
+// existing thread is private. Nil error verifies the ID, parent and thread
+// type; true then means verified private, not unknown. Unknown/mismatched
+// metadata must return an error, which callers refuse even with private opt-in.
 type ThreadPrivacy interface {
 	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
 }
@@ -350,6 +359,9 @@ type Message struct {
 	ReplyTo *MessageRef // quote-reply
 	Notify  []string    // ids of people to ping
 	Quiet   bool        // no notification
+	// Confined is set by the outbox at delivery, never stored or taken from
+	// an agent or a service; nil leaves ordinary output unchanged.
+	Confined *ConfinedPost
 }
 
 // AttachmentReader is an optional driver capability. It opens only a service's
@@ -423,3 +435,7 @@ func Lookup(name string) (Factory, bool) { return drivers.Lookup(name) }
 
 // Names returns the names of the registered drivers.
 func Names() []string { return drivers.Names() }
+
+// ProgressFormatter gives quiet progress text the service's presentation.
+// Final answers and prompts never pass through it.
+type ProgressFormatter interface{ ProgressText(string) string }

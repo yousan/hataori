@@ -62,9 +62,8 @@ func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
 		f.Log.Warn("requested report summary failed", "err", err)
 	} else {
 		m = surface.Message{Text: text.render("report.summary_success", "thread", fmt.Sprintf("#%d", thread), "draft", text.draft(d)), Links: []surface.Link{{Label: text.render("report.review_draft"), URL: d.URL}}}
-		if text.language == "ja" {
-			m.AttachmentText = text.attachmentReview(false)
-		}
+		// No summary choice remains, so the fallback offers none.
+		m.AttachmentText = text.attachmentReview(false)
 	}
 	if text.err != nil || !f.owner(s.Author) || ctx.Err() != nil {
 		return

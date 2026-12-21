@@ -86,6 +86,19 @@ test('invalid, stalled and oversized reader results stop consumption', async () 
   }
 });
 
+test('reader chunks larger than the requested bound are refused after one read', async () => {
+  const data = Buffer.alloc(UPDATE_PAYLOAD_CHUNK_BYTES * 4, 7);
+  const reader = source(data);
+  reader.read = async function ({ maxBytes }) {
+    this.requests.push(maxBytes);
+    return this.reads++ === 0 ? { done: false, value: data } : { done: true };
+  };
+  await assert.rejects(verifyUpdatePayload(reader, expected(data)), /Payload length mismatch/u);
+  assert.deepEqual(reader.requests, [UPDATE_PAYLOAD_CHUNK_BYTES]);
+  assert.equal(reader.reads, 1);
+  assert.equal(reader.closes, 1);
+});
+
 test('cancellation before, during and after reads cannot yield success', async () => {
   for (const when of ['before', 'read', 'eof', 'close']) {
     const controller = new AbortController();

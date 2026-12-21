@@ -44,6 +44,7 @@ const (
 	callbackDeferMessage             = 5
 	messageFlagEphemeral             = 64
 	messageFlagSuppressNotifications = 4096
+	messageFlagSuppressEmbeds        = 4
 	commandReplyPrefix               = "command:"
 	answerOp                         = "answer a command"
 	registerCommandsOpName           = "register the commands"
@@ -274,7 +275,7 @@ func (d *Driver) command(ctx context.Context, in wireInteraction, sink surface.S
 // postAnswer answers a command: the first part replaces the deferred
 // response, and each further part is a follow-up. A repeated key sends only
 // the parts that key has not sent yet, and returns its first message.
-func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key string, m surface.Message, confined []string) (surface.MessageRef, error) {
 	id, err := snowflake.Parse(strings.TrimPrefix(m.ReplyTo.ID, commandReplyPrefix))
 	if err != nil {
 		return surface.MessageRef{}, &Error{Op: answerOp, Local: true, Err: fmt.Errorf("%q is not a command", m.ReplyTo.ID)}
@@ -290,7 +291,11 @@ func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key 
 	for _, who := range slices.Backward(m.Notify) {
 		text = fmt.Sprintf("<@%s> ", who) + text
 	}
-	if text == "" {
+	parts := confined
+	if parts == nil {
+		parts = split(text, maxText)
+	}
+	if len(parts) == 1 && parts[0] == "" {
 		return surface.MessageRef{}, refusal(answerOp, "nothing to post")
 	}
 	d.mu.Lock()
@@ -325,9 +330,11 @@ func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key 
 	if len(users) > 0 {
 		mentions["users"] = users
 	}
-	parts := split(text, maxText)
 	for i := p.sent; i < len(parts); i++ {
 		body := map[string]any{"content": parts[i], "allowed_mentions": mentions}
+		if confined != nil {
+			body["flags"] = messageFlagSuppressEmbeds
+		}
 		if i > 0 {
 			body["allowed_mentions"] = map[string]any{"parse": []string{}} // the pings are in the first part
 		}
@@ -339,6 +346,9 @@ func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key 
 			err = d.client.Do(rest.UpdateInteractionResponse.Compile(nil, a.app, a.token), body, &out, rest.WithCtx(ctx))
 		} else {
 			flags := 0
+			if confined != nil {
+				flags |= messageFlagSuppressEmbeds
+			}
 			if a.private {
 				flags |= messageFlagEphemeral
 			}

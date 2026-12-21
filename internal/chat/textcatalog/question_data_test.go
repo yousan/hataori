@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
@@ -246,10 +247,10 @@ func questionRecipe(t *testing.T, raw json.RawMessage, lang string, rows map[str
 }
 
 type questionEvent struct {
-	Action, Outcome, Principal, Reason, Repo, Model, Effort, Machine, Question string
-	Number, Target, Deferred                                                   int64
-	Research                                                                   bool
-	Outside                                                                    []questionOutsideText
+	Action, Outcome, Principal, Reason, ReasonCode, Repo, Agent, Model, Effort, Machine, Question string
+	Number, Target, Deferred                                                                      int64
+	Research                                                                                      bool
+	Outside                                                                                       []questionOutsideText
 }
 
 func TestQuestionExamples(t *testing.T) {
@@ -270,8 +271,8 @@ func TestQuestionExamples(t *testing.T) {
 		JA       string          `json:"ja"`
 	}
 	questionReadJSON(t, "testdata/question/examples.json", &examples)
-	if len(examples) != 105 {
-		t.Fatalf("expected 105 scoped examples, got %d", len(examples))
+	if len(examples) != 107 {
+		t.Fatalf("expected 107 scoped examples, got %d", len(examples))
 	}
 	used, names := map[string]bool{}, map[string]bool{}
 	for _, ex := range examples {
@@ -290,9 +291,9 @@ func TestQuestionExamples(t *testing.T) {
 					case "OutsideLine":
 						want = questionEnglishOutsideLine(ex.Event.Outside)
 					case "proposalText":
-						want = questionEnglishProposalText(ex.Event)
+						want = questionEnglishProposalText("", ex.Event)
 					case "proposalDone":
-						want = questionEnglishProposalDone(ex.Event)
+						want = questionEnglishProposalDone("", ex.Event)
 					case "":
 					default:
 						t.Fatalf("unknown producer %s", ex.Producer)
@@ -394,30 +395,45 @@ func TestQuestionSourceInventory(t *testing.T) {
 	}
 }
 
-// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01.
-func questionEnglishProposalText(d questionEvent) string {
+// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01,
+// with the agent shown first since #2140, and the words rendered from the
+// question catalog in the scope's language since #3010. Here questionText
+// gives the English words the producer passes as its fallback.
+func questionEnglishProposalText(scope string, d questionEvent) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, f.questionText(scope, "question.setting.agent", "agent "+d.Agent, map[string]string{"agent": d.Agent}))
+	}
 	if d.Model != "" {
-		with = append(with, "model "+d.Model)
+		with = append(with, f.questionText(scope, "question.setting.model", "model "+d.Model, map[string]string{"model": d.Model}))
 	}
 	if d.Effort != "" {
-		with = append(with, "effort "+d.Effort)
+		with = append(with, f.questionText(scope, "question.setting.effort", "effort "+d.Effort, map[string]string{"effort": d.Effort}))
 	}
 	if d.Machine != "" {
-		with = append(with, "machine "+d.Machine)
+		with = append(with, f.questionText(scope, "question.setting.machine", "machine "+d.Machine, map[string]string{"machine": d.Machine}))
 	}
-	what := fmt.Sprintf("start a thread in %s", d.Repo)
-	if d.Research {
-		what = fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo)
+	var what string
+	switch {
+	case d.Action == "send" && d.Deferred != 0:
+		what = f.questionText(scope, "question.target.deferred",
+			fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target),
+			map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
+	case d.Action == "send":
+		what = f.questionText(scope, "question.target.send",
+			fmt.Sprintf("send to thread %d", d.Target),
+			map[string]string{"thread": strconv.FormatInt(d.Target, 10)})
+	case d.Research:
+		what = f.questionText(scope, "question.target.research",
+			fmt.Sprintf("start a read-only research thread, without the repository's settings, in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
+	default:
+		what = f.questionText(scope, "question.target.start",
+			fmt.Sprintf("start a thread in %s", d.Repo),
+			map[string]string{"repo": d.Repo})
 	}
-	if d.Action == "send" {
-		what = fmt.Sprintf("send to thread %d", d.Target)
-		if d.Deferred != 0 {
-			what = fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target)
-		}
-		if d.Question != "" {
-			what += ", as the answer to its open question"
-		}
+	if d.Action == "send" && d.Question != "" {
+		what += f.questionText(scope, "question.target.answer_suffix", ", as the answer to its open question", map[string]string{})
 	}
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
@@ -430,34 +446,44 @@ func questionEnglishProposalText(d questionEvent) string {
 }
 
 // Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77,
-// with the failed reason rendered from its code since #1919.
-func questionEnglishProposalDone(d questionEvent) string {
+// with the failed reason rendered from its code since #1919, in the thread's
+// scope language since #2131, the failed deferred reason from its code
+// since #2905, and the outcome lines rendered from the question catalog in
+// the scope's language since #3011. Here questionText gives the English
+// words the producer passes as its fallback.
+func questionEnglishProposalDone(scope string, d questionEvent) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
-			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
+			return f.questionText(scope, "question.proposal.deferred_queued", fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target), map[string]string{"principal": d.Principal, "deferred": strconv.FormatInt(d.Deferred, 10), "thread": strconv.FormatInt(d.Target, 10)})
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+		reason := d.Reason
+		if d.ReasonCode != "" {
+			// Since 4.24 a failed deferred proposal names its reason by
+			// code; one written before keeps its words.
+			reason = f.proposalReason(scope, d)
+		}
+		return f.questionText(scope, "question.proposal.deferred_not_queued", fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason), map[string]string{"deferred": strconv.FormatInt(d.Deferred, 10), "proposal": strconv.FormatInt(d.Number, 10), "outcome": d.Outcome, "reason": reason})
 	}
-	not := "was not started"
+	not := f.questionText(scope, "question.result.not_started", "was not started", nil)
 	if d.Action == "send" {
-		not = "was not sent"
+		not = f.questionText(scope, "question.result.not_sent", "was not sent", nil)
 	}
 	switch d.Outcome {
 	case "run":
 		if d.Action == "send" {
-			return fmt.Sprintf("Approved by %s: proposal %d was sent to thread %d.", d.Principal, d.Number, d.Target)
+			return f.questionText(scope, "question.proposal.sent", fmt.Sprintf("Approved by %s: proposal %d was sent to thread %d.", d.Principal, d.Number, d.Target), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "thread": strconv.FormatInt(d.Target, 10)})
 		}
-		return fmt.Sprintf("Approved by %s: proposal %d started thread %d.", d.Principal, d.Number, d.Target)
+		return f.questionText(scope, "question.proposal.started", fmt.Sprintf("Approved by %s: proposal %d started thread %d.", d.Principal, d.Number, d.Target), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "thread": strconv.FormatInt(d.Target, 10)})
 	case "refused":
-		return fmt.Sprintf("Refused by %s: proposal %d %s.", d.Principal, d.Number, not)
+		return f.questionText(scope, "question.proposal.refused", fmt.Sprintf("Refused by %s: proposal %d %s.", d.Principal, d.Number, not), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "busy":
-		return fmt.Sprintf("Approved by %s, but thread %d was running a turn or waiting on a question: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.busy", fmt.Sprintf("Approved by %s, but thread %d was running a turn or waiting on a question: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "ended":
-		return fmt.Sprintf("Approved by %s, but the question of thread %d it answered was no longer open: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.ended", fmt.Sprintf("Approved by %s, but the question of thread %d it answered was no longer open: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	case "closed":
-		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
+		return f.questionText(scope, "question.proposal.closed", fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not), map[string]string{"principal": d.Principal, "thread": strconv.FormatInt(d.Target, 10), "proposal": strconv.FormatInt(d.Number, 10), "result": not})
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(d))
+	return f.questionText(scope, "question.proposal.failed", fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d)), map[string]string{"principal": d.Principal, "proposal": strconv.FormatInt(d.Number, 10), "result": not, "reason": f.proposalReason(scope, d)})
 }
 
 // A test-only namespace keeps the copied producer body verbatim while this
@@ -466,11 +492,17 @@ func questionEnglishProposalDone(d questionEvent) string {
 type questionOutsideText struct{ Kind, ID string }
 
 // The copied proposalDone body asks the front end for a failed proposal's
-// reason, which the actionreason family renders from its code. Here an
-// example's reason is that already rendered English reason.
+// reason, which the actionreason family renders from its code, and for the
+// catalog's line for each outcome, which the question family renders in the
+// scope's language. Here an example's reason is that already rendered
+// English reason, and questionText gives its English words.
 var f = struct {
-	proposalReason func(questionEvent) string
-}{func(d questionEvent) string { return d.Reason }}
+	proposalReason func(string, questionEvent) string
+	questionText   func(string, string, string, map[string]string) string
+}{
+	proposalReason: func(_ string, d questionEvent) string { return d.Reason },
+	questionText:   func(_ string, _ string, english string, _ map[string]string) string { return english },
+}
 
 var store = struct {
 	OutsideLine func([]questionOutsideText) string

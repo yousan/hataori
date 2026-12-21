@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/yousan/hataori/internal/control"
 )
@@ -46,6 +47,11 @@ func TestDashboardChannelNameSettings(t *testing.T) {
 						var in control.ChannelName
 						if json.NewDecoder(r.Body).Decode(&in) != nil || in.Scope != value.Scope || in.Version != value.Version || refuse {
 							w.WriteHeader(409)
+							return
+						}
+						// The same rule as core's SetChannelName, answered as the real handler does.
+						if strings.TrimSpace(in.Name) != in.Name || strings.ContainsFunc(in.Name, unicode.IsControl) {
+							http.Error(w, "invalid channel name", http.StatusBadRequest)
 							return
 						}
 						value.Name = in.Name
@@ -107,6 +113,32 @@ func TestDashboardChannelNameSettings(t *testing.T) {
 			if value.Name != "架空の庭" || writes != 1 {
 				t.Error("save did not reach fixture")
 			}
+			mu.Unlock()
+			// A pasted name with a trailing space is saved trimmed and read back as such.
+			setName := func(v string) {
+				b.eval(fmt.Sprintf(`(()=>{let e=document.querySelector('[data-channel-name=input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,%q);e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`, v), nil)
+			}
+			setName("Synthetic team ")
+			b.click(`[data-channel-name=save]`)
+			b.until("trailing space saved trimmed", `document.querySelector('[data-channel-name-result=saved]')?.textContent.includes('Synthetic team') && document.querySelector('[data-channel-name=input]')?.value==='Synthetic team'`)
+			mu.Lock()
+			if value.Name != "Synthetic team" || writes != 2 {
+				t.Errorf("trimmed save: name %q after %d writes", value.Name, writes)
+			}
+			mu.Unlock()
+			// A name refused as invalid keeps the form and the typed text.
+			setName("Synthetic\tteam")
+			b.click(`[data-channel-name=save]`)
+			b.until("invalid name keeps form and text", `!!document.querySelector('[data-channel-name-result=invalid]') && !!document.querySelector('[data-channel-name=save]') && document.querySelector('[data-channel-name=input]')?.value==='Synthetic\tteam'`)
+			mu.Lock()
+			if value.Name != "Synthetic team" || writes != 3 {
+				t.Errorf("invalid save: name %q after %d writes", value.Name, writes)
+			}
+			mu.Unlock()
+			setName("架空の庭")
+			b.click(`[data-channel-name=save]`)
+			b.until("save after invalid", `document.querySelector('[data-channel-name-result=saved]')?.textContent.includes('架空の庭')`)
+			mu.Lock()
 			refuse = true
 			mu.Unlock()
 			b.click(`[data-channel-name=save]`)

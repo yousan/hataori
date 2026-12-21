@@ -52,6 +52,34 @@
     "ja": "必要なファイルのコピーを検証または保存できませんでした"
   },
   {
+    "name": "actionreason.proposal.scope_machine_forbidden",
+    "id": "actionreason.proposal.scope_machine_forbidden",
+    "values": {},
+    "en": "the scope does not permit the local machine",
+    "ja": "スコープはローカルマシンを許可していません"
+  },
+  {
+    "name": "actionreason.proposal.machine_not_configured",
+    "id": "actionreason.proposal.machine_not_configured",
+    "values": {},
+    "en": "the requested machine is not configured",
+    "ja": "指定されたマシンは設定されていません"
+  },
+  {
+    "name": "actionreason.proposal.machine_refused",
+    "id": "actionreason.proposal.machine_refused",
+    "values": {},
+    "en": "the requested machine refused the start",
+    "ja": "指定されたマシンでの起動が拒否されました"
+  },
+  {
+    "name": "actionreason.proposal.supervisor_thread_open",
+    "id": "actionreason.proposal.supervisor_thread_open",
+    "values": {},
+    "en": "another supervisor's own thread of the scope is open",
+    "ja": "同じスコープで別の監督者専用スレッドが開いています"
+  },
+  {
     "name": "actionreason.proposal.no_input",
     "id": "actionreason.proposal.no_input",
     "values": {},
@@ -99,6 +127,41 @@
     "values": {},
     "en": "the queued action could not safely target its original operation; it was not retried",
     "ja": "キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
+  },
+  {
+    "name": "actionreason.held.answer_not_accepted",
+    "id": "actionreason.held.answer_not_accepted",
+    "values": {},
+    "en": "the original request no longer accepts this answer; no replacement request was answered",
+    "ja": "元のリクエストはこの回答をもう受け付けません。代わりのリクエストにも回答していません"
+  },
+  {
+    "name": "actionreason.held.answer_withdrawn",
+    "id": "actionreason.held.answer_withdrawn",
+    "values": {},
+    "en": "authorization or scope changed; queued answer was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた回答を取り下げました"
+  },
+  {
+    "name": "actionreason.held.pending_withdrawn",
+    "id": "actionreason.held.pending_withdrawn",
+    "values": {},
+    "en": "authorization or scope changed; queued delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた入力の配信を取り下げました"
+  },
+  {
+    "name": "actionreason.held.initial_withdrawn",
+    "id": "actionreason.held.initial_withdrawn",
+    "values": {},
+    "en": "authorization or scope changed; initial delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、最初の入力の配信を取り下げました"
+  },
+  {
+    "name": "actionreason.held.unknown",
+    "id": "actionreason.held.unknown",
+    "values": {},
+    "en": "the queued action was refused",
+    "ja": "キューに入っていた操作は拒否されました"
   },
   {
     "name": "actionreason.held.refused_notice",
@@ -156,5 +219,65 @@
     },
     "en": "Queued machine action refused: the queued action could not safely target its original operation; it was not retried",
     "ja": "キューに入っていたマシン操作は拒否されました: キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
+  },
+  {
+    "name": "notice.unknown",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.unknown",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the queued action was refused",
+    "ja": "キューに入っていたマシン操作は拒否されました: キューに入っていた操作は拒否されました"
+  },
+  {
+    "name": "notice.answer_not_accepted",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.answer_not_accepted",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the original request no longer accepts this answer; no replacement request was answered",
+    "ja": "キューに入っていたマシン操作は拒否されました: 元のリクエストはこの回答をもう受け付けません。代わりのリクエストにも回答していません"
+  },
+  {
+    "name": "notice.answer_withdrawn",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.answer_withdrawn",
+      "values": {}
+    },
+    "en": "Queued machine action refused: authorization or scope changed; queued answer was withdrawn",
+    "ja": "キューに入っていたマシン操作は拒否されました: 権限またはスコープが変わったため、キューに入っていた回答を取り下げました"
+  },
+  {
+    "name": "notice.pending_withdrawn",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.pending_withdrawn",
+      "values": {}
+    },
+    "en": "Queued machine action refused: authorization or scope changed; queued delivery was withdrawn",
+    "ja": "キューに入っていたマシン操作は拒否されました: 権限またはスコープが変わったため、キューに入っていた入力の配信を取り下げました"
+  },
+  {
+    "name": "notice.initial_withdrawn",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.initial_withdrawn",
+      "values": {}
+    },
+    "en": "Queued machine action refused: authorization or scope changed; initial delivery was withdrawn",
+    "ja": "キューに入っていたマシン操作は拒否されました: 権限またはスコープが変わったため、最初の入力の配信を取り下げました"
   }
 ]

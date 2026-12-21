@@ -145,17 +145,102 @@ func TestNoKeyAfterTheStart(t *testing.T) {
 // Enter once the screen showed the cursor on the line that says yes.
 func TestTrustDialogAnsweredAsCaptured(t *testing.T) {
 	dir := "testdata/2.1.326/trust_answered/"
-	c := screenCodec("/tmp/capture-work/sessions/trust_answered")
 	var first []byte
 	for i := 1; i <= 7; i++ {
 		first = append(first, readScreen(t, fmt.Sprintf("%sscreen-%02d.raw", dir, i))...)
 	}
-	keys, now := settle(c, first, time.Now())
-	if keys != "down" {
-		t.Fatalf("keys %q for the dialog, want down", keys)
+	redraw := readScreen(t, dir+"screen-08.raw")
+	for _, tc := range []struct {
+		name   string
+		chunks [][]byte
+	}{
+		{"captured", [][]byte{redraw}},
+		// #1516 reports SI before the redraw. Keep the captured dialog
+		// and cursor movements, adding only that reported control byte.
+		{"shift in before redraw", [][]byte{append([]byte{0x0f}, redraw...)}},
+		{"shift in in a separate chunk", [][]byte{{0x0f}, redraw}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := screenCodec("/tmp/capture-work/sessions/trust_answered")
+			keys, now := settle(c, first, time.Now())
+			if keys != "down" {
+				t.Fatalf("keys %q for the dialog, want down", keys)
+			}
+			var all Actions
+			for i, chunk := range tc.chunks {
+				all = merge(all, c.Decode(agent.Screen, chunk))
+				// A read boundary can leave SI alone on a settled screen,
+				// before the cursor's new position has arrived.
+				if i < len(tc.chunks)-1 {
+					for range 4 {
+						now = now.Add(time.Second)
+						all = merge(all, c.Tick(now))
+					}
+					if len(all.Keys) != 0 || len(all.Events) != 0 {
+						t.Fatalf("before the cursor moved: %+v", all)
+					}
+				}
+			}
+			for range 4 {
+				now = now.Add(time.Second)
+				all = merge(all, c.Tick(now))
+			}
+			if keysOf(all) != "enter" || len(all.Events) != 0 {
+				t.Fatalf("after the cursor moved: keys %q events %+v; want enter and no event", keysOf(all), all.Events)
+			}
+			if keys, _ := settle(c, nil, now); keys != "" {
+				t.Fatalf("another key %q after confirmation", keys)
+			}
+		})
 	}
-	if keys, _ = settle(c, readScreen(t, dir+"screen-08.raw"), now); keys != "enter" {
-		t.Fatalf("keys %q once the cursor moved, want enter", keys)
+}
+
+// The #1516 start as captured (2.1.340): the dialog with the cursor on
+// "No, exit", then the CLI's questions to the terminal with ESC ( B and SI,
+// then the redraw after Down with the cursor on yes. Enter must follow that
+// redraw, whether the questions settle on their own or arrive with it.
+func TestTrustDialogAfterShiftInAsCaptured(t *testing.T) {
+	raw := readScreen(t, "testdata/2.1.340/trust_shift_in/terminal.raw")
+	questions := bytes.Index(raw, []byte("\x1b[>0q"))
+	redraw := bytes.Index(raw, []byte("\x1b[1D\x1b[4B"))
+	exit := bytes.Index(raw, []byte("\x1b[?1006l"))
+	if questions < 0 || redraw < questions || exit < redraw ||
+		!bytes.Contains(raw[questions:redraw], []byte("\x1b(B\x0f")) ||
+		!bytes.Contains(raw[redraw:exit], []byte("❯\x1b[4GYes, I trust this folder")) {
+		t.Fatal("the capture is not where the test expects it")
+	}
+	for _, tc := range []struct {
+		name   string
+		chunks [][]byte
+	}{
+		{"questions settle before the redraw", [][]byte{raw[questions:redraw], raw[redraw:exit]}},
+		{"questions with the redraw", [][]byte{raw[questions:exit]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := screenCodec("<workspace>") // the dialog's path, as scrubbed
+			keys, now := settle(c, raw[:questions], time.Now())
+			if keys != "down" {
+				t.Fatalf("keys %q for the dialog, want down", keys)
+			}
+			for i, chunk := range tc.chunks {
+				var all Actions
+				all = merge(all, c.Decode(agent.Screen, chunk))
+				for range 5 {
+					now = now.Add(time.Second)
+					all = merge(all, c.Tick(now))
+				}
+				want := ""
+				if i == len(tc.chunks)-1 {
+					want = "enter"
+				}
+				if keysOf(all) != want || len(all.Events) != 0 {
+					t.Fatalf("chunk %d: keys %q events %+v; want %q and no event", i+1, keysOf(all), all.Events, want)
+				}
+			}
+			if keys, _ := settle(c, nil, now); keys != "" {
+				t.Fatalf("another key %q after confirmation", keys)
+			}
+		})
 	}
 }
 
@@ -174,6 +259,9 @@ func TestUnreadableScreenGetsNoKey(t *testing.T) {
 		{"a window resized", "\x1b[8;24;40t"},
 		{"an inline image", "\x1b]1337;File=inline=1:AAAA\x07"},
 		{"line drawing characters", "\x1b(0"},
+		{"non-ASCII G0 before shift in", "\x1b(0\x0f"},
+		{"non-ASCII G1 before shift in", "\x1b)0\x0f"},
+		{"shift out after shift in", "\x0f\x0e"},
 		{"synchronized output", "\x1b[?2026h"},
 		{"concealed text, written with zeros", "\x1b[008m"},
 		{"an end of bold on some terminals only", "\x1b[1m\x1b[21m"},

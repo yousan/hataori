@@ -63,7 +63,7 @@ func TestCompletionAuthorityInstructionsReachLaunch(t *testing.T) {
 	// APIOf follows the current one. Compare the complete API with that one
 	// explicit provenance difference, rather than dropping the authority check.
 	key := ""
-	if len(tokens.bound) != 1 || !reflect.DeepEqual(tokens.bound[0], s.apiOf("c1", 1, Act, &key)) {
+	if len(tokens.bound) != 1 || !reflect.DeepEqual(tokens.bound[0], s.apiOf("c1", 1, Act, &key, 1)) {
 		t.Fatal("completion instructions changed the supervisor's tool authority")
 	}
 }

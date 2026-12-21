@@ -1,0 +1,25 @@
+{
+  "sequence": 10,
+  "elapsed_seconds": 9.441802,
+  "source": "socket-send",
+  "envelope_id": "00000000-0000-0000-0000-000000000002",
+  "delivery": 1,
+  "clock": {
+    "monotonic_ns": 511414427616615,
+    "unix_ns": 1000000009565971025,
+    "read_span_ns": 281,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "send_start_clock": {
+    "monotonic_ns": 511414427438571,
+    "unix_ns": 1000000009565793541,
+    "read_span_ns": 1624,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "send_started_monotonic_seconds": 511414.427433311,
+  "send_finished_monotonic_seconds": 511414.427614171,
+  "since_first_seconds": 5.002214887004811,
+  "schedule_lateness_upper_seconds": 0.0022148870048113167
+}

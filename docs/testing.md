@@ -1,7 +1,8 @@
 # Testing
 
-On Linux, removal refuses when `lsof` cannot inspect any process it lists,
-including processes unrelated to hataori. Run the suite in a private PID
+On Linux, removal can refuse when `lsof` cannot inspect a process it lists,
+including processes unrelated to hataori (see the bounded exceptions in
+[cleanup configuration](configuration.md#cleanup)). Run the suite in a private PID
 namespace with its own `/proc` when the host has protected processes. CI
 does this with `unshare` and `tini`, dropping privileges to the runner's
 user before starting the reaper and tests. The reaper collects orphaned
@@ -115,7 +116,8 @@ check, not ten executed version checks. On main, compatibility is selected
 from its complete path/dependency/policy diff; manual tmux dispatch retains
 its explicit revision/test inputs. Newer main pushes cancel superseded runs
 of workflows with macOS jobs, and the next CI and Desktop runs cover their
-commits as above; train pushes keep a separate concurrency group per run. Pages is unchanged.
+commits as above; a newer push to a `train/**` branch cancels that branch's
+superseded runs. Pages is unchanged.
 
 ## CI when no macOS runner is available
 
@@ -167,6 +169,7 @@ Every acceptance criterion of phase 1 ([design, section 8](design/overview.md#ph
 | After the idle period the agent process is gone; the next post resumes the same conversation. The same after all processes were killed | e2e `TestIdlePeriodEndsTheAgentAndTheNextPostResumes`, `TestEverySessionProcessKilledThenTheNextPostResumes`; `internal/runner`: `TestIdleSessionSleepsAndResumes`, `TestRebootThenResume` | |
 | When turns fail because the agent is logged out, the owner gets one direct message for the outage, also across a daemon restart, and threads that stop later are added to it | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestOneDirectMessagePerOutage`; `internal/session`: `TestLoginOutageSurvivesRestart` | |
 | An unverified confined CLI produces one owner DM per incident across retries, threads and reconstructed front ends; delivery retries and same-pair recurrence work even when an earlier service has no owner identity, permanently refuses direct messages or exhausts its attempt timeout | `cmd/hataori`: `TestConfinedVersionRefusalTellsOwnerOnce`; `internal/agent/codex`: `TestReportedCLIVersionFromCapture` | |
+| A configured Claude Code CLI of a version this build has no captures of gives the owner one notice, also after a restart, and one more when it changes to another such version; a listed version gives none; a start failed as blocked at start names the CLI version | `cmd/hataori`: `TestUncheckedCLIVersionTellsOwnerOnce`; `internal/agent/claudecode`: `TestCheckedVersionsAreTheCaptures`, `TestBlockedAtStartNamesTheCLIVersion`; `internal/runner`: `TestBlockedAtStartNamesTheCLIVersion` | |
 | The owner's reply with the code, and nothing else, reaches the login command; on success the message says so and each stopped thread gets one line; no message is resent | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestDirectMessagesThatAreNoCode`; `internal/relay`: `TestLoginThroughTheRelay`, `TestCodeOnlyWhenAskedAndOneWord` | a real login: `TestRealLogin` below runs the real command with a wrong code only |
 | After a login through the relay, the sign-in link and the code are found nowhere in the database, the event log or the log files | e2e `TestLoginOutageWithTheFakes` (every table and every file under the root) | |
 | No code path in the binary removes or resets a working directory, except the removal of section 4.6, and that only through `Remove` | `cmd/hataori`: `TestRemovalsAreAllowListed` (its list names `Core.remove`, reached from `Remove` and the removal pass, as the only caller of the removal) | |
@@ -213,6 +216,10 @@ production behavior changes are part of #275.
 # Testing against the real agent CLIs
 
 `go test ./...` never runs a real agent CLI. It uses captures of real output under each adapter's `testdata/`, and fake binaries. The checks below run the installed CLI on purpose, and only when asked for.
+
+The [tmux start, exit and server-loss procedure](testing/tmux-start-acceptance.md)
+prepares #1307's live acceptance record. Its execution requires the owner's
+authorized isolated environment; the document contains no live result.
 
 ## Codex
 

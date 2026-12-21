@@ -15,10 +15,11 @@ import (
 )
 
 // CheckHosts refuses replacement when an existing private session host cannot
-// prove the manifest's current input capability. The permanent host lock is a
+// prove the manifest's current input capability or, for a relay, the current
+// relay protocol. The permanent host lock is a
 // liveness check, not permission to steal it. No PID, process listing, stored
 // socket address, command substring or signal is process ownership evidence.
-// Only a read-only capability request is sent; a refusal leaves all hosts and
+// Only read-only capability requests are sent; a refusal leaves all hosts and
 // the current daemon/selection unchanged. The launcher repeats this preflight
 // after joining the old daemon, before executing the replacement.
 func (s *State) CheckHosts(ctx context.Context) error {
@@ -108,8 +109,15 @@ func checkHost(ctx context.Context, dir *os.Root) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	capability, err := host.ProbeInputCapability(ctx, dir.Name())
-	if err != nil || capability.Version != host.InputBatchVersion {
-		return errors.New("desktop: live host protocol is incompatible; replacement refused")
+	if err == nil && capability.Version == host.InputBatchVersion {
+		return nil
 	}
-	return nil
+	// A relay (a held or taken-in session) runs no command and takes no
+	// input, so it never proves an input capability. It proves instead that
+	// it speaks the current relay protocol, on its own read-only request.
+	relay, err := host.ProbeRelayCapability(ctx, dir.Name())
+	if err == nil && relay.Version == host.RelayVersion {
+		return nil
+	}
+	return errors.New("desktop: live host proved neither the current input capability (" + host.InputBatchVersion + ") nor the current relay protocol (" + host.RelayVersion + "); replacement refused")
 }

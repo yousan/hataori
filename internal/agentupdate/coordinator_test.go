@@ -432,6 +432,42 @@ func TestCoordinatorSerializesLaunchPromotionAndOffSwitch(t *testing.T) {
 	})
 }
 
+func TestCoordinatorSerializesPromotionAndAdapterOffSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := initialStore()
+		entered, resume := make(chan struct{}), make(chan struct{})
+		s.promote = func(context.Context, string, ArtifactID) error { close(entered); <-resume; return nil }
+		c := coordinator(t, s, fakeInstaller{}, Options{})
+		updateDone := make(chan error, 1)
+		go func() { updateDone <- c.Update(t.Context(), "one") }()
+		<-entered
+		disabled := make(chan error, 1)
+		go func() { disabled <- c.SetAdapterPolicy("one", AdapterPolicy{Installation: Managed}) }()
+		synctest.Wait()
+		disableEarly := false
+		select {
+		case err := <-disabled:
+			disableEarly = true
+			disabled <- err
+		default:
+		}
+		close(resume)
+		if err := <-disabled; err != nil {
+			t.Fatal(err)
+		}
+		// Promotion linearized before disable; its committed selection is kept.
+		if err := <-updateDone; err != nil && err != ReasonDisabled {
+			t.Fatal(err)
+		}
+		if got := status(t, c, "one"); got.Current != artifact(2) || got.Blocked != ReasonDisabled {
+			t.Fatal(got)
+		}
+		if disableEarly {
+			t.Fatal("SetAdapterPolicy returned while a publication could still commit")
+		}
+	})
+}
+
 func TestCoordinatorRefusesExternalAndInvalidBounds(t *testing.T) {
 	called := false
 	i := fakeInstaller{discover: func(context.Context) (Release, error) { called = true; return Release{}, privateError }}

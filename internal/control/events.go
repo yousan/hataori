@@ -37,8 +37,9 @@ func text(name string, t FieldType) Field {
 // of its data. docs/protocol.md describes the same, field by field, and a
 // test keeps the two equal. The store refuses an event that does not match.
 var EventKinds = map[EventKind][]Field{
+	"agent_switch":         {req("agent", String), req("state", String), opt("reason", String)},
 	"machine_availability": {req("machine", String), req("state", String), req("since", Integer), req("reason", String)},
-	"machine_action":       {req("action", String), req("state", String), req("reason", String)},
+	"machine_action":       {req("action", String), req("state", String), req("reason", String), opt("reason_code", String)},
 	"placement":            {req("machine", String), req("pending", Boolean), req("reason", String)},
 	"approval_asked":       {req("request", String), req("action", String), req("target", Integer), req("turn", Integer), text("reason", String), opt("principal", String), opt("from", String), opt("outside", Array)},
 	"approval_answered": {req("request", String), req("allow", Boolean), req("outcome", String), req("target", Integer), opt("principal", String), opt("from", String), opt("link", Object),
@@ -87,7 +88,8 @@ var EventKinds = map[EventKind][]Field{
 	// daemon's own it came through (Caller.Via). Since 3.23.
 	"stop":              {req("session", Integer), req("turn", Integer), opt("principal", String), opt("from", String), opt("via", String)},
 	"text":              {req("session", Integer), text("text", String), req("final", Boolean)},
-	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String)},
+	"plan_updated":      {req("session", Integer), text("text", String)},
+	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String), text("summary", String)},
 	"tool_ended":        {req("session", Integer), req("id", String), req("tool", String), text("activity", String)},
 	"subagent_started":  {req("session", Integer), req("id", String), opt("name", String)},
 	"subagent_ended":    {req("session", Integer), req("id", String)},
@@ -96,9 +98,11 @@ var EventKinds = map[EventKind][]Field{
 	"file_out":          {req("session", Integer), req("file", String), opt("more", Array), text("caption", String)},
 	"usage": {req("session", Integer), opt("turn", Integer), opt("model", String), opt("input", Integer), opt("output", Integer),
 		opt("cache_read", Integer), opt("cache_write", Integer), opt("context_used", Integer), opt("context_size", Integer)},
-	"login_lost":       {req("agent", String), req("outage", Integer), req("thread", Integer)},
-	"login_restored":   {req("agent", String), req("outage", Integer), req("threads", Array), req("scopes", Array)},
-	"session_replaced": {req("session", Integer), req("new_session", Integer), req("reason", String)},
+	"login_lost":     {req("agent", String), req("outage", Integer), req("thread", Integer)},
+	"login_restored": {req("agent", String), req("outage", Integer), req("threads", Array), req("scopes", Array)},
+	// session_replaced: agent, since 4.14, names the new session's agent
+	// for reason "agent switched".
+	"session_replaced": {req("session", Integer), req("new_session", Integer), req("reason", String), opt("agent", String)},
 	// start_chosen: what a person chose for a start that files of the
 	// repository blocked (Trust, StartWithoutSettings, CloseThread): the
 	// blocked session, the position of the state event that says so, the

@@ -1,10 +1,14 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/surface"
 )
 
 // proposalAnswered decodes a proposal_answered event's data as rowsFor does.
@@ -49,7 +53,7 @@ func TestProposalDoneRendersReasonCodes(t *testing.T) {
 	}
 	coded := 0
 	for _, s := range inv.Sources {
-		if s.Symbol != "proposalOutcome" {
+		if s.Symbol != "proposalOutcome" && s.Symbol != "answerProposal" {
 			continue
 		}
 		coded++
@@ -68,26 +72,46 @@ func TestProposalDoneRendersReasonCodes(t *testing.T) {
 			t.Fatalf("%s: no code or no example", s.ID)
 		}
 		params, _ := json.Marshal(ex.Values)
+		if s.Symbol == "answerProposal" {
+			// A deferred proposal: its own line around the same reason.
+			d := proposalAnswered(t, fmt.Sprintf(`{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","target":8,"reason":%q,"reason_code":%q}`, ex.EN, s.Code))
+			before := fmt.Sprintf("Deferred instruction 9 was not queued: proposal 3 outcome failed. %s", ex.EN)
+			for _, language := range []string{"", "en"} {
+				if got := (&FrontEnd{Language: language}).proposalDone("", d); got != before {
+					t.Errorf("%s deferred, %q:\n got %q\nwant %q", s.Code, language, got, before)
+				}
+			}
+			want := fmt.Sprintf("遅延指示 9 はキュー登録されませんでした: 提案 3 の結果 failed。%s", ex.JA)
+			if got := (&FrontEnd{Language: "ja"}).proposalDone("", d); got != want {
+				t.Errorf("%s deferred, Japanese:\n got %q\nwant %q", s.Code, got, want)
+			}
+			d.Reason = "something else"
+			if got := (&FrontEnd{}).proposalDone("", d); got != before {
+				t.Errorf("%s deferred: the stored English was shown: %q", s.Code, got)
+			}
+			continue
+		}
 		for _, action := range []string{"send", "start"} {
 			not := map[string]string{"send": "was not sent", "start": "was not started"}[action]
+			notJa := map[string]string{"send": "送信されませんでした", "start": "開始されませんでした"}[action]
 			// The event as the core writes it: its English words, the code
 			// and the parameters.
 			d := proposalAnswered(t, fmt.Sprintf(`{"request":"proposal-1","number":3,"action":%q,"allow":true,"outcome":"failed","principal":"alice","reason":%q,"reason_code":%q,"reason_params":%s}`,
 				action, ex.EN, s.Code, params))
 			before := fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", "alice", 3, not, ex.EN)
-			if got := (&FrontEnd{}).proposalDone(d); got != before {
+			if got := (&FrontEnd{}).proposalDone("", d); got != before {
 				t.Errorf("%s %s, English:\n got %q\nwant %q", s.Code, action, got, before)
 			}
-			if got := (&FrontEnd{Language: "en"}).proposalDone(d); got != before {
+			if got := (&FrontEnd{Language: "en"}).proposalDone("", d); got != before {
 				t.Errorf("%s %s, en: got %q", s.Code, action, got)
 			}
-			want := fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", "alice", 3, not, ex.JA)
-			if got := (&FrontEnd{Language: "ja"}).proposalDone(d); got != want {
+			want := fmt.Sprintf("alice が承認しましたが、提案 3 は%s: %s。", notJa, ex.JA)
+			if got := (&FrontEnd{Language: "ja"}).proposalDone("", d); got != want {
 				t.Errorf("%s %s, Japanese:\n got %q\nwant %q", s.Code, action, got, want)
 			}
 			// The words come from the code, not from the stored English.
 			d.Reason = "something else"
-			if got := (&FrontEnd{}).proposalDone(d); got != before {
+			if got := (&FrontEnd{}).proposalDone("", d); got != before {
 				t.Errorf("%s %s: the stored English was shown: %q", s.Code, action, got)
 			}
 		}
@@ -114,21 +138,100 @@ func TestProposalDoneUnknownReasonCode(t *testing.T) {
 		for language, want := range map[string]string{
 			"":   "Approved by alice, but proposal 3 was not sent: the call was refused.",
 			"en": "Approved by alice, but proposal 3 was not sent: the call was refused.",
-			"ja": "Approved by alice, but proposal 3 was not sent: 呼び出しは拒否されました.",
+			"ja": "alice が承認しましたが、提案 3 は送信されませんでした: 呼び出しは拒否されました。",
 		} {
-			if got := (&FrontEnd{Language: language}).proposalDone(d); got != want {
+			if got := (&FrontEnd{Language: language}).proposalDone("", d); got != want {
 				t.Errorf("%s, %q:\n got %q\nwant %q", name, language, got, want)
 			}
 		}
 	}
-	// The outcomes that carry no reason are unchanged.
+	// The outcomes that carry no reason render in the instance's language too.
 	for data, want := range map[string]string{
-		`{"number":3,"action":"send","allow":true,"outcome":"run","principal":"alice","target":8}`:    "Approved by alice: proposal 3 was sent to thread 8.",
-		`{"number":3,"action":"start","allow":false,"outcome":"refused","principal":"alice"}`:         "Refused by alice: proposal 3 was not started.",
-		`{"number":3,"action":"send","allow":true,"outcome":"closed","principal":"alice","target":8}`: "Approved by alice, but thread 8 is closed: proposal 3 was not sent.",
+		`{"number":3,"action":"send","allow":true,"outcome":"run","principal":"alice","target":8}`:    "alice が承認: 提案 3 をスレッド 8 に送信しました。",
+		`{"number":3,"action":"start","allow":false,"outcome":"refused","principal":"alice"}`:         "alice が拒否: 提案 3 は開始されませんでした。",
+		`{"number":3,"action":"send","allow":true,"outcome":"closed","principal":"alice","target":8}`: "alice が承認しましたが、スレッド 8 は閉じられているため、提案 3 は送信されませんでした。",
 	} {
-		if got := (&FrontEnd{Language: "ja"}).proposalDone(proposalAnswered(t, data)); got != want {
+		if got := (&FrontEnd{Language: "ja"}).proposalDone("", proposalAnswered(t, data)); got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// The line that says an approved proposal failed is shared in the thread of
+// its scope, so the whole line follows the scope's language, not only the
+// instance's, as the reopen refusal in the same thread does.
+func TestProposalDoneFollowsScopeLanguage(t *testing.T) {
+	const (
+		coded   = `{"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","reason":"not allowed","reason_code":"not_allowed"}`
+		uncoded = `{"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","reason":"not allowed"}`
+	)
+	for _, tc := range []struct {
+		name, instance, scope string
+		data, want            string
+	}{
+		{"scope ja, instance unset", "", "ja", coded, "alice が承認しましたが、提案 3 は送信されませんでした: 許可されていません。"},
+		{"scope ja, instance unset, no code", "", "ja", uncoded, "alice が承認しましたが、提案 3 は送信されませんでした: 呼び出しは拒否されました。"},
+		{"scope en, instance ja", "ja", "en", coded, "Approved by alice, but proposal 3 was not sent: not allowed."},
+		{"scope en, instance ja, no code", "ja", "en", uncoded, "Approved by alice, but proposal 3 was not sent: the call was refused."},
+		{"scope unset, instance ja", "ja", "", coded, "alice が承認しましたが、提案 3 は送信されませんでした: 許可されていません。"},
+		{"nothing set", "", "", coded, "Approved by alice, but proposal 3 was not sent: not allowed."},
+	} {
+		f := &FrontEnd{Language: tc.instance, Scopes: map[string]Scope{channel: {Enabled: true, Language: tc.scope}}}
+		// Posted as the events reader posts it: the scope is the event's.
+		ev := control.Event{Pos: 7, Thread: 1, Scope: channel, Kind: "proposal_answered", Data: json.RawMessage(tc.data)}
+		rows, err := f.rowsFor(context.Background(), &reader{}, ev, []surface.Conversation{{Channel: channel, Thread: "t1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("%s: %d rows", tc.name, len(rows))
+		}
+		if got := rows[0].Message.Text; got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The deferred proposal lines follow the thread's scope language, and a
+// failed deferred proposal's reason follows it from its code since 4.24. One
+// written before, without a code, keeps its stored words in every language,
+// and so do the deferred outcomes that carry no reason.
+func TestProposalDoneDeferredReason(t *testing.T) {
+	const (
+		coded   = `{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","target":8,"reason":"deferred authorization or target changed","reason_code":"deferred_changed"}`
+		uncoded = `{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","target":8,"reason":"deferred authorization or target changed"}`
+		unknown = `{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","target":8,"reason":"deferred authorization or target changed","reason_code":"deferred_changed_again"}`
+		refused = `{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":false,"outcome":"refused","principal":"alice","target":8}`
+		queued  = `{"deferred":9,"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"run","principal":"alice","target":8}`
+		line    = "Deferred instruction 9 was not queued: proposal 3 outcome failed. "
+		jaLine  = "遅延指示 9 はキュー登録されませんでした: 提案 3 の結果 failed。"
+	)
+	for _, tc := range []struct {
+		name, instance, scope string
+		data, want            string
+	}{
+		{"scope ja", "", "ja", coded, jaLine + "遅延指示の権限または宛先が変更されました"},
+		{"scope unset, instance ja", "ja", "", coded, jaLine + "遅延指示の権限または宛先が変更されました"},
+		{"scope en, instance ja", "ja", "en", coded, line + "deferred authorization or target changed"},
+		{"nothing set", "", "", coded, line + "deferred authorization or target changed"},
+		{"scope ja, no code", "", "ja", uncoded, jaLine + "deferred authorization or target changed"},
+		{"nothing set, no code", "", "", uncoded, line + "deferred authorization or target changed"},
+		{"scope ja, unknown code", "", "ja", unknown, jaLine + "呼び出しは拒否されました"},
+		{"nothing set, unknown code", "", "", unknown, line + "the call was refused"},
+		{"scope ja, refused", "", "ja", refused, "遅延指示 9 はキュー登録されませんでした: 提案 3 の結果 refused。"},
+		{"scope ja, queued", "", "ja", queued, "alice が承認: 遅延指示 9 をスレッド 8 の同じワーカー宛てにキュー登録しました。配送はまだ確認されていません。"},
+	} {
+		f := &FrontEnd{Language: tc.instance, Scopes: map[string]Scope{channel: {Enabled: true, Language: tc.scope}}}
+		ev := control.Event{Pos: 7, Thread: 1, Scope: channel, Kind: "proposal_answered", Data: json.RawMessage(tc.data)}
+		rows, err := f.rowsFor(context.Background(), &reader{}, ev, []surface.Conversation{{Channel: channel, Thread: "t1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("%s: %d rows", tc.name, len(rows))
+		}
+		if got := rows[0].Message.Text; got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
 		}
 	}
 }

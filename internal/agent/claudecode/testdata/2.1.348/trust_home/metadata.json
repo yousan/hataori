@@ -1,0 +1,24 @@
+{
+  "evidence": "unclassified raw observation; manual inspection required",
+  "cli_version": "2.1.348 (Claude Code)",
+  "scenario": {
+    "name": "trust_home",
+    "launch_from_home": true,
+    "files": {}
+  },
+  "config_json": "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\"}\n",
+  "arguments": [
+    "--permission-mode",
+    "default"
+  ],
+  "rows": 24,
+  "cols": 80,
+  "bound_seconds": 15,
+  "result": {
+    "stop": "deadline",
+    "chunks": 5,
+    "bytes": 1455,
+    "exit": "signal: killed",
+    "stdin_bytes": 0
+  }
+}

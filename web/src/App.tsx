@@ -1,3 +1,5 @@
+import { linkedThread } from "./threadLink";
+import { unavailable } from "./machine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lang, t } from "./catalog";
 import { useLayout } from "./layout";
@@ -8,6 +10,7 @@ import { TabBar, tabID } from "./TabBar";
 import { type AttachSwitch, defaultView, ThreadPane, type View } from "./ThreadPane";
 import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
+import { initialTerminalWriteNotice, terminalWriteNotice, type TerminalWriteNoticeAction, type TerminalWriteNoticeState } from "./terminal-write-notice";
 import { Details } from "./Details";
 import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
@@ -54,23 +57,24 @@ export function App() {
   const [filter, setFilter] = useState("");
   const [stateFilter, setStateFilter] = useState<StateFilter[]>([]);
   const [density, setDensity] = useState<Density>(savedDensity);
-  const [tabs, setTabs] = useState<Tabs>(initialTabs);
+  const [initialThread] = useState(() => linkedThread(location.search));
+  const [tabs, setTabs] = useState<Tabs>(() => initialThread === null ? initialTabs : view(initialTabs, threadTab(initialThread)));
   // Clock renders must not reset TabBar's deliberate overflow scroll.
   const openTabs = useMemo(() => tabs.open.filter((k) => k !== allTab), [tabs.open]);
   // views is what each open thread's tab shows: the view it opened on, then
   // the person's choice, kept while the tab is open.
-  const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
+  const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(() => initialThread === null ? new Map() : new Map([[threadTab(initialThread), "terminal"]]));
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  const [showing, setShowing] = useShow();
-  // An explicit state selection searches all permitted threads. Choosing
-  // Active again returns to its implicit state/layout selection.
-  const chooseStates = (states: StateFilter[]) => {
-    setStateFilter(states);
-    if (states.length > 0) setShowing("all");
-  };
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
+  const chooseStates = (states: StateFilter[]) => setStateFilter(states);
   const chooseShow = (show: Show) => {
-    setShowing(show);
+    setChosenShow(show);
     if (show === "active") setStateFilter([]);
   };
   // What the chats' layout says is open in the chat: with it, the active
@@ -124,8 +128,9 @@ export function App() {
   const [hosts, hostSkew] = useHostTerminals();
   // The rows of host terminals the tree and the narrow list show: idle
   // shell panes are hidden with asleep threads, and counted apart. A
-  // pane's tab and details still find it in hosts.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(showing, h, now + hostSkew));
+  // pane's tab and details still find it in hosts. A state selection does
+  // not show them: only the person's own choice does.
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
@@ -168,6 +173,12 @@ export function App() {
       next.delete(k);
       return next;
     });
+    setNotices((m) => {
+      if (!m.has(k)) return m;
+      const next = new Map(m);
+      next.delete(k);
+      return next;
+    });
     setOps((m) => {
       if (!m.has(k)) return m;
       const next = new Map(m);
@@ -189,9 +200,25 @@ export function App() {
   const [atts, setAtts] = useState<ReadonlyMap<TabKey, AttachState>>(new Map());
   const attachments = useRef(new Map<TabKey, Attachment>());
   const attOf = (k: TabKey) => atts.get(k);
+  // Each tab's notice of keys its terminal could not take
+  // (terminal-write-notice.ts): it stays through the attachment's end, until
+  // dismissed or the tab's next attachment. It only shows; nothing is sent
+  // again.
+  const [notices, setNotices] = useState<ReadonlyMap<TabKey, TerminalWriteNoticeState>>(new Map());
+  const generation = useRef(0);
+  const notice = (k: TabKey, action: TerminalWriteNoticeAction) =>
+    setNotices((m) => {
+      const was = m.get(k) ?? initialTerminalWriteNotice;
+      const next = terminalWriteNotice(was, action);
+      return next === was ? m : new Map(m).set(k, next);
+    });
   const attach = (k: TabKey, n: number): Attachment => {
+    const identity = { thread: n, generation: ++generation.current };
+    notice(k, { type: "select", identity });
     const a: Attachment = new Attachment(n, (s) => {
-      if (attachments.current.get(k) === a) setAtts((m) => new Map(m).set(k, s));
+      if (attachments.current.get(k) !== a) return;
+      setAtts((m) => new Map(m).set(k, s));
+      notice(k, { type: "snapshot", identity, attachment: s });
     });
     attachments.current.set(k, a);
     a.begin();
@@ -199,14 +226,18 @@ export function App() {
   };
   const typingFor = (k: TabKey, n: number): Typing => {
     const phase = atts.get(k)?.phase;
+    const x = d.threads?.find((x) => x.id === n);
+    const ready = !!x && !unavailable(x) && !x.placement_pending;
     return {
-      allowed: mayAct && (!web() || phase === "on" || phase === "starting"),
-      attached: mayAct && phase === "on",
+      allowed: ready && mayAct && (!web() || phase === "on" || phase === "starting"),
+      attached: ready && mayAct && phase === "on",
       onResize: (cols, rows) => {
+        if (!ready) return;
         const a = attachments.current.get(k);
         if (a?.live) a.resize(cols, rows);
       },
       onKeys: (keys) => {
+        if (!ready) return;
         let a = attachments.current.get(k);
         if (!a?.live) {
           if (web()) return; // the switch is off
@@ -219,18 +250,34 @@ export function App() {
       },
     };
   };
-  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined =>
-    mayAct && web()
+  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined => {
+    const x = d.threads?.find((x) => x.id === n);
+    const blocked = !x || unavailable(x) || !!x.placement_pending;
+    const written = notices.get(k);
+    return mayAct
       ? {
           state: atts.get(k),
+          canSwitch: web(),
+          disabled: blocked,
+          writeFailure: written?.pending ?? null,
+          onDismissWriteFailure: () => {
+            if (written?.identity) notice(k, { type: "dismiss", identity: written.identity });
+          },
           onSwitch: () => {
             const now = attachments.current.get(k);
             if (now?.live) now.stop();
-            else attach(k, n);
+            else if (!blocked) attach(k, n);
           },
         }
       : undefined;
+  };
   useEffect(() => () => attachments.current.forEach((a) => a.close()), []);
+  useEffect(() => {
+    for (const [k, a] of attachments.current) {
+      const x = d.threads?.find((x) => x.id === threadOf(k));
+      if (x && (unavailable(x) || x.placement_pending)) a.lost();
+    }
+  }, [d.threads]);
   const attached = [...atts.values()].find((s) => s.phase === "on")?.thread;
 
   const paneThread = (k: TabKey) => {
@@ -256,7 +303,7 @@ export function App() {
   const narrow = useNarrow();
   const entry = (): number | null => {
     const n = (history.state as { hataoriThread?: unknown } | null)?.hataoriThread;
-    return typeof n === "number" ? n : null;
+    return typeof n === "number" ? n : history.state === null ? linkedThread(location.search) : null;
   };
   const entryHost = (): string | null => {
     const h = (history.state as { hataoriHost?: unknown } | null)?.hataoriHost;
@@ -279,26 +326,31 @@ export function App() {
   }, []);
   const openNarrow = (n: number) => {
     show(n);
-    history.pushState({ hataoriThread: n }, "");
+    history.pushState({ hataoriThread: n, hataoriBack: true }, "");
   };
   const openNarrowHost = (device: string) => {
     openHost(device);
     setOpened(null); // a host terminal is no thread: no thread's state under it
     setOpenedHost(device);
-    history.pushState({ hataoriHost: device }, "");
+    history.pushState({ hataoriHost: device, hataoriBack: true }, "");
   };
   const backNarrow = () => {
-    if (entry() !== null || entryHost() !== null) history.back();
+    // Only entries pushed by this page have a dashboard entry behind them.
+    // A status-card link may be the tab's first entry or follow another site.
+    if (history.state?.hataoriBack === true) history.back();
     else {
       setOpened(null);
       setOpenedHost(null);
+      const url = new URL(location.href);
+      url.searchParams.delete("thread");
+      history.replaceState({ hataoriThread: null }, "", url);
     }
   };
   // A thread chosen in the wide layout is the one the narrow layout shows.
   useEffect(() => {
     if (narrow && opened !== null && current !== null && current !== opened) {
       setOpened(current);
-      history.replaceState({ hataoriThread: current }, "");
+      history.replaceState({ hataoriThread: current, hataoriBack: history.state?.hataoriBack === true }, "");
     }
   }, [narrow]);
   // A thread that has gone from the list closes, and so does its entry.
@@ -353,6 +405,7 @@ export function App() {
               mayAct={mayAct}
               now={now}
               onOpen={openNarrow}
+              offline={d.offline}
             />
           ) : (
             <ChannelNarrowList
@@ -480,6 +533,7 @@ export function App() {
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
                         onOpen={openWorkThread}
+                        offline={d.offline}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>
@@ -501,6 +555,7 @@ export function App() {
               host(currentHost) ? <HostDetails h={host(currentHost)!} now={now} /> : <p className="empty">{t("host.gone")}</p>
             ) : (
             <Details
+              now={now}
               x={current === null ? undefined : thread(current)}
               attention={current === null ? undefined : d.attention.get(current)}
               workspace={current === null ? undefined : workspaces.get(current)}

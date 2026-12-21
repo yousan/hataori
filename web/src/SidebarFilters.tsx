@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
-import type { ThreadInfo } from "./api";
-import { t } from "./catalog";
+import { states, type ThreadInfo } from "./api";
+import { type Key, t } from "./catalog";
 import { stateName } from "./format";
 import { ChannelSelector } from "./ChannelSelector";
 import { ShowChoice, type Show } from "./show";
@@ -24,7 +24,8 @@ export interface SidebarFilterProps {
 }
 
 function filterName(state: StateFilter): string {
-  return state === "attention" ? t("tree.attention") : stateName(state);
+  if (state === "attention") return t("tree.attention");
+  return states.some((v) => v === state) ? stateName(state as (typeof states)[number]) : t(`machine.${state}` as Key);
 }
 
 export function StateCounts({ threads, attention, stateFilter, onStateFilter }: Pick<SidebarFilterProps, "threads" | "attention" | "stateFilter" | "onStateFilter">) {

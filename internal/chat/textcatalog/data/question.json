@@ -140,6 +140,15 @@
     "kind": "text"
   },
   {
+    "id": "question.setting.agent",
+    "en": "agent {{.agent}}",
+    "ja": "エージェント {{.agent}}",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
     "id": "question.setting.model",
     "en": "model {{.model}}",
     "ja": "モデル {{.model}}",

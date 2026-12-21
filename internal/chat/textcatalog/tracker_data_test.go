@@ -25,6 +25,12 @@ import (
 // oracle reads the frozen pre-localization producer's Go source; it never runs chat code.
 const trackerDataSHA = "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8"
 
+// trackerDataPostFreeze enumerates the status states trackerMessage gained
+// after the producer was frozen, each with the issue that added it. Their
+// wording is declared in testdata/tracker/post-freeze.json, never attributed
+// to the frozen producer or its inspected SHA.
+var trackerDataPostFreeze = map[string]int{"owner_changed": 1993}
+
 type trackerDataEntry struct {
 	ID     string   `json:"id"`
 	EN     string   `json:"en"`
@@ -83,10 +89,35 @@ type trackerDataExample struct {
 	JA    string            `json:"ja"`
 }
 
+// A post-freeze state carries its own English and Japanese oracle and one
+// example; the validator compares the catalog with it, not the reverse.
+type trackerDataPostFreezeState struct {
+	ID       string `json:"id"`
+	Issue    int    `json:"issue"`
+	File     string `json:"file"`
+	Function string `json:"function"`
+	Consumer string `json:"consumer"`
+	State    string `json:"state"`
+	Outcome  string `json:"outcome"`
+	EN       string `json:"en"`
+	JA       string `json:"ja"`
+	Example  struct {
+		Host string `json:"host"`
+		EN   string `json:"en"`
+		JA   string `json:"ja"`
+	} `json:"example"`
+}
+
+type trackerDataPostFreezeSet struct {
+	Provenance string                       `json:"provenance"`
+	States     []trackerDataPostFreezeState `json:"states"`
+}
+
 type trackerDataSet struct {
-	entries   []trackerDataEntry
-	inventory trackerDataInventory
-	examples  []trackerDataExample
+	entries    []trackerDataEntry
+	inventory  trackerDataInventory
+	examples   []trackerDataExample
+	postFreeze trackerDataPostFreezeSet
 }
 
 var trackerDataField = regexp.MustCompile(`\{\{\.([A-Za-z_][A-Za-z0-9_]*)\}\}`)
@@ -125,6 +156,7 @@ func trackerDataLoad(t *testing.T) trackerDataSet {
 	trackerDataRead(t, "data/tracker.json", &s.entries)
 	trackerDataRead(t, "testdata/tracker/source-inventory.json", &s.inventory)
 	trackerDataRead(t, "testdata/tracker/examples.json", &s.examples)
+	trackerDataRead(t, "testdata/tracker/post-freeze.json", &s.postFreeze)
 	return s
 }
 
@@ -132,7 +164,7 @@ func trackerDataLoad(t *testing.T) trackerDataSet {
 func trackerDataClone(t *testing.T, s trackerDataSet) trackerDataSet {
 	t.Helper()
 	var c trackerDataSet
-	for _, pair := range []struct{ from, to any }{{s.entries, &c.entries}, {s.inventory, &c.inventory}, {s.examples, &c.examples}} {
+	for _, pair := range []struct{ from, to any }{{s.entries, &c.entries}, {s.inventory, &c.inventory}, {s.examples, &c.examples}, {s.postFreeze, &c.postFreeze}} {
 		raw, err := json.Marshal(pair.from)
 		if err != nil {
 			t.Fatal(err)
@@ -409,27 +441,10 @@ func trackerDataCheck(s trackerDataSet, producer *ast.FuncDecl) error {
 			}
 			states[*src.State] = src.Original[0]
 		}
-		switch src.Outcome {
-		case "":
-		case "sent":
-			if !strings.HasPrefix(e.EN, "Sent") || !strings.Contains(e.JA, "送信しました") {
-				return fmt.Errorf("%s: a sent status must say it was sent", src.ID)
-			}
-		case "unconfirmed", "not_sent", "pending":
-			if strings.Contains(e.EN, "Sent") || strings.Contains(e.JA, "送信しました") || strings.Contains(e.JA, "送信済み") {
-				return fmt.Errorf("%s: an uncertain or unsent status must not claim success", src.ID)
-			}
-			marker := map[string]string{"unconfirmed": "未確認", "not_sent": "何も送信されていません", "pending": "送信"}[src.Outcome]
-			if !strings.Contains(e.JA, marker) {
-				return fmt.Errorf("%s: Japanese must keep the %s outcome", src.ID, src.Outcome)
-			}
-		default:
-			return fmt.Errorf("%s: unknown outcome", src.ID)
+		if err := trackerDataOutcome(e, src.Outcome); err != nil {
+			return err
 		}
 		sources[src.ID] = src
-	}
-	if len(sources) != len(byID) {
-		return fmt.Errorf("inventory must cover every entry exactly once")
 	}
 
 	// Every stored state in the producer's status table maps to one entry.
@@ -552,10 +567,114 @@ func trackerDataCheck(s trackerDataSet, producer *ast.FuncDecl) error {
 			return fmt.Errorf("%s: rendered text differs from the exact-byte example", ex.Name)
 		}
 	}
+	post, err := trackerDataCheckPostFreeze(s, byID, sources, states, present)
+	if err != nil {
+		return err
+	}
+	if len(sources)+len(post) != len(byID) {
+		return fmt.Errorf("inventory and post-freeze oracle must cover every entry exactly once")
+	}
+	for id := range post {
+		exercised[id] = true
+	}
 	if len(exercised) != len(byID) {
 		return fmt.Errorf("examples must exercise every entry")
 	}
 	return nil
+}
+
+// trackerDataOutcome checks that a status entry keeps its outcome in both
+// languages.
+func trackerDataOutcome(e trackerDataEntry, outcome string) error {
+	switch outcome {
+	case "":
+	case "sent":
+		if !strings.HasPrefix(e.EN, "Sent") || !strings.Contains(e.JA, "送信しました") {
+			return fmt.Errorf("%s: a sent status must say it was sent", e.ID)
+		}
+	case "unconfirmed", "not_sent", "pending":
+		if strings.Contains(e.EN, "Sent") || strings.Contains(e.JA, "送信しました") || strings.Contains(e.JA, "送信済み") {
+			return fmt.Errorf("%s: an uncertain or unsent status must not claim success", e.ID)
+		}
+		marker := map[string]string{"unconfirmed": "未確認", "not_sent": "何も送信されていません", "pending": "送信"}[outcome]
+		if !strings.Contains(e.JA, marker) {
+			return fmt.Errorf("%s: Japanese must keep the %s outcome", e.ID, outcome)
+		}
+	default:
+		return fmt.Errorf("%s: unknown outcome", e.ID)
+	}
+	return nil
+}
+
+// trackerDataCheckPostFreeze validates the explicitly enumerated states added
+// after the freeze against their own declared oracle. It returns their IDs.
+// The frozen producer's checks above stay as they were for every other entry.
+func trackerDataCheckPostFreeze(s trackerDataSet, byID map[string]trackerDataEntry, sources map[string]trackerDataSource, frozenStates map[string]string, present map[string]bool) (map[string]bool, error) {
+	if s.postFreeze.Provenance == "" {
+		return nil, fmt.Errorf("post-freeze oracle must state its provenance")
+	}
+	suffix, ok := sources["tracker.attempt_destination"]
+	if !ok || len(suffix.Original) != 1 {
+		return nil, fmt.Errorf("post-freeze examples need the frozen attempt-destination suffix")
+	}
+	suffixExpr, _, err := trackerDataCanonical(suffix.Original[0])
+	if err != nil {
+		return nil, err
+	}
+	post := map[string]bool{}
+	states := map[string]bool{}
+	for _, x := range s.postFreeze.States {
+		e, ok := byID[x.ID]
+		if !ok || sources[x.ID].ID != "" || post[x.ID] {
+			return nil, fmt.Errorf("post-freeze row %q has no entry or repeats a frozen or post-freeze row", x.ID)
+		}
+		if _, frozen := frozenStates[x.State]; frozen || present[strconv.Quote(x.EN)] {
+			return nil, fmt.Errorf("%s: belongs to the frozen producer, not after it", x.ID)
+		}
+		if issue, ok := trackerDataPostFreeze[x.State]; !ok || issue != x.Issue {
+			return nil, fmt.Errorf("post-freeze state %q is not enumerated for issue %d", x.State, x.Issue)
+		}
+		if x.ID != "tracker.status."+x.State || x.File != "internal/chat/report_tracker.go" || x.Function != "trackerMessage" || x.Consumer == "" {
+			return nil, fmt.Errorf("%s: post-freeze row must name its status key, file, function and consumer", x.ID)
+		}
+		if len(e.Params) != 0 || e.Kind != "text" {
+			return nil, fmt.Errorf("%s: a post-freeze status is parameterless text", x.ID)
+		}
+		if e.EN != x.EN || e.JA != x.JA {
+			return nil, fmt.Errorf("%s: catalog differs from the post-freeze oracle", x.ID)
+		}
+		if err := trackerDataOutcome(e, x.Outcome); err != nil {
+			return nil, err
+		}
+		if x.Outcome == "" || x.Outcome == "sent" {
+			return nil, fmt.Errorf("%s: a post-freeze status is followed by the attempt destination", x.ID)
+		}
+		// English: the declared wording plus the frozen producer's own suffix.
+		values := map[string]string{"host": x.Example.Host}
+		tail, err := trackerDataEval(suffixExpr, suffix.Bindings, values)
+		if err != nil {
+			return nil, err
+		}
+		if x.Example.Host == "" || x.Example.EN != x.EN+tail {
+			return nil, fmt.Errorf("%s: English example differs from the declared wording and frozen suffix", x.ID)
+		}
+		for _, lang := range []struct{ name, want string }{{"en", x.Example.EN}, {"ja", x.Example.JA}} {
+			status, _ := trackerDataRender(e, lang.name, map[string]string{})
+			tail, err := trackerDataRender(byID["tracker.attempt_destination"], lang.name, values)
+			if err != nil {
+				return nil, err
+			}
+			if status+tail != lang.want {
+				return nil, fmt.Errorf("%s: rendered %s example differs from the post-freeze oracle", x.ID, lang.name)
+			}
+		}
+		post[x.ID] = true
+		states[x.State] = true
+	}
+	if len(states) != len(trackerDataPostFreeze) {
+		return nil, fmt.Errorf("every enumerated post-freeze state needs one oracle row")
+	}
+	return post, nil
 }
 
 func TestTrackerDataInventoryAndExamples(t *testing.T) {
@@ -680,6 +799,52 @@ func TestTrackerDataRejectsMutations(t *testing.T) {
 	})
 	check("button-limit", func(s *trackerDataSet) { s.inventory.Limits = s.inventory.Limits[:1] })
 	check("unused-entry", func(s *trackerDataSet) { s.examples = s.examples[:len(s.examples)-1] })
+	// Post-freeze wording keeps its own attribution and oracle.
+	owner := "owner_changed"
+	check("post-freeze/misattributed-to-frozen-producer", func(s *trackerDataSet) {
+		x := s.postFreeze.States[0]
+		s.postFreeze.States = nil
+		s.inventory.Sources = append(s.inventory.Sources, trackerDataSource{ID: x.ID, SHA: trackerDataSHA, File: x.File, Function: x.Function,
+			Original: []string{strconv.Quote(x.EN)}, Consumer: x.Consumer, Bindings: map[string]string{}, State: &owner, Outcome: x.Outcome})
+	})
+	check("post-freeze/also-frozen-row", func(s *trackerDataSet) {
+		x := s.postFreeze.States[0]
+		s.inventory.Sources = append(s.inventory.Sources, trackerDataSource{ID: x.ID, SHA: trackerDataSHA, File: x.File, Function: x.Function,
+			Original: []string{strconv.Quote(x.EN)}, Consumer: x.Consumer, Bindings: map[string]string{}})
+	})
+	check("post-freeze/missing-row", func(s *trackerDataSet) { s.postFreeze.States = nil })
+	check("post-freeze/duplicate-row", func(s *trackerDataSet) {
+		s.postFreeze.States = append(s.postFreeze.States, s.postFreeze.States[0])
+	})
+	check("post-freeze/unknown-new-entry", func(s *trackerDataSet) {
+		s.entries = append(s.entries, trackerDataEntry{ID: "tracker.status.mystery", EN: "Nothing was sent.", JA: "何も送信されていません。", Params: []string{}, Kind: "text"})
+	})
+	check("post-freeze/unenumerated-state", func(s *trackerDataSet) {
+		e := trackerDataEntry{ID: "tracker.status.mystery", EN: "Mystery. Nothing was sent.", JA: "謎。何も送信されていません。", Params: []string{}, Kind: "text"}
+		s.entries = append(s.entries, e)
+		x := s.postFreeze.States[0]
+		x.ID, x.State, x.EN, x.JA = e.ID, "mystery", e.EN, e.JA
+		x.Example.EN = e.EN + " Attempt destination: " + x.Example.Host + "."
+		x.Example.JA = e.JA + "試行した送信先: " + x.Example.Host + "。"
+		s.postFreeze.States = append(s.postFreeze.States, x)
+	})
+	check("post-freeze/frozen-state", func(s *trackerDataSet) { s.postFreeze.States[0].State = "stopped" })
+	check("post-freeze/other-issue", func(s *trackerDataSet) { s.postFreeze.States[0].Issue = 1 })
+	check("post-freeze/other-key", func(s *trackerDataSet) { s.postFreeze.States[0].ID = "tracker.status.stopped" })
+	check("post-freeze/missing-consumer", func(s *trackerDataSet) { s.postFreeze.States[0].Consumer = "" })
+	check("post-freeze/missing-provenance", func(s *trackerDataSet) { s.postFreeze.Provenance = "" })
+	check("post-freeze/oracle-english", func(s *trackerDataSet) { s.postFreeze.States[0].EN += " " })
+	check("post-freeze/oracle-japanese", func(s *trackerDataSet) { s.postFreeze.States[0].JA += "。" })
+	check("post-freeze/claims-success", func(s *trackerDataSet) {
+		ja := "送信しました。"
+		s.entries[index(*s, "tracker.status.owner_changed")].JA = ja
+		s.postFreeze.States[0].JA = ja
+		s.postFreeze.States[0].Example.JA = ja + "試行した送信先: " + s.postFreeze.States[0].Example.Host + "。"
+	})
+	check("post-freeze/unknown-outcome", func(s *trackerDataSet) { s.postFreeze.States[0].Outcome = "maybe" })
+	check("post-freeze/english-example", func(s *trackerDataSet) { s.postFreeze.States[0].Example.EN += " " })
+	check("post-freeze/japanese-example", func(s *trackerDataSet) { s.postFreeze.States[0].Example.JA += " " })
+	check("post-freeze/example-host", func(s *trackerDataSet) { s.postFreeze.States[0].Example.Host = "other.invalid" })
 	for _, raw := range [][]byte{nil, []byte("null x"), []byte(`[{"id":"tracker.x","unknown":1}]`), {0xff}} {
 		var entries []trackerDataEntry
 		if trackerDataDecode(raw, &entries) == nil && trackerDataValidate(entries, 75) == nil {

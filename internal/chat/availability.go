@@ -31,7 +31,8 @@ func (f *FrontEnd) supervisorAvailability(ctx context.Context, r *reader, e cont
 	if d.Outcome == "failure" && d.Reason == "limit" {
 		// The supervisor's waker posts the one notice of the stop this
 		// makes, which says until when (supervisor.LimitStopped, or
-		// supervisor.LimitPassed when that has passed).
+		// supervisor.LimitPassed when that has passed), or, when the
+		// fallback holds the stop, what it waits for (supervisor.LimitHeld).
 		t, err := f.svThread(ctx, r, e.Thread)
 		if err != nil || !(t.own || t.talk) {
 			return "", false, err
