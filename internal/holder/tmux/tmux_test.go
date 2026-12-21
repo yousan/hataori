@@ -25,11 +25,12 @@ import (
 // server is a tmux server of the test's own, on a socket in a directory of
 // its own, with no configuration file. It never reaches the user's server.
 type server struct {
-	t    *testing.T
-	tmux string
-	dir  string
-	sock string
-	n    int
+	t       *testing.T
+	tmux    string
+	dir     string
+	sock    string
+	n       int
+	monitor int
 }
 
 func newServer(t *testing.T) *server {
@@ -38,22 +39,17 @@ func newServer(t *testing.T) *server {
 	if err != nil {
 		t.Skip("tmux is not installed")
 	}
-	// A short path: a Unix socket's path is limited to about 100 bytes.
-	dir, err := os.MkdirTemp("", "hx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &server{t: t, tmux: prog, dir: dir, sock: filepath.Join(dir, "s")}
-	t.Cleanup(func() {
-		exec.Command(prog, "-S", s.sock, "kill-server").Run()
-		os.RemoveAll(dir)
-	})
+	s := &server{t: t, tmux: prog}
+	s.ownLifetime()
 	return s
 }
 
 // run runs a tmux command on the test's server.
 func (s *server) run(args ...string) string {
 	s.t.Helper()
+	for i, a := range args {
+		args[i] = s.ownedClosingProgram(a)
+	}
 	cmd := exec.Command(s.tmux, append([]string{"-S", s.sock, "-f", "/dev/null"}, args...)...)
 	cmd.Env = env()
 	out, err := cmd.CombinedOutput()

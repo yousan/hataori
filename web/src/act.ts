@@ -12,9 +12,10 @@ export const answerPath = "/api/answer";
 export const stopPath = "/api/stop";
 export const choosePath = "/api/start/choose";
 
-// ActResult is how a call went: done, or refused with the server's words,
-// or the check it needed failed.
-export type ActResult = { ok: true } | { ok: false; status: number; reason: string; check?: CheckFailure };
+// ActResult is how a call went: done, or refused with the server's words
+// (and, for a stop of a turn that was no longer running, notRunning), or
+// the check it needed failed.
+export type ActResult = { ok: true } | { ok: false; status: number; reason: string; notRunning?: boolean; check?: CheckFailure };
 
 async function post(path: string, body: unknown): Promise<Response> {
   return fetch(path, authorized({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
@@ -30,7 +31,8 @@ export async function act(path: string, body: unknown): Promise<ActResult> {
       r = await post(path, body);
     }
     if (r.ok) return { ok: true };
-    return { ok: false, status: r.status, reason: (await r.text()).trim() };
+    const notRunning = r.headers.get("Hataori-Refused") === "turn-not-running"; // internal/dashboard, RefusedHeader
+    return { ok: false, status: r.status, reason: (await r.text()).trim(), notRunning };
   } catch {
     return { ok: false, status: 0, reason: "" };
   }

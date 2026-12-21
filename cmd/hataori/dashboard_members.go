@@ -17,6 +17,7 @@ func configureDashboardMembers(c *core.Core, d *dashboard.Server) {
 		return
 	}
 	s.GrantReady = d.MemberReady
+	s.GrantWait = d.WaitMemberReady
 	d.MemberFor = func(ctx context.Context, g control.DashboardGrant, way control.Way) (control.API, bool) {
 		check := func(ctx context.Context) error { return s.VerifyGrant(ctx, g, way) }
 		if check(ctx) != nil {

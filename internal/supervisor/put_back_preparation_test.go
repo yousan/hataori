@@ -374,30 +374,33 @@ func TestPutBackPreparationLateSourceChange(t *testing.T) {
 	}
 }
 
-func TestPutBackPreparationCrash(t *testing.T) {
-	if step := os.Getenv("HATAORI_PUT_BACK_CRASH"); step != "" {
-		state, err := os.OpenRoot(os.Getenv("HATAORI_PUT_BACK_STATE"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		source, err := os.OpenRoot(os.Getenv("HATAORI_PUT_BACK_SOURCE"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var original snapshotRef
-		if err := json.Unmarshal([]byte(os.Getenv("HATAORI_PUT_BACK_ORIGINAL_BINDING")), &original.binding); err != nil {
-			t.Fatal(err)
-		}
-		original.digest = os.Getenv("HATAORI_PUT_BACK_ORIGINAL_DIGEST")
-		p := &putBackPreparations{snapshots: &fileSnapshots{state: state}, hook: func(at string) error {
-			if at == step {
-				os.Exit(74)
-			}
-			return nil
-		}}
-		_, err = p.prepare(source, original, "scope", placing{path: original.binding.Path, was: original.binding.Version}, os.Getenv("HATAORI_PUT_BACK_CURRENT"))
-		t.Fatalf("crash boundary not reached: %v", err)
+func runPreparationCrashHelper() {
+	step := os.Getenv("HATAORI_PUT_BACK_CRASH")
+	state, err := os.OpenRoot(os.Getenv("HATAORI_PUT_BACK_STATE"))
+	if err != nil {
+		crashHelperFatal(err)
 	}
+	source, err := os.OpenRoot(os.Getenv("HATAORI_PUT_BACK_SOURCE"))
+	if err != nil {
+		crashHelperFatal(err)
+	}
+	var original snapshotRef
+	if err := json.Unmarshal([]byte(os.Getenv("HATAORI_PUT_BACK_ORIGINAL_BINDING")), &original.binding); err != nil {
+		crashHelperFatal(err)
+	}
+	original.digest = os.Getenv("HATAORI_PUT_BACK_ORIGINAL_DIGEST")
+	holdCrashHelper()
+	p := &putBackPreparations{snapshots: &fileSnapshots{state: state}, hook: func(at string) error {
+		if at == step {
+			os.Exit(74)
+		}
+		return nil
+	}}
+	_, err = p.prepare(source, original, "scope", placing{path: original.binding.Path, was: original.binding.Version}, os.Getenv("HATAORI_PUT_BACK_CURRENT"))
+	crashHelperFatalf("crash boundary not reached: %v", err)
+}
+
+func TestPutBackPreparationCrash(t *testing.T) {
 	boundaries := append([]string{}, putBackBoundaries...)
 	for _, at := range snapshotBoundaries {
 		boundaries = append(boundaries, "displaced-"+at)
@@ -407,8 +410,8 @@ func TestPutBackPreparationCrash(t *testing.T) {
 			t.Run(at, func(t *testing.T) {
 				f := newPutBackFixture(t, false, currentAbsent)
 				binding, _ := json.Marshal(f.original.binding)
-				cmd := osexec.Command(os.Args[0], "-test.run=^TestPutBackPreparationCrash$")
-				cmd.Env = append(os.Environ(), "HATAORI_PUT_BACK_CRASH="+at, "HATAORI_PUT_BACK_STATE="+f.stateDir, "HATAORI_PUT_BACK_SOURCE="+f.sourceDir, "HATAORI_PUT_BACK_ORIGINAL_BINDING="+string(binding), "HATAORI_PUT_BACK_ORIGINAL_DIGEST="+f.original.digest, "HATAORI_PUT_BACK_CURRENT="+f.current)
+				cmd := crashHelperCommand(preparationCrashRole)
+				cmd.Env = append(cmd.Env, "HATAORI_PUT_BACK_CRASH="+at, "HATAORI_PUT_BACK_STATE="+f.stateDir, "HATAORI_PUT_BACK_SOURCE="+f.sourceDir, "HATAORI_PUT_BACK_ORIGINAL_BINDING="+string(binding), "HATAORI_PUT_BACK_ORIGINAL_DIGEST="+f.original.digest, "HATAORI_PUT_BACK_CURRENT="+f.current)
 				out, err := cmd.CombinedOutput()
 				var exited *osexec.ExitError
 				if !errors.As(err, &exited) || exited.ExitCode() != 74 {

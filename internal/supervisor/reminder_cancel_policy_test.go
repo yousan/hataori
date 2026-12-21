@@ -39,6 +39,29 @@ func TestReminderCancelPolicy(t *testing.T) {
 			c.CurrentOwnThread = c.Thread
 			s.OwnerThread, s.LegacyScopeOwned = 0, true
 		}},
+		{name: "handed-over conversation, current own thread", allow: true, change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			c.Kind, c.CurrentOwnThread = control.KindSupervisor, c.Thread
+			s.OwnerThread, s.OwnerHandedOver = c.Thread+1, true
+		}},
+		{name: "open conversation, current own thread", change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			c.Kind, c.CurrentOwnThread = control.KindSupervisor, c.Thread
+			s.OwnerThread++
+		}},
+		{name: "handed-over conversation, former own thread", change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			c.Kind = control.KindSupervisor
+			s.OwnerThread, s.OwnerHandedOver = c.Thread+1, true
+		}},
+		{name: "handed-over conversation, other conversation", change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			s.OwnerThread, s.OwnerHandedOver = c.Thread+1, true
+		}},
+		{name: "handed-over unknown owner", change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			c.Kind, c.CurrentOwnThread = control.KindSupervisor, c.Thread
+			s.OwnerThread, s.OwnerHandedOver = 0, true
+		}},
+		{name: "handed-over pending wake", change: func(c *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
+			c.Kind, c.CurrentOwnThread = control.KindSupervisor, c.Thread
+			s.OwnerThread, s.OwnerHandedOver, s.PendingWake = c.Thread+1, true, true
+		}},
 		{name: "foreign scope", change: func(_ *reminderCancelCaller, _ *int64, s *reminderCancelSnapshot) {
 			s.Scope = "private-foreign-scope-marker"
 		}},

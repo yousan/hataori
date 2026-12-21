@@ -113,6 +113,14 @@ func (c *codec) backgroundSubagents() []string {
 	return ids
 }
 
+// failedTurn is the end of a turn whose input failed before the turn ran: it
+// was rejected, refused or not delivered. The children that earlier turns left
+// running are still running, so the end lists them as every turn end does.
+func (c *codec) failedTurn(input string, reason agent.Reason) agent.Event {
+	children := c.backgroundSubagents()
+	return agent.Event{Kind: agent.TurnEnded, Input: input, Status: agent.Failed, Reason: reason, Background: len(children), Subagents: children}
+}
+
 // toolItem handles tool and subagent activity items.
 func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte) bool {
 	it := p.Item

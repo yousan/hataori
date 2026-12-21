@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/supervisor"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 )
@@ -73,7 +74,7 @@ func TestProposalMetadataIsOutsidePayloadAndLiteral(t *testing.T) {
 	n := f.propose(t, supervisor.ToolStart, map[string]any{"repo": f.wt.repo, "model": model, "effort": "high", "text": "reply payload"})
 	q := f.shown(t, n)
 	driver := &fakesurface.Driver{}
-	metadata := fmt.Sprintf("start a thread in %s (model %s, effort high)?", f.wt.repo, model)
+	metadata := fmt.Sprintf("start a thread in %s (agent %s, model %s, effort high)?", f.wt.repo, fake.Name, model)
 	if !strings.Contains(q.Message.Text, driver.Verbatim(metadata)+"\n"+driver.Verbatim("reply payload")) {
 		t.Fatalf("metadata and payload were mixed or formatted: %q", q.Message.Text)
 	}

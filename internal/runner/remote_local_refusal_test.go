@@ -121,9 +121,15 @@ func TestRemoteLocalRefusalBoundaries(t *testing.T) {
 			if err := f.st.AcknowledgeCatchup(context.Background(), 1, "1"); err != nil {
 				t.Fatal(err)
 			}
-			var invalidations int
+			var invalidations, nilCauses int
 			m := f.run.Remotes["build"]
-			m.Failed = func(error) { invalidations++; c.connected.Store(false) }
+			m.Failed = func(err error) {
+				invalidations++
+				if err == nil {
+					nilCauses++
+				}
+				c.connected.Store(false)
+			}
 			f.run.Remotes["build"] = m
 			remote := lv.io.(*machineio.Remote)
 			open := remote.Open
@@ -185,6 +191,9 @@ func TestRemoteLocalRefusalBoundaries(t *testing.T) {
 			if transport {
 				if invalidations == 0 || c.connected.Load() || before == after {
 					t.Fatalf("remote failure not invalidated: callbacks=%d err=%v", invalidations, err)
+				}
+				if invalidations != 1 || nilCauses != 0 {
+					t.Fatalf("machine not told the cause once: callbacks=%d without cause=%d", invalidations, nilCauses)
 				}
 				if scenario != "describe-transport" && calls != 2 {
 					t.Fatalf("effect was not attempted once: %d", calls)

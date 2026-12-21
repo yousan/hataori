@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { Duplex, PassThrough } from 'node:stream';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
-import { NativeTransport } from '../src/transport.mjs';
+import { EventEmitter } from 'node:events';
+import { NativeTransport, openPipe } from '../src/transport.mjs';
 import { origin } from '../src/policy.mjs';
 
 function fixture(t, handler) {
@@ -105,4 +106,46 @@ test('helper EOF retains request error handling through the later pipe abort', a
   await assert.rejects(transport.fetch(new Request(origin + '/api/events')), /socket hang up/u);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(transport.pending.size, 0);
+});
+
+test('helper exit keeps the response bytes it has yet to deliver', async t => {
+  // Node destroys a child's stdin when the child exits, and the exit can be
+  // seen before the parent has read the child's last stdout bytes from the
+  // pipe. A large page asset must still arrive whole (#2462).
+  const size = 1 << 20;
+  let exit;
+  const spawnChild = () => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => {};
+    let head = '';
+    child.stdin.on('data', chunk => {
+      head += chunk;
+      if (!head.includes('\r\n\r\n')) return;
+      child.stdout.write('HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: ' + size + '\r\nConnection: close\r\n\r\n');
+      child.stdout.write(Buffer.alloc(1024, 97));
+      exit = () => {
+        // The order of ChildProcess's onexit: stdin first, then 'exit'.
+        child.stdin.destroy();
+        child.emit('exit', 0, null);
+        // The rest is still in the pipe and reaches stdout afterwards.
+        setTimeout(() => {
+          if (child.stdout.destroyed) return;
+          for (let at = 1024; at < size; at += 16384) child.stdout.write(Buffer.alloc(Math.min(16384, size - at), 98));
+          child.stdout.end();
+        }, 20);
+      };
+    });
+    return child;
+  };
+  const transport = new NativeTransport('', {}, () => openPipe('helper', { Root: 'root', Instance: 'instance' }, spawnChild));
+  t.after(() => transport.close());
+  const response = await transport.fetch(new Request(origin + '/assets/index-x.js'));
+  assert.equal(response.status, 200);
+  exit();
+  const body = Buffer.from(await response.arrayBuffer());
+  assert.equal(body.length, size);
+  assert.equal(body[0], 97);
+  assert.equal(body[size - 1], 98);
 });

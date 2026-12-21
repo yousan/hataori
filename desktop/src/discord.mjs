@@ -46,7 +46,8 @@ export class DiscordConnection {
               } else if (event.event === 'verified' && attempt.status === 'pending' && event.nonce === attempt.nonce && validAccount(event.account) && this.now() < attempt.expires) {
                 attempt.account = Object.freeze({ ...event.account }); attempt.status = 'verified';
               } else if (event.event === 'saved' && attempt.status === 'confirming' && event.nonce === attempt.nonce && validAccount(event.account) && event.account.id === attempt.account.id && event.account.name === attempt.account.name) {
-                attempt.status = 'saved';
+                // The outcome is final: end stdin so the helper never waits on us to exit.
+                attempt.status = 'saved'; child.stdin.end();
               } else throw new Error('Unexpected connection event');
             } catch { refuse(); }
           }

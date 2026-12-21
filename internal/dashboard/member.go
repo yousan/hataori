@@ -50,6 +50,7 @@ func (l *memberObservedWebListener) Accept() (net.Conn, error) {
 	stopping := l.server.stopping
 	if !stopping {
 		l.server.webServing = true
+		l.server.webEnteredOnce.Do(func() { close(l.server.webEnteredLocked()) })
 	}
 	l.server.requestMu.Unlock()
 	if stopping {
@@ -64,9 +65,71 @@ func (l *memberObservedWebListener) Accept() (net.Conn, error) {
 	return conn, e
 }
 
+func (s *Server) webEnteredLocked() chan struct{} {
+	if s.webEntered == nil {
+		s.webEntered = make(chan struct{})
+	}
+	return s.webEntered
+}
+
+// waitWebServing waits, bounded, for the web serve goroutine to enter its
+// accept loop, which is what MemberReady observes for the web way. It reports
+// readiness only through that later observation: a listener that failed after
+// entering Accept is refused there.
+func (s *Server) waitWebServing(ctx context.Context) error {
+	s.requestMu.Lock()
+	entered := s.webEnteredLocked()
+	stopping, serving := s.stopping, s.webServing
+	s.requestMu.Unlock()
+	if stopping {
+		return errors.New("dashboard: selected web listener is not serving")
+	}
+	if serving {
+		return ctx.Err()
+	}
+	select {
+	case <-entered:
+		return ctx.Err()
+	default:
+	}
+	ctx, cancel := context.WithTimeout(ctx, startupReadyWait)
+	defer cancel()
+	select {
+	case <-entered:
+		return ctx.Err()
+	case <-ctx.Done():
+	case <-s.closing:
+	}
+	return errors.New("dashboard: selected web listener is not serving")
+}
+
+// WaitMemberReady is MemberReady after a bounded wait for the listener of way
+// to start serving, so a request that arrives between daemon start and the
+// serve goroutine is not reported as not serving. It ends early when ctx ends
+// or the dashboard closes, and issues no URL or token.
+func (s *Server) WaitMemberReady(ctx context.Context, way control.Way) bool {
+	switch {
+	case way == control.WayLocal && s.local != nil:
+		if s.waitLocalAccepted(ctx, s.local) != nil {
+			return false
+		}
+	case way == control.WayWeb && s.web != nil:
+		if s.waitWebServing(ctx) != nil {
+			return false
+		}
+	}
+	return s.MemberReady(way)
+}
+
 // NewMemberLink mints a personal scoped link only after current authorization
 // and actual listener observation. References/descriptors alone never mint.
+// It first waits, as WaitMemberReady does, for the selected listener to serve,
+// so a request that arrives before the serve goroutine is not refused as not
+// serving.
 func (s *Server) NewMemberLink(ctx context.Context, g control.DashboardGrant, way control.Way) (string, error) {
+	if s.MemberFor == nil || !s.WaitMemberReady(ctx, way) {
+		return "", errors.New("dashboard: approved route is not serving")
+	}
 	s.requestMu.Lock()
 	defer s.requestMu.Unlock()
 	if !s.memberReadyLocked(way) || s.MemberFor == nil {

@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
-import type { ThreadInfo } from "./api";
-import { t } from "./catalog";
+import { states, type ThreadInfo } from "./api";
+import { type Key, t } from "./catalog";
 import { stateName } from "./format";
 import { ChannelSelector } from "./ChannelSelector";
 import { ShowChoice, type Show } from "./show";
@@ -24,7 +24,8 @@ export interface SidebarFilterProps {
 }
 
 function filterName(state: StateFilter): string {
-  return state === "attention" ? t("tree.attention") : stateName(state);
+  if (state === "attention") return t("tree.attention");
+  return states.some((v) => v === state) ? stateName(state as (typeof states)[number]) : t(`machine.${state}` as Key);
 }
 
 export function StateCounts({ threads, attention, stateFilter, onStateFilter }: Pick<SidebarFilterProps, "threads" | "attention" | "stateFilter" | "onStateFilter">) {
@@ -34,7 +35,7 @@ export function StateCounts({ threads, attention, stateFilter, onStateFilter }: 
       {filterStates.filter((s) => counts.has(s)).map((s) => (
         <li key={s} data-count={s} data-n={counts.get(s)}>
           <button type="button" aria-pressed={stateFilter.includes(s)}
-            onClick={() => onStateFilter(stateFilter.length === 1 && stateFilter[0] === s ? [] : [s])}>
+            onClick={() => onStateFilter(stateFilter.includes(s) ? stateFilter.filter((x) => x !== s) : [s])}>
             {s !== "attention" && <span className={`dot state-${s}`} aria-hidden="true" />}
             {t("state.count", { state: filterName(s), n: counts.get(s) ?? 0 })}
           </button>

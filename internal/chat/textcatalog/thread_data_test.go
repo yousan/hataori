@@ -43,6 +43,11 @@ type threadDataSource struct {
 	SHA        string   `json:"sha"`
 	Literals   []string `json:"literals"`
 	Expression string   `json:"expression"`
+	// Catalog names the issue since which the producer renders this entry
+	// from the catalog. Its source no longer holds the expression, so the
+	// record keeps it, with the constants it read, as the English oracle.
+	Catalog   string            `json:"catalog,omitempty"`
+	Constants map[string]string `json:"constants,omitempty"`
 }
 
 func threadDataRead(t *testing.T, path string, dst any) {
@@ -222,6 +227,13 @@ func TestThreadDataSourceInventory(t *testing.T) {
 			t.Fatalf("missing, duplicate or incomplete inventory: %s", src.ID)
 		}
 		delete(ids, src.ID)
+		if src.Catalog != "" {
+			threadDataRecordedSource(t, src, byID[src.ID])
+			continue
+		}
+		if len(src.Constants) != 0 {
+			t.Fatalf("%s: recorded constants without catalog", src.ID)
+		}
 		f, err := parser.ParseFile(token.NewFileSet(), "../../../"+src.Path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -273,26 +285,85 @@ func TestThreadDataSourceInventory(t *testing.T) {
 		if producer == nil {
 			t.Fatalf("%s: original expression changed; inspect producer and examples", src.ID)
 		}
+		if call, ok := producer.(*ast.CallExpr); ok && threadDataCode(t, call.Fun) == "catalog.Render" {
+			// Rendered from this catalog (#1961): the entry is the English
+			// now, and the producer's tests pin it to the words before.
+			if len(call.Args) == 0 || threadDataCode(t, call.Args[0]) != strconv.Quote(src.ID) {
+				t.Errorf("%s: producer %s/%s renders another entry", src.ID, src.Path, src.Symbol)
+			}
+			continue
+		}
 		if config != nil {
 			constants["config"] = config
 		} else {
 			delete(constants, "config")
 		}
 		ex := byID[src.ID]
-		values := map[string]string{}
-		for k, v := range ex.Values {
-			values[k] = v
-		}
-		values["sf.reason"] = ex.Values["reason"]
-		values["sf.scope"] = ex.Values["scope"]
-		values["refusal.Reason"] = ex.Values["reason"]
-		values["err.Error()"] = ex.Values["reason"]
-		if got := threadDataSourceText(t, producer, constants, values); got != ex.EN {
+		if got := threadDataSourceText(t, producer, constants, threadDataValues(ex)); got != ex.EN {
 			t.Errorf("%s: English example %q differs from producer %q", src.ID, ex.EN, got)
 		}
 	}
 	if len(ids) != 0 {
 		t.Fatalf("entries without source inventory: %v", ids)
+	}
+}
+
+// threadDataValues are an example's values as the producers' operands.
+func threadDataValues(ex threadDataExample) map[string]string {
+	values := map[string]string{}
+	for k, v := range ex.Values {
+		values[k] = v
+	}
+	values["sf.reason"] = ex.Values["reason"]
+	values["sf.scope"] = ex.Values["scope"]
+	values["refusal.Reason"] = ex.Values["reason"]
+	values["err.Error()"] = ex.Values["reason"]
+	return values
+}
+
+// threadDataRecordedSource checks an entry whose producer renders it from
+// the catalog against the producer recorded before: the recorded
+// expression and constants hold every recorded literal and give the
+// English example. The chat's own tests check the text it delivers.
+func threadDataRecordedSource(t *testing.T, src threadDataSource, ex threadDataExample) {
+	t.Helper()
+	if !regexp.MustCompile(`^#[0-9]+$`).MatchString(src.Catalog) {
+		t.Fatalf("%s: catalog must name an issue", src.ID)
+	}
+	parse := func(code string) ast.Expr {
+		e, err := parser.ParseExpr(code)
+		if err != nil {
+			t.Fatalf("%s: recorded expression: %v", src.ID, err)
+		}
+		return e
+	}
+	producer := parse(src.Expression)
+	constants := map[string]ast.Expr{}
+	nodes := []ast.Node{producer}
+	for name, code := range src.Constants {
+		constants[name] = parse(code)
+		nodes = append(nodes, constants[name])
+	}
+	var literals []string
+	for _, n := range nodes {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				literals = append(literals, s)
+			}
+			return true
+		})
+	}
+	for _, want := range src.Literals {
+		if !slices.Contains(literals, want) {
+			t.Errorf("%s: recorded producer does not contain %q", src.ID, want)
+		}
+	}
+	if got := threadDataSourceText(t, producer, constants, threadDataValues(ex)); got != ex.EN {
+		t.Errorf("%s: English example %q differs from recorded producer %q", src.ID, ex.EN, got)
 	}
 }
 

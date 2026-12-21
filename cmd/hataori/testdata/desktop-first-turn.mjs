@@ -17,11 +17,33 @@ let diagnosticBytes = 0, errorBytes = 0;
 let childLog = '', childStderr = '', outputRefused = false, childExit;
 // Only the isolated fake fixture's bounded diagnostics may reach the CI log.
 // Protocol records contain private bindings/drafts and are never printed.
+// Strings an assertion may print: fixed page text and states this driver
+// compares against. Any other string (draft, path, binding) is omitted.
+const publicStrings = new Set(['What would you like help with?', 'hataori-desktop://instance', 'undefined', 'object', 'function', 'failed', 'creating', 'ready', 'blocked', '']);
+// A plain object from any realm (the page's results come from another one).
+function plain(value) { const proto = Object.getPrototypeOf(value); return proto === null || Object.getPrototypeOf(proto) === null; }
+function publicValue(value, nested = false) {
+  if (value === null || ['undefined', 'boolean', 'number', 'bigint'].includes(typeof value)) return String(value);
+  if (typeof value === 'string') return publicStrings.has(value) ? JSON.stringify(value) : `[string omitted: ${value.length} chars]`;
+  if (nested || typeof value !== 'object' || Array.isArray(value) || !plain(value)) return `[${Array.isArray(value) ? 'array' : typeof value} omitted]`;
+  const keys = Object.keys(value);
+  if (keys.length > 16 || !keys.every(key => /^[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(key))) return '[object omitted]';
+  return '{ ' + keys.map(key => key + ': ' + publicValue(value[key], true)).join(', ') + ' }';
+}
+// The failed assertion's driver line, operator and values, without its diff.
+function assertionSummary(error) {
+  try {
+    const frame = String(error.stack).split('\n').find(line => /^\s+at /u.test(line)) || '';
+    const line = /:(\d+):\d+\)?$/u.exec(frame)?.[1] || 'unknown';
+    return `\nAssertion at driver line ${line} (${String(error.operator)}): expected ${publicValue(error.expected)}; actual ${publicValue(error.actual)}`;
+  } catch { return '\n[unformattable assertion values]'; }
+}
 function diagnostic(value) {
   try {
     let text = typeof value === 'string' ? value : value instanceof Error ? value.stack || value.message : inspect(value, { depth: 2, maxStringLength: 4096, maxArrayLength: 32, customInspect: false, getters: false });
-    // Assertion diffs can contain a private draft/object. Keep their headline.
-    if (value instanceof Error && value.name === 'AssertionError') text = 'AssertionError: ' + value.message.split('\n')[0];
+    // Assertion diffs can contain a private draft/object. Keep their headline
+    // and only the values publicValue lets through.
+    if (value instanceof Error && value.name === 'AssertionError') text = 'AssertionError: ' + value.message.split('\n')[0] + assertionSummary(value);
     text = text.split('\n').map(line => line.includes('FIRST_LOCAL_1194 ') ? line.slice(0, line.indexOf('FIRST_LOCAL_1194 ')) + '[private fixture protocol omitted]' : line).join('\n');
     for (const path of [scratch, process.env.RUNNER_TEMP, process.env.FIRST_LOCAL_BINARY, process.env.FIRST_LOCAL_TRANSPORT, process.env.HOME].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(path).join('[private path]');
     return text;
@@ -51,6 +73,39 @@ function report(label, value, fixture = false) {
 }
 function expectedRegression(error) {
   try { return error?.message === 'EXPECTED_UNTAKEABLE_READY_STILL_CREATING'; } catch { return false; }
+}
+// Fixed-schema evidence only: no text, URLs, exception values or stack data.
+// Cumulative lifecycle flags do not establish which assertion failed.
+const firstScreenStages = { contentsCreated: false, loadStarted: false, domReady: false, loadFinished: false, loadFailed: false, preloadFailed: false, rendererGone: false, scriptRequestCompleted: false, scriptRequestFailed: false };
+// The page bundle is one /assets/*.js file. Whether its response body reached
+// the renderer whole separates a failed transfer from a bundle that ran but
+// never rendered. Only the outcome is kept: no URL, status or error text.
+function observeFirstScreenSession(session) {
+  const script = details => { try { const url = new URL(details.url); return url.pathname.startsWith('/assets/') && url.pathname.endsWith('.js'); } catch { return false; } };
+  try {
+    session.webRequest.onCompleted(details => { if (script(details)) firstScreenStages.scriptRequestCompleted = true; });
+    session.webRequest.onErrorOccurred(details => { if (script(details)) firstScreenStages.scriptRequestFailed = true; });
+  } catch { /* Missing observation stays false; it never fails the proof. */ }
+}
+function observeFirstScreen(contents) {
+  firstScreenStages.contentsCreated = true;
+  for (const [event, key] of [['did-start-loading', 'loadStarted'], ['dom-ready', 'domReady'], ['did-finish-load', 'loadFinished'], ['did-fail-load', 'loadFailed'], ['preload-error', 'preloadFailed'], ['render-process-gone', 'rendererGone']]) contents.on(event, () => { firstScreenStages[key] = true; });
+}
+async function firstScreenState() {
+  const state = { ...firstScreenStages, windowAvailable: false, snapshotRead: false, documentLoading: false, documentInteractive: false, documentComplete: false, headingPresent: false, editableTextareaPresent: false, rootPresent: false, rootHasChildren: false, bundleExecuted: false };
+  try {
+    state.windowAvailable = !!window && !window.isDestroyed() && !window.webContents.isDestroyed();
+    if (state.windowAvailable) {
+      const snapshot = await cleanupBounded(window.webContents.executeJavaScript(`(() => {
+        const root = document.getElementById('root');
+        return { documentLoading: document.readyState === 'loading', documentInteractive: document.readyState === 'interactive', documentComplete: document.readyState === 'complete', headingPresent: !!document.querySelector('h1'), editableTextareaPresent: !!document.querySelector('textarea:not([readonly])'), rootPresent: !!root, rootHasChildren: !!root?.firstElementChild, bundleExecuted: document.title !== '' };
+      })()`), 2000);
+      // Never serialize the returned object: accept only explicit boolean keys.
+      for (const key of ['documentLoading', 'documentInteractive', 'documentComplete', 'headingPresent', 'editableTextareaPresent', 'rootPresent', 'rootHasChildren', 'bundleExecuted']) state[key] = snapshot?.[key] === true;
+      state.snapshotRead = true;
+    }
+  } catch { /* Missing state is evidence, never a reason to skip cleanup. */ }
+  return JSON.stringify(state);
 }
 const pending = new Map();
 const fatal = new Promise((_, reject) => { fatalReject = reject; });
@@ -82,6 +137,8 @@ async function tell(command, name) { active(); const next = event(name); child.s
 async function initialize() {
   app.enableSandbox();
   app.commandLine.appendSwitch('lang', 'en-US');
+  app.on('web-contents-created', (_event, contents) => observeFirstScreen(contents));
+  app.on('session-created', created => observeFirstScreenSession(created));
   app.on('window-all-closed', () => {});
   app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -206,6 +263,7 @@ async function finish(error) {
   aborted = true;
   let code = error ? 1 : 0;
   ending = true;
+  const screenState = error && !expectedRegression(error) ? await firstScreenState() : undefined;
   for (const p of pending.values()) p.reject(Error('Private proof cleanup')); pending.clear();
   let clean = true;
   for (const close of [() => transport?.close(), () => window?.destroy(), () => child?.stdin.end()]) {
@@ -218,7 +276,7 @@ async function finish(error) {
   if (clean) console.log('PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip');
   else { code = 2; console.error('First-screen owned cleanup or named Go test refused'); }
   if ((error && !expectedRegression(error)) || !clean) {
-    report('Private fixture status', childExit || 'no close status received', true);
+    report('Private fixture status', (childExit || 'no close status received') + (screenState ? '\nFirst-local boolean failure snapshot: ' + screenState : ''), true);
     report('Private fixture stdout', childLog, true);
     report('Private fixture stderr', childStderr, true);
     if (fatalError) report('Private fixture failure', fatalError);

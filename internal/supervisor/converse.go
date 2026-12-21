@@ -36,6 +36,8 @@ type Call struct {
 	// conversation linked meanwhile must still respect that link's input
 	// boundary. A missing timestamp cannot admit pre-link input.
 	Time time.Time
+	// Outside is daemon-owned provenance for the context given with Text.
+	Outside []control.OutsideText
 }
 
 // ErrNoConversations is returned by Converse for a scope in which none
@@ -119,13 +121,13 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 				return t.ID, nil
 			}
 			if t.State == control.Failed {
-				return t.ID, s.Retry(ctx, c.Scope, t.ID, c.Key, c.From, control.Input{Text: c.Text, Link: &link})
+				return t.ID, s.Retry(ctx, c.Scope, t.ID, c.Key, c.From, control.Input{Text: c.Text, Link: &link, Outside: c.Outside})
 			}
-			return t.ID, s.Core.As(control.Caller{From: c.From, Scopes: []string{c.Scope}, May: control.OpRead | control.OpSend}).Send(ctx, t.ID, c.Key, control.Input{Text: c.Text, Link: &link}, control.Deliver)
+			return t.ID, s.Core.As(control.Caller{From: c.From, Scopes: []string{c.Scope}, May: control.OpRead | control.OpSend}).Send(ctx, t.ID, c.Key, control.Input{Text: c.Text, Link: &link, Outside: c.Outside}, control.Deliver)
 		}
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: firstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort), Since: c.Time},
+		Input: control.Input{Text: firstConversationInput(c.Text), Outside: c.Outside}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort), Since: c.Time},
 		control.KindConversation, core.Dir(dir))
 }

@@ -59,7 +59,7 @@ func TestThreadOpenExecutorRejectsInvalidBindingsBeforeCallbacks(t *testing.T) {
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			q := newDispatchQueue(2)
+			q := newDeliveryQueue(2)
 			defer q.cancel()
 			e := &threadOpenExecutor{delivery: &deliveryExecutor{queue: q}}
 			request := threadOpenFixture(true)
@@ -74,7 +74,7 @@ func TestThreadOpenExecutorRejectsInvalidBindingsBeforeCallbacks(t *testing.T) {
 
 func TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity(t *testing.T) {
 	for _, existing := range []bool{false, true} {
-		q := newDispatchQueue(4)
+		q := newDeliveryQueue(4)
 		defer q.cancel()
 		e := &threadOpenExecutor{delivery: &deliveryExecutor{queue: q}}
 		request := threadOpenControl()
@@ -134,7 +134,7 @@ func TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity(t *testing.T
 func TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery(t *testing.T) {
 	for _, mode := range []string{"incomplete history", "wrong history key", "history reply", "read error", "unaccepted", "wrong post key", "wrong channel", "reply", "empty parent", "post error"} {
 		t.Run(mode, func(t *testing.T) {
-			q := newDispatchQueue(4)
+			q := newDeliveryQueue(4)
 			defer q.cancel()
 			e := &threadOpenExecutor{delivery: &deliveryExecutor{queue: q}}
 			request := threadOpenControl()
@@ -200,7 +200,7 @@ func TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery(t *testing.T) {
 
 func TestThreadOpenExecutorSharesDeliverySerialization(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := newDispatchQueue(40)
+		q := newDeliveryQueue(40)
 		defer q.cancel()
 		delivery := &deliveryExecutor{queue: q}
 		e := &threadOpenExecutor{delivery: delivery}
@@ -263,7 +263,7 @@ func TestThreadOpenExecutorSharesDeliverySerialization(t *testing.T) {
 
 func TestThreadOpenExecutorCancellationRetainsLateAcceptance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := newDispatchQueue(4)
+		q := newDeliveryQueue(4)
 		defer q.cancel()
 		e := &threadOpenExecutor{delivery: &deliveryExecutor{queue: q}}
 		request := threadOpenControl()
@@ -309,7 +309,7 @@ func TestThreadOpenExecutorCancellationRetainsLateAcceptance(t *testing.T) {
 
 func TestThreadOpenExecutorQueuedCancellationAndRefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := newDispatchQueue(2)
+		q := newDeliveryQueue(2)
 		defer q.cancel()
 		e := &threadOpenExecutor{delivery: &deliveryExecutor{queue: q}}
 		request := threadOpenControl()

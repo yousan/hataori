@@ -68,7 +68,7 @@ func remoteFixture(t *testing.T, terminal bool, configure ...func(*fake.Config))
 		f(&config)
 	}
 	settings, _ := json.Marshal(config)
-	resident, err := worker.Open(root, binding, worker.Options{Config: &worker.Config{Agents: []worker.Configuration{{Agent: "fake", Name: "default", Settings: settings, NoProjectSettings: false}}, Workspaces: worker.WorkspaceConfig{Repositories: map[string]string{"fixture": (&url.URL{Scheme: "file", Path: repo}).String()}}}, HostCommand: host.Command{Path: os.Args[0], Args: []string{"role", "host"}, Env: []string{}}, Telemetry: func() workerproto.Telemetry {
+	resident, err := worker.Open(root, binding, worker.Options{Config: &worker.Config{Agents: []worker.Configuration{{Agent: "fake", Name: "default", Settings: settings, NoProjectSettings: false}}, Workspaces: worker.WorkspaceConfig{Repositories: map[string]string{"fixture": (&url.URL{Scheme: "file", Path: repo}).String()}}}, HostCommand: hostCommand(), Telemetry: func() workerproto.Telemetry {
 		return workerproto.Telemetry{Known: true, ObservedMS: time.Now().UnixMilli(), ValidMS: 10000, MemoryFree: 1 << 30, DiskFree: 1 << 30}
 	}, NewAdapter: func(_ string, b []byte) (agent.Adapter, error) { return fake.New(b) }})
 	if err != nil {

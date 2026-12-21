@@ -129,6 +129,14 @@ const (
 // be put to sleep or closed all the same.
 const BackgroundWait = time.Hour
 
+// CompletedBackgroundWait is how long background tasks that a completed
+// turn left running are waited for without news of them before the session
+// may be put to sleep or closed all the same. A task such as a watch loop
+// that never ends would otherwise keep its agent running without a bound
+// (#2189). It is longer than BackgroundWait: a completed turn's tasks are
+// expected to end, and a long build or test run reports nothing until then.
+const CompletedBackgroundWait = 6 * time.Hour
+
 // Who started a turn.
 const (
 	ByCaller   = "caller"
@@ -267,11 +275,15 @@ func Step(s Snapshot, in Input) (Result, error) {
 			return refuse()
 		}
 	case Answer:
-		if s.State != control.Waiting {
+		if s.State != control.Waiting && !(in.Request != "" && (inTurn || s.State == control.Idle)) {
 			return refuse()
 		}
-		to(control.Running, "")
-		start(OpenTurn{By: ByCaller, Principal: in.Principal, From: in.From}, in.Key)
+		// An asynchronous question can be answered in its original turn,
+		// or after that turn completed. Machine verifies the request is open.
+		if !inTurn {
+			to(control.Running, "")
+			start(OpenTurn{By: ByCaller, Principal: in.Principal, From: in.From}, in.Key)
+		}
 		d := given(in)
 		if in.Request != "" {
 			d["request"] = in.Request // the machine makes it the handle
@@ -420,11 +432,17 @@ func stepAgent(s Snapshot, in Input, r *Result,
 			return false
 		}
 		r.Out = append(r.Out, agentOut(e))
-		end(Ended{Outcome: Blocked, Background: e.Background, Subagents: e.Subagents})
-		to(control.Waiting, "")
+		if !e.Request.NonBlocking || e.Request.Approval {
+			end(Ended{Outcome: Blocked, Background: e.Background, Subagents: e.Subagents})
+			to(control.Waiting, "")
+		}
 	case agent.RequestWithdrawn:
 		if s.State != control.Waiting {
-			return false
+			if !live || e.Request == nil || e.Request.ID == "" {
+				return false
+			}
+			r.Out = append(r.Out, agentOut(e))
+			return true
 		}
 		r.Out = append(r.Out, agentOut(e))
 		to(control.Running, "")
@@ -473,6 +491,7 @@ func stepAgent(s Snapshot, in Input, r *Result,
 var agentKinds = map[agent.Kind]control.EventKind{
 	agent.InputWaiting:     "input_waiting",
 	agent.Text:             "text",
+	agent.PlanUpdated:      "plan_updated",
 	agent.ToolStarted:      "tool_started",
 	agent.ToolEnded:        "tool_ended",
 	agent.SubagentStarted:  "subagent_started",
@@ -491,8 +510,13 @@ func agentOut(e agent.Event) Out {
 		d["input"], d["reason"] = e.Input, string(e.Reason)
 	case agent.Text:
 		d["text"], d["final"] = e.Text, e.Final
+	case agent.PlanUpdated:
+		d["text"] = activity.Text(e.Text)
 	case agent.ToolStarted, agent.ToolEnded:
 		d["id"], d["tool"] = e.ID, e.Tool
+		if e.Kind == agent.ToolStarted && e.Summary != "" {
+			d["summary"] = activity.Limit(activity.Text(e.Summary), 180)
+		}
 		if e.Activity != "" {
 			d["activity"] = activity.Text(e.Activity)
 		}

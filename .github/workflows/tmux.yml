@@ -29,8 +29,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/') && format('ref-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) }}
 
 jobs:
   # Evaluate the complete diff at job level so even a docs-only change has
@@ -64,6 +64,84 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || github.event.before || github.ref }}
           predicate-quantifier: every
           filters: .github/filters.yml
+
+  fixture-lifetime:
+    name: tmux fixture lifetime (${{ matrix.os }})
+    needs: changes
+    if: github.event_name != 'workflow_dispatch' && needs.changes.outputs.tmux_code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: |
+          if ! command -v tmux >/dev/null; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get update
+              sudo apt-get install -y tmux
+            else
+              brew install tmux
+            fi
+          fi
+      - name: Holder tests on the exact head
+        run: |
+          git rev-parse HEAD
+          tmux -V
+          go test -v -count=1 -timeout 10m ./internal/holder/tmux
+      - name: Reject removal of the fixture lifetime binding
+        run: |
+          set -eu
+          source=internal/holder/tmux/lifetime_test.go
+          cp "$source" "$RUNNER_TEMP/lifetime-before-mutant.go"
+          trap 'cp "$RUNNER_TEMP/lifetime-before-mutant.go" "$source"' EXIT
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("internal/holder/tmux/lifetime_test.go")
+          s = p.read_text()
+          before = 'if err := endFixtureTree(p); err != nil {'
+          after = 'if err := func() error { if os.Getenv(fixtureReportEnv) != "" && !rescuing { return nil }; return endFixtureTree(p) }(); err != nil {'
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, after))
+          PYTHON
+          if go test -v -count=1 -timeout 2m -run '^TestPrivateServerEndsWithKilledTestRun$' ./internal/holder/tmux > "$RUNNER_TEMP/lifetime-mutant.log" 2>&1; then
+            cat "$RUNNER_TEMP/lifetime-mutant.log"
+            echo "Regression accepted removal of fixture lifetime binding"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/lifetime-mutant.log"
+          grep -q 'fixture processes survived test-run death' "$RUNNER_TEMP/lifetime-mutant.log"
+
+      - name: Reject removal of detached helper lifetime binding
+        run: |
+          set -eu
+          source=internal/holder/tmux/lifetime_test.go
+          cp "$source" "$RUNNER_TEMP/registration-before-mutant.go"
+          trap 'cp "$RUNNER_TEMP/registration-before-mutant.go" "$source"' EXIT
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("internal/holder/tmux/lifetime_test.go")
+          s = p.read_text()
+          before = 'closeFixtureRegistrations(registrations)'
+          after = 'if os.Getenv(fixtureReportEnv) == "" || rescuing { closeFixtureRegistrations(registrations) }'
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, after))
+          PYTHON
+          if go test -v -count=1 -timeout 2m -run '^TestPrivateServerEndsWithKilledTestRun$' ./internal/holder/tmux > "$RUNNER_TEMP/registration-mutant.log" 2>&1; then
+            cat "$RUNNER_TEMP/registration-mutant.log"
+            echo "Regression accepted removal of orphan lifetime binding"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/registration-mutant.log"
+          grep 'fixture processes survived test-run death' "$RUNNER_TEMP/registration-mutant.log" | grep -q orphan
 
   tmux:
     needs: changes
@@ -165,6 +243,11 @@ jobs:
             3.2|3.2a) skip='^TestEveryValidKeyIsEncodedByTmux$' ;;
           esac
           go test -timeout 150m -count="$TEST_COUNT" -run "$TEST_NAMES" -skip "$skip" ./internal/hostterm
+      - name: Test that host terminal fixtures end with their test run
+        # The rows that run one holder test still check that hostterm's
+        # private tmux servers end with a killed test run (#2938).
+        if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.tests }}
+        run: go test -timeout 5m -count="$TEST_COUNT" -run '^TestFixturesEndWithTheTestRun$' ./internal/hostterm
       - name: Check the split test rejects inherited remain-on-exit
         if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.version == '3.8' }}
         run: |

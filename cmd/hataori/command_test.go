@@ -31,6 +31,7 @@ import (
 	"github.com/yousan/hataori/internal/proctest"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/wire"
+	wiregolden "github.com/yousan/hataori/internal/wire/golden"
 )
 
 // secondAgent is a second name the fake agent is registered under, for an instance with two adapters.
@@ -40,7 +41,12 @@ const secondAgent = "fake-second"
 // `hataori statusline`, the login guard and the fake agent: every command
 // that a session's agent or host runs as the hataori binary, which in a
 // test is this one. One it does not run here runs the whole test suite.
+// Each of them ends with the test run that started it, also when the run
+// is killed and runs no t.Cleanup (#2252), and so does a copy of it that a
+// fixture marked with its run (#2937).
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
+	endWithMarkedRun()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "worker":
@@ -158,9 +164,11 @@ func newRoot(t *testing.T) string {
 func killSessions(root string) {
 	dirs, _ := filepath.Glob(filepath.Join(root, "state", "sessions", "*"))
 	for _, d := range dirs {
-		for _, f := range []string{host.PIDFile, host.HostPIDFile} {
-			proctest.Kill(filepath.Join(d, f)) // only while the pid is still the session's
-		}
+		// The host first, with the command it started and has not recorded
+		// yet (#2024); then the command, which a host that ended before
+		// may have left. Each only while the pid is still the session's.
+		proctest.KillHost(filepath.Join(d, host.HostPIDFile))
+		proctest.Kill(filepath.Join(d, host.PIDFile))
 		if sock := filepath.Dir(host.SocketPath(d)); strings.HasPrefix(filepath.Base(sock), "hataori-host-") {
 			os.RemoveAll(sock) // left outside root by a killed host
 		}
@@ -470,16 +478,22 @@ func TestAdaptersOnlyUnderCmd(t *testing.T) {
 // encode it.
 func TestEventsPrintTheDocumentedSchema(t *testing.T) {
 	t.Parallel()
-	files, _ := filepath.Glob(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version, "event-*.json"))
-	if len(files) == 0 {
-		t.Fatal("no golden events")
+	messages, err := wiregolden.Read(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
+	events := 0
+	for name, b := range messages {
+		if !strings.HasPrefix(name, "event-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		events++
 		var msg struct {
 			Event json.RawMessage `json:"event"`
 		}
-		json.Unmarshal(b, &msg)
+		if err := json.Unmarshal(b, &msg); err != nil {
+			t.Fatal(err)
+		}
 		var e control.Event
 		if err := json.Unmarshal(msg.Event, &e); err != nil {
 			t.Fatal(err)
@@ -487,7 +501,10 @@ func TestEventsPrintTheDocumentedSchema(t *testing.T) {
 		var out bytes.Buffer
 		printEvent(json.NewEncoder(&out), e)
 		if got := bytes.TrimSpace(out.Bytes()); !bytes.Equal(got, msg.Event) {
-			t.Errorf("%s:\n printed %s\n golden  %s", filepath.Base(f), got, msg.Event)
+			t.Errorf("%s:\n printed %s\n golden  %s", name, got, msg.Event)
 		}
+	}
+	if events == 0 {
+		t.Fatal("no golden events")
 	}
 }

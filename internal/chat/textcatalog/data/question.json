@@ -140,6 +140,15 @@
     "kind": "text"
   },
   {
+    "id": "question.setting.agent",
+    "en": "agent {{.agent}}",
+    "ja": "エージェント {{.agent}}",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
     "id": "question.setting.model",
     "en": "model {{.model}}",
     "ja": "モデル {{.model}}",
@@ -281,6 +290,15 @@
       "proposal",
       "outcome",
       "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.outside.notice",
+    "en": "hataori: this conversation is marked by outside text: {{.sources}}. Starts, sends and answers require a person's approval, including under act.",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: {{.sources}}。act でも、開始・送信・回答には人の承認が必要です。",
+    "params": [
+      "sources"
     ],
     "kind": "text"
   }

@@ -24,6 +24,11 @@ const PrivateConversationLine = "Conversations with the supervisor are disabled 
 // opened by this client is trusted; an existing one needs a public answer
 // from the driver. The core invokes it for starts and Link alike.
 func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind) error {
+	return f.CheckScopedLink(ctx, l, kind, l.Channel)
+}
+
+// CheckScopedLink uses the thread's source scope, not its display channel.
+func (f *FrontEnd) CheckScopedLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind, scope string) error {
 	if !kind.Confined() {
 		return nil
 	}
@@ -51,7 +56,7 @@ func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind contro
 			f.Log.Warn("thread privacy lookup failed", "err", err)
 			return err
 		}
-		if !private {
+		if !private || f.answerPolicy(scope).PrivateThreads {
 			return nil
 		}
 	}
@@ -92,15 +97,18 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	if in.RejectedCall {
 		return f.refuseCall(in, "the author is not a person")
 	}
-	if !in.Call {
-		return nil
-	}
 	if in.Author.Kind != surface.Person {
-		return f.refuseCall(in, "the author is not a person")
+		if in.Call {
+			return f.refuseCall(in, "the author is not a person")
+		}
+		return nil
 	}
 	conv := in.Ref.Conv
 	sc, ok := f.Scopes[conv.Channel]
 	if !ok || !sc.Enabled || !sc.Conversations || f.Converse == nil || f.CheckCall == nil {
+		return nil
+	}
+	if !f.answerPolicy(conv.Channel).accepts(in, false, false, false) {
 		return nil
 	}
 	if err := f.CheckCall(conv.Channel, f.from(in.Author)); err != nil {
@@ -142,7 +150,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(conv.Channel, stoppedNotSent, err))
 	}
 	// A failed launch is recorded in the thread and shown by the event reader.
 	// It was handled: catch-up must not try to start it with the same call.
@@ -195,7 +203,7 @@ func (f *FrontEnd) retryCall(in surface.Inbound, t control.ThreadInfo) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err))
 	}
 	if err != nil {
 		var state control.State

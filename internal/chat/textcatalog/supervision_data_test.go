@@ -116,6 +116,11 @@ func supervisionRender(body string, values map[string]string) string {
 	return supervisionField.ReplaceAllStringFunc(body, func(field string) string { return values[supervisionField.FindStringSubmatch(field)[1]] })
 }
 
+// catalogRendered lists the producers that render their entries from the
+// catalog (#1966). Their inventory literals are the recorded pre-catalog
+// English, kept as an independent oracle; their source names the IDs.
+var catalogRendered = map[string]bool{"internal/chat/availability.go:supervisorAvailability": true}
+
 // Source expressions pin the composition and branch boundaries as well as the
 // individual literals. Changes require re-inspection, rather than silent drift.
 func supervisionSources(t *testing.T) map[string][]string {
@@ -157,7 +162,7 @@ func supervisionSources(t *testing.T) map[string][]string {
 		}
 	}
 	expressions := map[string][]string{
-		"availability.go:supervisorAvailability": {`failureDetail("The supervisor is unavailable; worker management is unavailable.", d.Detail)`, `return "The supervisor is available again; worker management has resumed.", true, nil`},
+		"availability.go:supervisorAvailability": {`if d.Detail == ""`, `f.supervisionText(e.Scope, "supervision.unavailable", nil)`, `f.supervisionText(e.Scope, "supervision.unavailable_detail", map[string]string{"detail": d.Detail})`, `f.supervisionText(e.Scope, "supervision.available_again", nil)`},
 		"availability.go:failureDetail":          {`if detail != ""`, `return line + "\n" + detail`, `return line`},
 		"waits.go:waitsLine":                     {`fmt.Sprintf("thread %d", id)`, `if link != ""`, `name += " (" + link + ")"`},
 		"waits.go:waitsText":                     {`return "This waits until another conversation with the supervisor ends its turn. Running: " + strings.Join(running, ", ") + "."`},
@@ -177,12 +182,20 @@ func supervisionSources(t *testing.T) map[string][]string {
 			t.Fatalf("invalid inventory entry %s", e.ID)
 		}
 		key := e.Path + ":" + e.Function
+		out[e.ID] = e.Literals
+		if catalogRendered[key] {
+			// The producer renders this entry from the catalog now. The
+			// inventory's recorded literals stay the English oracle.
+			if !strings.Contains(bodies[key], strconv.Quote(e.ID)) {
+				t.Errorf("%s: not rendered from the catalog in %s", e.ID, key)
+			}
+			continue
+		}
 		for _, lit := range e.Literals {
 			if !slices.Contains(literals[key], lit) {
 				t.Errorf("%s: source literal absent in %s: %q", e.ID, key, lit)
 			}
 		}
-		out[e.ID] = e.Literals
 	}
 	if len(out) != len(supervisionParams) {
 		t.Fatal("inventory does not cover family")

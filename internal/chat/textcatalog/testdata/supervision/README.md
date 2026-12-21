@@ -7,6 +7,10 @@ The independent test reads producer AST literals and checks the source
 expressions and English compositions without importing runtime code.
 
 Availability covers unavailable with/without detail and available-again.
+Since #1966 `supervisorAvailability` renders these entries from the catalog in
+the language of the event's scope. Its inventory literals stay as the recorded
+pre-catalog English oracle, and the test checks that the producer names the
+catalog IDs instead.
 Suppressed duplicate, non-own-thread, limit, unrelated and successful-without-
 prior-outage events produce no wrapper and add no catalog row.
 Wait examples cover empty/single/multiple lists and thread labels with/without

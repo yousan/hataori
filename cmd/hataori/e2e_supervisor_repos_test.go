@@ -176,14 +176,14 @@ func TestSupervisorStartsOnlyInItsRepos(t *testing.T) {
 		t.Fatalf("the thread from chat was started by %q, want dispatch", theirs.StartedBy)
 	}
 
-	// The supervisor sees which thread carries which repository, model and
-	// effort.
+	// The supervisor sees which thread carries which repository, agent, model
+	// and effort.
 	list := sendAndRead(t, owner, sv.ID, "l", "mcp list_threads")
 	for _, w := range []struct {
 		id          control.ThreadID
 		repo, model string
 	}{{byAddress, listed, "m-listed"}, {byForge, forgeAddress, "m-forge"}} {
-		want := fmt.Sprintf("repository %s, model %s, effort high", w.repo, w.model)
+		want := fmt.Sprintf("repository %s, agent fake, model %s, effort high", w.repo, w.model)
 		line := ""
 		for _, l := range strings.Split(list, "\n") {
 			if strings.HasPrefix(strings.TrimPrefix(l, "mcp: "), fmt.Sprintf("#%d ", w.id)) || strings.HasPrefix(l, fmt.Sprintf("#%d ", w.id)) {
@@ -194,8 +194,8 @@ func TestSupervisorStartsOnlyInItsRepos(t *testing.T) {
 			t.Fatalf("list_threads shows thread %d as %q, want %q in it:\n%s", w.id, line, want, list)
 		}
 		read := sendAndRead(t, owner, sv.ID, fmt.Sprintf("r-%d", w.id), fmt.Sprintf("mcp read_thread {\"number\": %d}", w.id))
-		if !strings.Contains(read, "\nRepository: "+w.repo+"\nModel: "+w.model+", effort: high\n") {
-			t.Fatalf("read_thread of thread %d answered %q, want its repository, model and effort", w.id, read)
+		if !strings.Contains(read, "\nRepository: "+w.repo+"\nAgent: fake, model: "+w.model+", effort: high\n") {
+			t.Fatalf("read_thread of thread %d answered %q, want its repository, agent, model and effort", w.id, read)
 		}
 	}
 }
