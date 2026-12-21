@@ -3150,7 +3150,9 @@ configured policy. Conversation-home routing is the separate #877 change.
 
 ### Surface driver
 
-The confirmation presenter uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The declarations and wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
+The confirmation presenter uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The confirmation contract and public wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
+
+Confined-post preparation uses `ConfinedPost` to carry canonical repository web roots derived only from the source scope's configured supervisor repositories. A mirror's destination does not widen that list. `FormatConfinedLinks` classifies the complete text before splitting it into independently rendered parts, including each code renderer's delimiters in its size limit. Unsupported link forms stay visible as code; no address is resolved or fetched. The outbox sets `Message.Confined` at delivery, after the plugins' hooks, on every post and edit of a confined thread's link, from the source thread's kind and scope; ordinary and unlinked output get none, and a link with no thread is not posted. The Discord driver posts each formatted part as one message with the suppress-embeds flag, its command answers too, and adds the daemon's own navigation as it does elsewhere: an HTTPS link stays a button, a local one plain text after the parts. An edit stays one message: when an allowed address would need a message of its own, it is code with the rest. Whether the service's crawler still fetches a link is the real-service observation of #1289, and the crawler claim in section 7.1 remains unverified.
 
 ```go
 // Package surface: a chat service.
@@ -3474,6 +3476,10 @@ type AttachmentReader interface {
 // File uses Path for outgoing local files, URL for incoming service files.
 type File struct { Name, Path, URL string }
 
+// ConfinedPost is a trusted delivery policy; an empty list allows no live URLs.
+// It is not part of the control protocol or an agent-supplied payload.
+type ConfinedPost struct { Repositories []string }
+
 type Message struct {
 	Text    string
 	Files   []File
@@ -3482,6 +3488,7 @@ type Message struct {
 	ReplyTo *MessageRef // quote-reply
 	Notify  []string    // ids of people to ping
 	Quiet   bool        // no notification
+	Confined *ConfinedPost // set at delivery for a confined thread's post or edit
 }
 ```
 

@@ -359,6 +359,9 @@ type Message struct {
 	ReplyTo *MessageRef // quote-reply
 	Notify  []string    // ids of people to ping
 	Quiet   bool        // no notification
+	// Confined is set by the outbox at delivery, never stored or taken from
+	// an agent or a service; nil leaves ordinary output unchanged.
+	Confined *ConfinedPost
 }
 
 // AttachmentReader is an optional driver capability. It opens only a service's
