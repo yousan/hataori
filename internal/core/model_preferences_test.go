@@ -91,6 +91,7 @@ func modelPreferencesFixture(t *testing.T) (*Core, *api, *modelEffortFixture, st
 	c.ModelControls = &ModelControlService{Effort: f, Evidence: func(string, string) ModelSelectionEvidence {
 		return ModelSelectionEvidence{Validator: modelSelectionFixture{}, Version: "fixture-v1", Platform: "fixture-platform", Revision: "observation-1"}
 	}}
+	c.ObserveWorkerEffort(context.Background())
 	if err := c.InitializeModelDefaults(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -312,5 +313,51 @@ func TestModelConfiguredSourceFollowsSelectedAdapter(t *testing.T) {
 		if model != tc.model || effort != tc.effort || c.modelConfiguredSource("scope", tc.agent, true) != tc.modelSource || c.modelConfiguredSource("scope", tc.agent, false) != tc.effortSource {
 			t.Fatalf("wrong selected-adapter precedence for %s: %s/%s", tc.agent, model, effort)
 		}
+	}
+}
+
+// A configuration that returns to an earlier value (A -> B -> A) must not
+// accept a version read under the first A, even with no stored model row.
+func TestModelPreferencesConfigurationABAWithoutStoredRow(t *testing.T) {
+	c, a, _, _ := modelPreferencesFixture(t)
+	ctx := context.Background()
+	before := modelView(t, a)
+	for _, effort := range []string{"high", "low"} {
+		c.Effort = effort
+		if err := c.InitializeModelDefaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.SetModelPreferences(ctx, control.ModelPreferenceChange{Target: before.Target, Model: modelString("model-b"), Version: before.Version, Key: "aba"}); !errors.Is(err, control.ErrModelPreferenceConflict) {
+		t.Fatalf("a version read before the configuration ABA was accepted: %v", err)
+	}
+	if got := modelView(t, a); got.Model.Stored != "" || got.Version == before.Version {
+		t.Fatalf("configuration ABA kept the old version or wrote: %+v", got)
+	}
+}
+
+// A scope whose owner client changes and returns must not replay a receipt
+// committed under the first binding.
+func TestModelPreferencesOwnerReturnDoesNotReplayReceipt(t *testing.T) {
+	c, a, _, _ := modelPreferencesFixture(t)
+	ctx := context.Background()
+	before := modelView(t, a)
+	request := control.ModelPreferenceChange{Target: before.Target, Model: modelString("model-b"), Version: before.Version, Key: "owner-return"}
+	if _, err := a.SetModelPreferences(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{"other-chat", "chat"} {
+		sc := c.Scopes["scope"]
+		sc.Owner = owner
+		c.Scopes["scope"] = sc
+		if err := c.InitializeModelDefaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := a.SetModelPreferences(ctx, request); !errors.Is(err, control.ErrModelPreferenceConflict) {
+		t.Fatalf("an old receipt was replayed after the owner returned: %+v, %v", got, err)
+	}
+	if got := modelView(t, a); !got.Model.Stale {
+		t.Fatalf("the override survived the owner change: %+v", got)
 	}
 }

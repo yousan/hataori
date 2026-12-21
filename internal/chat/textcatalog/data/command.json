@@ -151,6 +151,62 @@
     "kind": "description"
   },
   {
+    "id": "command.description.model",
+    "en": "Read or change model preferences for an explicit target",
+    "ja": "明示した対象のモデル設定を読み取りまたは変更",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.target",
+    "en": "scope; thread and supervisor controls are not available yet",
+    "ja": "scope（スレッドとスーパーバイザーの操作はまだ使えません）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.action",
+    "en": "read, set, or clear; read when omitted",
+    "ja": "read、set、clear のいずれか（省略すると read）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.scope",
+    "en": "A served scope; may be omitted in a channel with one scope",
+    "ja": "担当する scope（scope が1つのチャンネルでは省略可）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.model",
+    "en": "Exact model to store; omitted retains the field",
+    "ja": "保存するモデル名をそのまま（省略するとこの欄を維持）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.effort",
+    "en": "Exact effort to store; omitted retains the field",
+    "ja": "保存する推論の強度をそのまま（省略するとこの欄を維持）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.field",
+    "en": "For clear: model, effort, or both",
+    "ja": "clear の対象: model、effort、both のいずれか",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.model.version",
+    "en": "Exact version from the last read; required for set/clear",
+    "ja": "直前の読み取りで得た version（set と clear で必須）",
+    "params": [],
+    "kind": "description"
+  },
+  {
     "id": "command.not_served",
     "en": "This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.",
     "ja": "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。",

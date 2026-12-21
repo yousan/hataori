@@ -55,11 +55,54 @@ func modelSum(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *Core) modelBinding(scope, selected string) string {
+// The binding includes the scope's durable source generation (#1175): every
+// observed change of scope, owner, agent or configured pair commits a new
+// generation, so a configuration or owner that returns to an earlier value
+// never reproduces an earlier binding, version or receipt.
+func (c *Core) modelBinding(scope, selected, generation string) string {
 	sc := c.Scopes[scope]
 	model, effort := c.ModelOf(scope, selected, "", "")
 	return modelSum([]any{scope, sc.Owner, c.People.Owner(), selected, model, effort,
-		c.modelConfiguredSource(scope, selected, true), c.modelConfiguredSource(scope, selected, false)})
+		c.modelConfiguredSource(scope, selected, true), c.modelConfiguredSource(scope, selected, false), generation})
+}
+
+// observeModelSource commits the scope's source observation in its own
+// transaction, before any preference transaction reads it, so a failed or
+// refused save cannot erase observed history.
+func (c *Core) observeModelSource(ctx context.Context, scope string) error {
+	_, err := c.workerEffortSource(ctx, scope)
+	if errors.Is(err, errWorkerEffortUnavailable) {
+		return control.ErrNotSupported
+	}
+	if errors.Is(err, control.ErrPreferenceConflict) {
+		return control.ErrModelPreferenceConflict
+	}
+	return err
+}
+
+// modelGeneration reads the observed generation inside the caller's
+// transaction. It refuses when the durable row is not this Core's current
+// observation, as readWorkerEffort does.
+func (c *Core) modelGeneration(ctx context.Context, q store.ModelDefaultReader, scope string) (string, error) {
+	c.workerEffortSources.mu.Lock()
+	observed, ok := c.workerEffortSources.sources[scope]
+	usable := c.workerEffortSources.initialized && !c.workerEffortSources.failed
+	c.workerEffortSources.mu.Unlock()
+	if !usable {
+		return "", control.ErrNotSupported
+	}
+	var live workerEffortSource
+	err := q.QueryRowContext(ctx, `SELECT source,generation FROM dashboard_worker_effort_sources WHERE scope=?`, scope).Scan(&live.fingerprint, &live.generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", control.ErrModelPreferenceConflict
+	}
+	if err != nil {
+		return "", err
+	}
+	if !ok || live != observed || live.generation == "" || live.fingerprint != c.workerEffortBinding(scope) {
+		return "", control.ErrModelPreferenceConflict
+	}
+	return live.generation, nil
 }
 
 // InitializeModelDefaults observes the complete active configuration before
@@ -83,9 +126,21 @@ func (c *Core) InitializeModelDefaults(ctx context.Context) error {
 		} else if selected != c.Agent {
 			continue
 		}
-		bindings = append(bindings, store.ModelDefaultBinding{Scope: scope, Agent: selected, Binding: c.modelBinding(scope, selected)})
+		if err := c.observeModelSource(ctx, scope); err != nil {
+			return err
+		}
+		bindings = append(bindings, store.ModelDefaultBinding{Scope: scope, Agent: selected})
 	}
-	if err := c.Store.Update(ctx, func(tx *store.Tx) error { return tx.InvalidateModelDefaults(ctx, bindings) }); err != nil {
+	if err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		for i, b := range bindings {
+			generation, err := c.modelGeneration(ctx, tx, b.Scope)
+			if err != nil {
+				return err
+			}
+			bindings[i].Binding = c.modelBinding(b.Scope, b.Agent, generation)
+		}
+		return tx.InvalidateModelDefaults(ctx, bindings)
+	}); err != nil {
 		return err
 	}
 	service.ready = true
@@ -150,7 +205,11 @@ func (c *Core) readModelPreferences(ctx context.Context, q store.ModelDefaultRea
 		out.effort.Effective != cmp.Or(out.effort.Stored, effort) {
 		return out, control.ErrModelPreferenceConflict
 	}
-	out.binding = c.modelBinding(auth.Scope, auth.Agent)
+	generation, err := c.modelGeneration(ctx, q, auth.Scope)
+	if err != nil {
+		return out, err
+	}
+	out.binding = c.modelBinding(auth.Scope, auth.Agent, generation)
 	v := &out.view
 	v.Target = control.ModelTarget{Kind: control.ModelOrdinaryDefault, Scope: auth.Scope}
 	v.Agent = auth.Agent
@@ -183,6 +242,9 @@ func (a *api) ModelPreferences(ctx context.Context, target control.ModelTarget) 
 	if a.c.Store == nil {
 		return control.ModelPreferenceView{}, control.ErrNotSupported
 	}
+	if err := a.c.observeModelSource(ctx, auth.Scope); err != nil {
+		return control.ModelPreferenceView{}, err
+	}
 	var view control.ModelPreferenceView
 	// One transaction supplies a coherent pair. This read appends no events,
 	// creates no rows, and does not initialize/retire any binding.
@@ -209,7 +271,8 @@ func (a *api) SetModelPreferences(ctx context.Context, request control.ModelPref
 			action = control.ModelSet
 		}
 	}
-	if _, err := a.authorizeModelControl(ctx, request.Target, action); err != nil {
+	first, err := a.authorizeModelControl(ctx, request.Target, action)
+	if err != nil {
 		return view, err
 	}
 	valid := func(s string, max int) bool {
@@ -222,7 +285,10 @@ func (a *api) SetModelPreferences(ctx context.Context, request control.ModelPref
 	if a.c.Store == nil {
 		return view, control.ErrNotSupported
 	}
-	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
+	if err := a.c.observeModelSource(ctx, first.Scope); err != nil {
+		return view, err
+	}
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
 		auth, err := a.authorizeModelControl(ctx, request.Target, action)
 		if err != nil {
 			return err
@@ -285,7 +351,7 @@ func (a *api) SetModelPreferences(ctx context.Context, request control.ModelPref
 		if err != nil {
 			return err
 		}
-		if currentAuthority != auth || a.c.modelBinding(auth.Scope, auth.Agent) != before.binding {
+		if currentAuthority != auth || after.binding != before.binding {
 			return control.ErrModelPreferenceConflict
 		}
 		view = after.view

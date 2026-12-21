@@ -22,7 +22,7 @@ func prepareCommandDescriptions(catalog *textcatalog.Catalog, specs []surface.Co
 		return nil, fmt.Errorf("command descriptions: missing catalog")
 	}
 	// Explicitly bound support to the catalogued names. A future catalog entry
-	// alone must not invent support for /model or other options.
+	// alone must not invent support for other commands or options.
 	options := map[string][]string{
 		"new":       {"repository", "prompt", "machine", "model", "effort"},
 		"stop":      {},
@@ -30,6 +30,7 @@ func prepareCommandDescriptions(catalog *textcatalog.Catalog, specs []surface.Co
 		"dashboard": {"action", "reference", "version", "listen", "scope", "route"},
 		"attach":    {"number"},
 		"agent":     {"agent", "model", "effort"},
+		"model":     {"target", "action", "scope", "model", "effort", "field", "version"},
 	}
 	if specs == nil {
 		return nil, nil

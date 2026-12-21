@@ -28,6 +28,8 @@ examples with that producer's literal, concatenation, or `fmt.Sprintf` output.
   reply, its wording for the agent's default, and the refusal outside a worker
   thread (#2221). `agentShow` renders them in the language of the channel the
   reply is posted in; the recorded expressions stay as the English fallback.
+- `internal/chat/model.go`, `modelCommandSpec`: the `/model` command and its seven
+  option descriptions (#1230), registered beside `Commands`.
 - `internal/control/control.go`: all eight `State` values shown by stop/status.
   These are presentation entries only; stored/protocol state tokens stay intact.
 - `internal/chat/frontend.go`: shared `/new` refusal envelopes in `refuseEffort`,

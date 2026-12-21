@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import type { ScopeInfo } from "./api";
 import { newKey } from "./act";
-import { t } from "./catalog";
+import { t, type Key } from "./catalog";
 import { readModelDefaults, saveModelDefaults, type ModelDefaultChange, type ModelDefaultView } from "./modelDefaults";
 
 type EditMode = "retain" | "set" | "clear";
+
+// The server sends fixed English source and compatibility tokens; show their
+// catalog text. Model names, agent names and versions are identifiers.
+const sourceKeys: Readonly<Record<string, Key>> = {
+  "stored ordinary override": "modelDefaults.source.stored",
+  "scope configuration": "modelDefaults.source.scope",
+  "adapter configuration": "modelDefaults.source.adapter",
+  "instance configuration": "modelDefaults.source.instance",
+  "adapter native default": "modelDefaults.source.native",
+};
+const compatibilityKeys: Readonly<Record<ModelDefaultView["compatibility"], Key>> = {
+  supported: "modelDefaults.compatibility.supported",
+  unsupported: "modelDefaults.compatibility.unsupported",
+  unknown: "modelDefaults.compatibility.unknown",
+};
+const sourceText = (source: string) => t(sourceKeys[source] ?? "modelDefaults.source.other");
 
 // Mount alongside #1175's effort editor after the shared transaction service
 // is composed. A scope key owns its read/edit state; changing scope cannot
@@ -96,10 +112,10 @@ function ModelDefaultScope({ scope }: { scope: ScopeInfo }) {
 function ModelDefaultReadback({ view }: { view: ModelDefaultView }) {
   return <dl>
     <dt>{t("modelDefaults.agent")}</dt><dd>{view.agent}</dd>
-    <dt>{t("modelDefaults.model")}</dt><dd>{t("modelDefaults.field", { stored: view.model.stored, configured: view.model.configured, requested: view.model.requested, source: view.model.source })}{view.model.stale ? t("modelDefaults.stale") : null}</dd>
-    <dt>{t("modelDefaults.effort")}</dt><dd>{t("modelDefaults.field", { stored: view.effort.stored, configured: view.effort.configured, requested: view.effort.requested, source: view.effort.source })}</dd>
+    <dt>{t("modelDefaults.model")}</dt><dd>{t("modelDefaults.field", { stored: view.model.stored, configured: view.model.configured, requested: view.model.requested, source: sourceText(view.model.source) })}{view.model.stale ? t("modelDefaults.stale") : null}</dd>
+    <dt>{t("modelDefaults.effort")}</dt><dd>{t("modelDefaults.field", { stored: view.effort.stored, configured: view.effort.configured, requested: view.effort.requested, source: sourceText(view.effort.source) })}</dd>
     <dt>{t("modelDefaults.resolved")}</dt><dd>{t("modelDefaults.pair", { model: view.resolved_model, effort: view.resolved_effort })}</dd>
-    <dt>{t("modelDefaults.compatibility")}</dt><dd>{view.compatibility}{view.reason ? t("modelDefaults.reason", { reason: view.reason }) : null}</dd>
+    <dt>{t("modelDefaults.compatibility")}</dt><dd>{t(compatibilityKeys[view.compatibility] ?? "modelDefaults.compatibility.unknown")}</dd>
     <dt>{t("modelDefaults.version")}</dt><dd>{view.version}</dd>
   </dl>;
 }

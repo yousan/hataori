@@ -358,35 +358,42 @@ func TestCommandCatalogRejectsIncompleteData(t *testing.T) {
 func TestCommandCatalogSourceCoverage(t *testing.T) {
 	var sources []commandSource
 	commandReadJSON(t, "testdata/command/source-inventory.json", &sources)
-	for _, scope := range []struct{ path, symbol, prefix string }{
-		{"../commands.go", "Commands", "command.description."},
-		{"../../control/control.go", "State", "command.state."},
+	// The /model command's spec is built by its own function in model.go.
+	for _, scope := range []struct {
+		paths, symbols []string
+		prefix         string
+	}{
+		{[]string{"../commands.go", "../model.go"}, []string{"Commands", "modelCommandSpec"}, "command.description."},
+		{[]string{"../../control/control.go"}, []string{"State"}, "command.state."},
 	} {
-		f, err := parser.ParseFile(token.NewFileSet(), scope.path, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
 		want := map[string]int{}
-		for _, decl := range f.Decls {
-			if scope.symbol == "Commands" {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Name.Name != "Commands" {
-					continue
-				}
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if kv, ok := n.(*ast.KeyValueExpr); ok {
-						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Description" {
-							want[commandExpr(t, kv.Value)]++
-						}
+		for i, path := range scope.paths {
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			symbol := scope.symbols[i]
+			for _, decl := range f.Decls {
+				if symbol != "State" {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Name.Name != symbol {
+						continue
 					}
-					return true
-				})
-			} else if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
-				for _, spec := range gen.Specs {
-					v := spec.(*ast.ValueSpec)
-					if typ, ok := v.Type.(*ast.Ident); ok && typ.Name == "State" {
-						for _, expr := range v.Values {
-							want[commandExpr(t, expr)]++
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if kv, ok := n.(*ast.KeyValueExpr); ok {
+							if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Description" {
+								want[commandExpr(t, kv.Value)]++
+							}
+						}
+						return true
+					})
+				} else if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
+					for _, spec := range gen.Specs {
+						v := spec.(*ast.ValueSpec)
+						if typ, ok := v.Type.(*ast.Ident); ok && typ.Name == "State" {
+							for _, expr := range v.Values {
+								want[commandExpr(t, expr)]++
+							}
 						}
 					}
 				}

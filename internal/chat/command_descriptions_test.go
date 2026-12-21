@@ -93,7 +93,7 @@ func TestCommandDescriptionsCatalogAndEnglishParity(t *testing.T) {
 					t.Errorf("%s: got %q, want %q", row.ID, text, want)
 				}
 			}
-			if len(byID) != count || count != 21 {
+			if len(byID) != count || count != 29 {
 				t.Fatalf("description coverage: projected %d, catalog %d", len(byID), count)
 			}
 			// Normalize descriptions to compare all remaining fields, including
@@ -144,12 +144,12 @@ func TestCommandDescriptionsExplicitNamesAndOrder(t *testing.T) {
 func TestCommandDescriptionsRefuseUnknownNamesAndLanguages(t *testing.T) {
 	rows := descriptionEntries(t)
 	// Even catalog entries added ahead of implementation do not create support.
-	for _, id := range []string{"command.description.model", "command.description.agent.machine", "command.description.new.agent"} {
+	for _, id := range []string{"command.description.supervisor", "command.description.agent.machine", "command.description.new.agent"} {
 		rows = append(rows, descriptionEntry{ID: id, EN: "Future", JA: "将来", Params: []string{}, Kind: "description"})
 	}
 	catalog := descriptionCatalog(t, rows)
 	for _, spec := range []surface.CommandSpec{
-		{Name: ""}, {Name: "model"}, {Name: "New"}, {Name: "/agent"},
+		{Name: ""}, {Name: "supervisor"}, {Name: "New"}, {Name: "/agent"},
 		{Name: "agent", Args: []surface.ArgSpec{{Name: "machine"}}},
 		{Name: "new", Args: []surface.ArgSpec{{Name: "agent"}}},
 		{Name: "new", Args: []surface.ArgSpec{{Name: ""}}},

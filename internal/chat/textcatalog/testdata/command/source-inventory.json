@@ -193,6 +193,78 @@
     "format_params": []
   },
   {
+    "id": "command.description.model",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Read or change model preferences for an explicit target\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.target",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"scope; thread and supervisor controls are not available yet\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.action",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"read, set, or clear; read when omitted\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.scope",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"A served scope; may be omitted in a channel with one scope\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.model",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Exact model to store; omitted retains the field\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.effort",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Exact effort to store; omitted retains the field\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.field",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"For clear: model, effort, or both\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.model.version",
+    "path": "internal/chat/model.go",
+    "symbol": "modelCommandSpec",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Exact version from the last read; required for set/clear\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
     "id": "command.not_served",
     "path": "internal/chat/commands.go",
     "symbol": "notServed",
