@@ -35,7 +35,7 @@ from confine import clean_env, own_config_dir
 MODEL = os.environ.get("CAPTURE_MODEL", "gpt-6-luna")
 EFFORT = os.environ.get("CAPTURE_EFFORT", "low")
 NAMES = ["start", "command", "file_change", "approval_accept", "approval_decline",
-         "question_async", "question_after_turn", "question_plan", "steer", "interrupt",
+         "question_async", "question_after_turn", "question_plan", "steer", "steer_rejected", "interrupt",
          "resume", "resume_unknown", "subagent", "usage", "background", "exit", "login_status", "trust"]
 
 
@@ -385,6 +385,7 @@ def scenario(name, directory, work, start_info):
                 "question_after_turn": "Use request_user_input_async to ask the user which colour they like, then wait for the answer and reply with it. Do not do anything else.",
                 "question_plan": "Use your tool to ask the user one multiple-choice question. Do not do anything else.",
                 "steer": "Run exactly this one shell command: sleep 20 && echo done. Do not do anything else.",
+                "steer_rejected": "Reply with just: capture-ready. Do not use tools.",
                 "interrupt": "Run exactly this one shell command and wait until it has finished before you reply: sleep 600. Do not do anything else.",
                 "resume": "What number did you answer in your last reply? Reply with just the number.",
                 "subagent": "Use your tool for starting a sub-agent (spawn_agent) to start one sub-agent that replies 'sub-ok', and reply with what it said.",
@@ -446,6 +447,17 @@ def scenario(name, directory, work, start_info):
                 if name == "question_after_turn" and "error" not in notes:
                     turn(s, tid, "blue")
                     s.wait_turn_completed(tid)
+            if name == "steer_rejected":
+                # The native turn completed before this write reached the
+                # server, as when its completion is still unread by a runner.
+                try:
+                    s.request("turn/steer", {"threadId": tid, "expectedTurnId": turn_id,
+                              "input": [{"type": "text", "text": "original @input\nwith exact text"}]})
+                except RuntimeError as e:
+                    notes["steer_rejected"] = True
+                    notes["steer_error"] = str(e)
+                else:
+                    notes["steer_rejected"] = False
             if name.startswith("approval_"):
                 turn(s, tid, "Create patch.txt containing hi using your file-editing tool (apply_patch), not the shell. Do not do anything else.")
                 s.wait_turn_completed(tid)

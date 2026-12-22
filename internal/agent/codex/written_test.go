@@ -16,7 +16,8 @@ import (
 )
 
 // These regressions exercise decoded state transitions, not rejected-response
-// parsing: no rejected turn/steer wire capture exists. The pending rows use the
+// parsing. TestRejectedSteerDurableReconnect also decodes a genuine refusal.
+// The pending rows use the
 // real schema and survive database close/reopen; retained replies are replayed
 // through inputSteerFailed/inputSteerAccepted, as in #1366's original evidence.
 // Runner tests separately exercise the actual persistence and captured ACK path.
@@ -115,6 +116,33 @@ func writtenCodec(running bool) *codec {
 	return c
 }
 
+// The capture sends a steer after its expected native turn completed. The
+// server reports no active turn; only its JSON-RPC correlation ID is relocated.
+func capturedSteerRefusal(t *testing.T, request int) []byte {
+	t.Helper()
+	lines := replay(t, "steer_rejected")
+	id := send(t, lines, "turn/steer").ID
+	for _, line := range lines {
+		if line.Dir == "recv" && parse(t, line.Msg).ID == id {
+			var response struct {
+				Error *struct {
+					Code    int
+					Message string
+				}
+			}
+			if err := json.Unmarshal(line.Msg, &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Error == nil || response.Error.Code != -32600 || response.Error.Message != "no active turn to steer" {
+				t.Fatalf("capture is not a steer refusal: %s", line.Msg)
+			}
+			return writtenResponseID(t, line.Msg, request)
+		}
+	}
+	t.Fatal("missing captured steer refusal")
+	return nil
+}
+
 func TestRejectedSteerDurableReconnect(t *testing.T) {
 	f := newWrittenFixture(t)
 	c := writtenCodec(true)
@@ -125,8 +153,8 @@ func TestRejectedSteerDurableReconnect(t *testing.T) {
 	}
 	request := c.sent[0].request
 	f.save(in, written)
-	var rejected agent.Actions
-	c.inputSteerFailed(&rejected, request)
+	rejection := capturedSteerRefusal(t, request)
+	rejected := c.Decode(agent.Output, rejection)
 	if len(rejected.Inputs) != 0 {
 		t.Fatal("fallback bypassed running turn")
 	}
@@ -135,8 +163,8 @@ func TestRejectedSteerDurableReconnect(t *testing.T) {
 	if err := recovered.PrepareWrittenInputs(ins); err != nil {
 		t.Fatal(err)
 	}
-	// Retained rejection replay: decoded transition only, no invented payload.
-	recovered.inputSteerFailed(&rejected, request)
+	// Only the request ID is relocated; the error body is captured bytes.
+	recovered.Decode(agent.Output, rejection)
 	if a, err := recovered.RestoreWrittenInputs(ins); err != nil || len(a.Write) != 0 {
 		t.Fatal(a, err)
 	}

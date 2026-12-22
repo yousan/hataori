@@ -52,10 +52,11 @@ outstanding siblings and move in arrival order ahead of later queued input.
 
 - `TestRejectedSteerDurableReconnect` uses the real pending-input schema,
   closes/reopens the database, and reconstructs a fresh codec. It exercises
-  the decoded `inputSteerFailed` transition, proves one fallback with the
+  a captured refusal through `Decode`, proves one fallback with the
   original ID and exact text, then closes/reopens again after the fallback
-  write and verifies no second submission. It does not decode a fabricated
-  provider response or claim a full daemon/process restart.
+  write and verifies no second submission. Only the refusal response request
+  ID is relocated; native completion is a state transition in this composite
+  regression. It does not claim a full daemon/process restart.
 - `TestWrittenSteerRecoveryKeepsSiblingOrder` adds 16 durable cases: both
   response orders, both-rejected/mixed/both-accepted siblings, one or both
   replies retained before restart, and later queued C. Existing #1341 tests
@@ -87,12 +88,26 @@ outstanding siblings and move in arrival order ahead of later queued input.
   replies, incomplete sets and duplicate identities. Unknown replies and
   equal text cannot authorize resubmission or acknowledgement.
 
-No captured rejected `turn/steer` response exists in the repository or the
-original issue evidence. Rejection coverage therefore uses decoded state
-transitions, not captured-wire proof. The existing generic error decoding is
-unchanged; the recovery dispatch consumes that decoded refusal. Accepted
-response decoding uses `testdata/0.163.0/steer/wire.jsonl`, relocating only the
-request ID. No rejection payload was invented and no provider was contacted.
+`0.163.0/steer_rejected/` now contains a genuine rejected `turn/steer`
+response captured on 2026-12-22 by `capture.py` in a disposable workspace,
+then scrubbed with `capture.py --scrub`. Its native turn completed before
+steer arrived, so the app-server returned `-32600: no active turn to steer`.
+The first attempt succeeded and owned-process cleanup reported no survivors.
+No production data or configuration was accessed.
+
+`TestRejectedSteerCapturedDurableReconnect` uses the runner's real pending
+input, read, warm replay and handoff paths across database close/reopen. It
+keeps the captured completion-before-rejection order and covers an unread,
+decoded or retained refusal before the unsubmitted fallback. Each case emits
+one later `turn/start` with the original input ID and literal text, replaces
+the old refusal correlation, and does not resubmit after a second reopen.
+Only the response's JSON-RPC ID is relocated. There is no process-kill or
+live-daemon integration claim. The accepted-steer capture controls are retained.
+
+Decision (opu, 2026-12-22): capture a genuine rejected steer in a disposable
+local session; state-transition-only evidence was acceptable only if three
+attempts failed. That fallback was not needed. This resolves the rejected-wire
+capture gap; it does not substitute for final-head reviews or CI.
 
 A source overlay replacing restoration with the old written/waiting behavior
 makes `TestRejectedSteerDurableReconnect` fail with no fallback submission.
@@ -105,18 +120,21 @@ the session, or a live Tick repeats the injection. Reverting the runner
 persistence hook also makes its database-reopen regression fail with missing
 correlation. Source overlays leave the working source untouched.
 
-The earlier implementation and authority reviews remain historical evidence.
-The confined allocator repair requires fresh final-head reviews. Nonblocking
-notes remain: broad JSON-RPC error authority, stricter success matching,
-legacy-before-correlated handoff, implicit ACK-fence release, no conflict
-backoff, and legacy request-ID reuse. The notification regression covers
-correlated IDs only. The rejected-wire capture acceptance gate is explicitly
-held: the owner and acceptor must accept its state-transition-only evidence
-before merge, or valid capture evidence must arrive through an authorized route.
-No new capture or provider invocation is part of this change.
+Current capture controls also fail under focused source overlays: dropping the
+retained refusal in `rememberWrittenResponse` loses the retained-case fallback,
+and dropping atomic command persistence loses all three runner fallback cases.
+The overlays do not alter working source.
 
-Final-head other-vendor review, retained independent Codex coverage, explicit
-Claude gates, separate authority/data-integrity review, full applicable ready
-CI, current-main own-diff/composition checks, ordinary authorized merge,
-actual-main CI and issue closure remain required. Draft feedback is not full
-validation.
+The earlier implementation and authority reviews remain historical evidence.
+The current-main composition and new capture coverage require fresh final-head
+review. Existing nonblocking notes about unknown outcomes and legacy request
+ID reuse remain; uncertain writes are never retried without refusal evidence.
+The merged #1443 initial-evidence preparation, subscription-specific recovery
+fence and held-input resend intent remain intact. Command clearing in the
+away receipt transaction uses the extended `setWrittenTx` signature.
+
+The implementation thread obtains fresh Codex review and records any remaining
+required Claude implementation/authority review on the PR. Applicable head CI
+and current-main own-diff/composition checks remain required. The landing
+thread owns merge-result gates, merge and actual-main validation; this worker
+never merges the PR.
