@@ -199,6 +199,9 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 	if confined || spec.Confine != nil {
 		return agent.Spec{}, errors.New("runner: confined sessions must stay local")
 	}
+	// Nothing here looks at the workspace, which is on the other machine:
+	// what a local launch of the session found there no longer holds.
+	spec.Found = nil
 	var machine string
 	var repo string
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine,repo FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine, &repo); err != nil {

@@ -137,7 +137,8 @@ func TestLiveFolderTrust(t *testing.T) {
 		return false
 	}
 
-	c := (&Adapter{}).NewCodec(agent.Spec{Dir: clone})
+	// What the runner gives the codec: what hataori's launch found (Spec.Found).
+	c := (&Adapter{}).NewCodec(agent.Spec{Dir: clone, Found: findLoads(clone)})
 	if !c.Open().WatchScreen {
 		t.Fatal("the codec does not ask for the screen")
 	}
