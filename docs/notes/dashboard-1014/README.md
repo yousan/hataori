@@ -11,28 +11,28 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/japanese/1440-light-ja-filter.png) | [After](after/1440-light-ja-filter.png) | [After](after/1440-dark-ja-filter.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/japanese/390-light-ja-filter.png) | [After](after/390-light-ja-filter.png) | [After](after/390-dark-ja-filter.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/japanese/1440-light-ja-filter.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-light-ja-filter.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-dark-ja-filter.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/japanese/390-light-ja-filter.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-light-ja-filter.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-dark-ja-filter.png) |
 
 ### All after captures
 
-- [1440-dark-en-filter](after/1440-dark-en-filter.png)
-- [1440-dark-ja-filter](after/1440-dark-ja-filter.png)
-- [1440-light-en-filter](after/1440-light-en-filter.png)
-- [1440-light-ja-filter](after/1440-light-ja-filter.png)
-- [390-dark-en-filter](after/390-dark-en-filter.png)
-- [390-dark-ja-filter](after/390-dark-ja-filter.png)
-- [390-light-en-filter](after/390-light-en-filter.png)
-- [390-light-ja-filter](after/390-light-ja-filter.png)
+- [1440-dark-en-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-dark-en-filter.png)
+- [1440-dark-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-dark-ja-filter.png)
+- [1440-light-en-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-light-en-filter.png)
+- [1440-light-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/1440-light-ja-filter.png)
+- [390-dark-en-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-dark-en-filter.png)
+- [390-dark-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-dark-ja-filter.png)
+- [390-light-en-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-light-en-filter.png)
+- [390-light-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/after/390-light-ja-filter.png)
 
 ## Wireframes rendered before source changes
 
 Choose A: natural wrapping uses only the space the summary needs and keeps the existing compact segmented control. B reserves a separate grid row for the summary even when the whole summary could fit beside the buttons.
 
-- [A, 390-dark-ja-filter](wireframe-A/390-dark-ja-filter.png)
-- [A, 390-light-ja-filter](wireframe-A/390-light-ja-filter.png)
-- [B, 390-dark-ja-filter](wireframe-B/390-dark-ja-filter.png)
-- [B, 390-light-ja-filter](wireframe-B/390-light-ja-filter.png)
+- [A, 390-dark-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/wireframe-A/390-dark-ja-filter.png)
+- [A, 390-light-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/wireframe-A/390-light-ja-filter.png)
+- [B, 390-dark-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/wireframe-B/390-dark-ja-filter.png)
+- [B, 390-light-ja-filter](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1014/wireframe-B/390-light-ja-filter.png)
 
 ## Validation
 

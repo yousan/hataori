@@ -18,19 +18,19 @@ these measurements are not a claim about production row counts.
 
 Before, using the unchanged build from `2879b4b0`:
 
-![Before: long synthetic output makes tall rows](before-ja.png)
+![Before: long synthetic output makes tall rows](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/overview-density-1216/before-ja.png)
 
 After, using the source and generated assets in this change:
 
-![After: fifteen complete rows with two-line previews](after-ja.png)
+![After: fifteen complete rows with two-line previews](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/overview-density-1216/after-ja.png)
 
 Detailed columns retain their existing single-line table:
 
-![Detailed columns](detailed-ja.png)
+![Detailed columns](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/overview-density-1216/detailed-ja.png)
 
 Narrow layout keeps horizontal scrolling inside Overview:
 
-![Narrow Overview](narrow-ja.png)
+![Narrow Overview](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/overview-density-1216/narrow-ja.png)
 
 The focused browser test checks both languages, complete-row geometry, a
 two-line preview, the complete output in the DOM, tooltip and Chrome
@@ -45,7 +45,7 @@ regression that a title-versus-age comparison alone would miss.
 It fails on `8aac2ae0` (Title 496.4 px) and passes with the conditional width
 (Title 868.7 px; State and elapsed 180.2 / 199.4 px in English / Japanese).
 
-![No output: Title keeps the available space](without-output-ja.png)
+![No output: Title keeps the available space](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/overview-density-1216/without-output-ja.png)
 
 To reproduce, build with the pinned Node version as described in
 `web/AGENTS.md`, then run:

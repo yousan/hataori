@@ -8,9 +8,9 @@ represented. “Before” means all channels shown with the selector collapsed;
 
 | View | English | Japanese |
 | --- | --- | --- |
-| All channels, light theme | [Before](before-en.png) | [Before](before-ja.png) |
-| Favorites, dark theme; attention and tab retained | [After](after-en.png) | [After](after-ja.png) |
-| Narrow empty selection; attention retained | [Narrow](narrow-en.png) | [Narrow](narrow-ja.png) |
+| All channels, light theme | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/before-en.png) | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/before-ja.png) |
+| Favorites, dark theme; attention and tab retained | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/after-en.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/after-ja.png) |
+| Narrow empty selection; attention retained | [Narrow](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/narrow-en.png) | [Narrow](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/channel-selector/narrow-ja.png) |
 
 ## Verification
 

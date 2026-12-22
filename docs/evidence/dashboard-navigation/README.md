@@ -12,10 +12,10 @@ switches in this same fixture, not a comparison with a deployed version.
 
 | Interaction | English | Japanese |
 | --- | --- | --- |
-| Work before switching: two panes, unsent draft, channel choice and scroll | [Work](navigation-work-en.png) | [Work](navigation-work-ja.png) |
-| After switching to the existing table as Overview | [Overview](navigation-overview-en.png) | [Overview](navigation-overview-ja.png) |
-| Settings categories and existing pane choices, after real theme/density changes | [Settings](navigation-settings-en.png) | [Settings](navigation-settings-ja.png) |
-| Narrow Settings, after opening an Overview row in Work | [Narrow](navigation-narrow-en.png) | [Narrow](navigation-narrow-ja.png) |
+| Work before switching: two panes, unsent draft, channel choice and scroll | [Work](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-work-en.png) | [Work](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-work-ja.png) |
+| After switching to the existing table as Overview | [Overview](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-overview-en.png) | [Overview](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-overview-ja.png) |
+| Settings categories and existing pane choices, after real theme/density changes | [Settings](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-settings-en.png) | [Settings](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-settings-ja.png) |
+| Narrow Settings, after opening an Overview row in Work | [Narrow](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-narrow-en.png) | [Narrow](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-navigation/navigation-narrow-ja.png) |
 
 ## Delivered interactions
 
