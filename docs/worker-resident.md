@@ -105,7 +105,9 @@ signature, size, checksum and executable format and does not run it. It
 verifies the artifact against the manifest's own `worker_protocol`, so a 1.x
 installer can install a 2.x release (the result shows `worker_protocol` and
 `installer_protocol`). The signed manifest is the only gate: an older signed
-manifest can be selected again, since the operator chooses the files.
+manifest can be selected again, in either direction across protocol majors
+(a 2.x installer can select a signed 1.x release), since the operator chooses
+the files.
 
 Each release is kept as its own file under `versions/VERSION-SHA256`, never
 overwritten. Selection switches atomically after the new file is complete. An

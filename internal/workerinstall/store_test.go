@@ -201,6 +201,14 @@ func TestInstallFailuresPreserveSelectionAndVersions(t *testing.T) {
 			if _, err = Install(prefix, req); err == nil {
 				t.Fatal("unsafe installation accepted")
 			}
+			// A different major must be refused by the checks themselves, not
+			// by a protocol mismatch.
+			if want := map[string]string{
+				"cross_major_checksum":  "checksum mismatch",
+				"cross_major_signature": "provenance verification failed",
+			}[name]; want != "" && !strings.Contains(err.Error(), want) {
+				t.Fatalf("refused for the wrong cause: %v, want %q", err, want)
+			}
 			if name == "selector_failure" {
 				if err = os.Remove(filepath.Join(prefix, "selected.json")); err != nil {
 					t.Fatal(err)
