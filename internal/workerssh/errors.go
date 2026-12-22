@@ -20,7 +20,10 @@ const (
 	Closed         Cause = "closed"
 )
 
-type Error struct{ Cause Cause }
+type Error struct {
+	Cause Cause
+	Peer  string // Protocol: the incompatible worker's checked protocol version
+}
 
 func (e *Error) Error() string  { return "worker SSH unavailable: " + string(e.Cause) }
 func unavailable(c Cause) error { return &Error{Cause: c} }
