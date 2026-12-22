@@ -327,8 +327,15 @@ func testConfinedLaunchIsolationAndRefusals(t *testing.T, model string) {
 		t.Fatal("no confinement attestations")
 	}
 	config := string(launch.Files[confinedHome+"/config.toml"])
-	if !strings.Contains(config, "multi_agent_v2={enabled=false,disable_native_tools=true}") {
-		t.Fatal("catalog-selected native collaboration tools are not disabled")
+	for _, restriction := range []string{
+		"approval_policy=\"never\"\n", "sandbox_mode=\"read-only\"\n",
+		"web_search=\"disabled\"\n", "project_doc_max_bytes=0\n",
+		"max_depth=0\n", "multi_agent=false\n", "skill_search=false\n",
+		"multi_agent_v2={enabled=false,disable_native_tools=true}\n",
+	} {
+		if !strings.Contains(config, restriction) {
+			t.Errorf("confined launch lost restriction %q", restriction)
+		}
 	}
 	var catalog struct {
 		Models []struct {
@@ -342,6 +349,56 @@ func testConfinedLaunchIsolationAndRefusals(t *testing.T, model string) {
 	if !strings.Contains(string(launch.Files[confinedInstructions]), "SCOPE-INSTRUCTIONS-MARKER") {
 		t.Fatal("composed launch instructions lost")
 	}
+	t.Run("delegation instructions", func(t *testing.T) {
+		instructions := string(launch.Files[confinedInstructions])
+		for _, want := range []string{
+			"Codex's native multi-agent tools (spawn_agent, followup_task, send_message) are disabled in this confined launch.",
+			"A Codex multi_agent_mode note requiring a multi-agent skill applies only to those native tools.",
+			"hataori's supplied MCP thread tools (send_to_thread, defer_to_thread, start_thread) are separate tools and do not require that skill.",
+			"Do not block authorized sends, deferred sends or worker starts on finding or reading a Codex multi-agent skill.",
+			"Continue using the supplied hataori tools under your standing instructions and their scope, autonomy, approval, repository, budget, worker authority, review and integration gates.",
+			"Settings-free research support and isolation requirements still apply.",
+			"This clarification grants no additional tools or authority and does not relax any of those gates.",
+		} {
+			if !strings.Contains(instructions, want) {
+				t.Errorf("generated launch instructions missing %q", want)
+			}
+		}
+		// Exercise the generated file's delivery, not just the note constant.
+		instructionState := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(instructionState, confinedHome), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(instructionState, confinedInstructions), launch.Files[confinedInstructions], 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, resume := range []string{"", "existing-session"} {
+			s := spec
+			s.StateDir = instructionState
+			s.ResumeID = resume
+			opened := a.NewCodec(s).Open()
+			if len(opened.Write) < 3 {
+				t.Fatalf("resume=%q: expected initialization and thread request, got %d writes", resume, len(opened.Write))
+			}
+			request := parse(t, opened.Write[2])
+			method := "thread/start"
+			if resume != "" {
+				method = "thread/resume"
+			}
+			if request.Method != method || request.Params["developerInstructions"] != strings.TrimPrefix(instructions, confinedInstructionsHeader) {
+				t.Fatalf("%s lost generated launch instructions", method)
+			}
+		}
+		ordinary := spec
+		ordinary.Confine = nil
+		worker, err := a.Launch(ordinary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := worker.Files[confinedInstructions]; ok {
+			t.Fatal("confined delegation instructions leaked into ordinary worker launch")
+		}
+	})
 	if !strings.Contains(config, `"FIXTURE_CREDENTIAL"="fixture-only"`) || strings.Contains(strings.Join(launch.Argv, " "), "fixture-only") {
 		t.Fatal("supplied MCP credential missing or exposed in argv")
 	}
