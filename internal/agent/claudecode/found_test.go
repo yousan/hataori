@@ -25,6 +25,8 @@ func TestFindLoads(t *testing.T) {
 		{"plain", map[string]string{".claude/skills/x/SKILL.md": front, ".claude/agents/x.md": front, ".claude/commands/x.md": "Do x.\n"}, "", nil},
 		{"hooks in the body", map[string]string{".claude/commands/x.md": front + "Mind the Hooks.\n"}, "", []string{".claude/commands"}},
 		{"escaped", map[string]string{".claude/agents/x.md": "---\nname: x\n\"\\x68ooks\": {}\n---\n"}, "", []string{".claude/agents"}},
+		{"escaped after a line that starts with dashes", map[string]string{".claude/agents/x.md": "---\nname: x\n---padding: x\n\"\\x68ooks\": {}\n---\n"}, "", []string{".claude/agents"}},
+		{"escape in the body after an end with spaces", map[string]string{".claude/agents/x.md": "---\nname: x\n--- \t\r\na\\b\n"}, "", nil},
 		{"escape in the body", map[string]string{".claude/agents/x.md": front + "a\\b\n"}, "", nil},
 		{"no end of front matter", map[string]string{".claude/agents/x.md": "---\nname: x\na\\b\n"}, "", []string{".claude/agents"}},
 		{"too big", map[string]string{".claude/skills/x/SKILL.md": front + strings.Repeat("x", maxHookFileSize)}, "", []string{".claude/skills"}},

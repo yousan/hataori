@@ -135,11 +135,33 @@ func fileMayDeclareHooks(b []byte) bool {
 	}
 	front := b
 	if _, rest, found := bytes.Cut(b, []byte("---")); found {
-		if i := bytes.Index(rest, []byte("\n---")); i >= 0 {
+		if i := frontMatterEnd(rest); i >= 0 {
 			front = b[:len(b)-len(rest)+i]
 		}
 	}
 	return bytes.ContainsRune(front, '\\')
+}
+
+// frontMatterEnd returns where the line that ends front matter starts in
+// b, the text after its first line of dashes, or -1 without one: a later
+// line of three dashes and nothing but spaces or tabs after them. A line
+// that only starts with them, such as "---padding: x", is front matter.
+func frontMatterEnd(b []byte) int {
+	for at := 0; ; {
+		i := bytes.Index(b[at:], []byte("\n---"))
+		if i < 0 {
+			return -1
+		}
+		start := at + i + 1
+		line := b[start+3:]
+		if j := bytes.IndexByte(line, '\n'); j >= 0 {
+			line = line[:j]
+		}
+		if len(bytes.Trim(line, " \t\r")) == 0 {
+			return start
+		}
+		at = start
+	}
 }
 
 // readAtMost reads the file at path, and fails when it holds more than max
