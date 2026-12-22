@@ -47,7 +47,10 @@ func supported(p Platform) bool {
 }
 
 // Verify checks provenance, structure, platform and protocol before callers
-// create installation directories or read executable bytes.
+// create installation directories or read executable bytes. A non-empty
+// protocol must share the manifest's major. An empty protocol checks only the
+// manifest's own: the installer never speaks the worker protocol, so installing
+// across a major must not depend on it (see Install).
 func Verify(raw, signature []byte, trusted ed25519.PublicKey, platform Platform, protocol string) (Manifest, Artifact, error) {
 	var m Manifest
 	if len(raw) == 0 || len(raw) > MaxManifest || len(trusted) != ed25519.PublicKeySize || !ed25519.Verify(trusted, raw, signature) {
@@ -57,6 +60,9 @@ func Verify(raw, signature []byte, trusted ed25519.PublicKey, platform Platform,
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {
 		return m, Artifact{}, errors.New("worker install: invalid manifest")
+	}
+	if protocol == "" {
+		protocol = m.Protocol
 	}
 	if d.Decode(new(any)) != io.EOF || m.Format != 1 || !releaseID.MatchString(m.Version) || !protocolID.MatchString(m.Protocol) || !protocolID.MatchString(protocol) || len(m.Artifacts) == 0 || len(m.Artifacts) > 4 {
 		return m, Artifact{}, errors.New("worker install: unsupported manifest")

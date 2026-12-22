@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,8 +66,13 @@ func newWorkerReleaseFixture(t *testing.T) *workerReleaseFixture {
 
 func (f *workerReleaseFixture) release(t *testing.T, version string) []string {
 	t.Helper()
+	return f.releaseProtocol(t, version, workerproto.Version)
+}
+
+func (f *workerReleaseFixture) releaseProtocol(t *testing.T, version, protocol string) []string {
+	t.Helper()
 	h := sha256.Sum256(f.binary)
-	m := workerinstall.Manifest{Format: 1, Version: version, Protocol: workerproto.Version, Artifacts: []workerinstall.Artifact{{Platform: workerPlatform(), SHA256: hex.EncodeToString(h[:]), Size: int64(len(f.binary))}}}
+	m := workerinstall.Manifest{Format: 1, Version: version, Protocol: protocol, Artifacts: []workerinstall.Artifact{{Platform: workerPlatform(), SHA256: hex.EncodeToString(h[:]), Size: int64(len(f.binary))}}}
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +94,13 @@ func (f *workerReleaseFixture) install(t *testing.T, version string) workerinsta
 // run goes through the public command line, so a missing route fails.
 func (f *workerReleaseFixture) run(t *testing.T, mode, version string) workerinstall.Result {
 	t.Helper()
+	return f.runProtocol(t, mode, version, workerproto.Version)
+}
+
+func (f *workerReleaseFixture) runProtocol(t *testing.T, mode, version, protocol string) workerinstall.Result {
+	t.Helper()
 	var out, stderr bytes.Buffer
-	if code := runCtx(context.Background(), append([]string{"worker", mode}, f.release(t, version)...), &out, &stderr); code != 0 {
+	if code := runCtx(context.Background(), append([]string{"worker", mode}, f.releaseProtocol(t, version, protocol)...), &out, &stderr); code != 0 {
 		t.Fatalf("install: exit %d: %s", code, stderr.String())
 	}
 	var r workerinstall.Result
@@ -181,16 +190,11 @@ func runSelectedAfterUpgrade(t *testing.T, protocol string) {
 	old := f.install(t, "v1")
 	current := f.run(t, "upgrade", "v2")
 	if protocol != workerproto.Version {
-		// The new major's own installer replaces the selection; this
-		// launcher's installer would refuse that manifest.
-		m := workerinstall.Manifest{Format: 1, Version: "v3", Protocol: protocol, Artifacts: []workerinstall.Artifact{{Platform: workerPlatform(), SHA256: fmt.Sprintf("%x", sha256.Sum256(f.binary)), Size: int64(len(f.binary))}}}
-		raw, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		current, err = workerinstall.Install(f.prefix, workerinstall.Request{Manifest: raw, Signature: ed25519.Sign(f.key, raw), Trusted: f.key.Public().(ed25519.PublicKey), Platform: workerPlatform(), Protocol: protocol, Binary: bytes.NewReader(f.binary)})
-		if err != nil || current.Version != "v3" {
-			t.Fatalf("cross-major install: %+v %v", current, err)
+		// This installer, of the current major, installs the other major
+		// through the public command: the artifact is only read.
+		current = f.runProtocol(t, "upgrade", "v3", protocol)
+		if current.Protocol != protocol || current.InstallerProtocol != workerproto.Version {
+			t.Fatalf("cross-major install: %+v", current)
 		}
 	}
 	// This build's service-template renders the new selection as well.

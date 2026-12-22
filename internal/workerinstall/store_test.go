@@ -122,7 +122,7 @@ func (r brokenReader) Read(b []byte) (int, error) {
 
 func TestInstallFailuresPreserveSelectionAndVersions(t *testing.T) {
 	f := newReleaseFixture(t)
-	for _, name := range []string{"checksum", "partial", "oversize", "size_mismatch", "reader_failure", "signature", "trust_key", "protocol", "platform", "binary_platform", "binary_format", "publish_failure", "selector_failure", "busy"} {
+	for _, name := range []string{"checksum", "partial", "oversize", "size_mismatch", "reader_failure", "signature", "trust_key", "cross_major_checksum", "cross_major_signature", "platform", "binary_platform", "binary_format", "publish_failure", "selector_failure", "busy"} {
 		t.Run(name, func(t *testing.T) {
 			prefix := filepath.Join(privateTestDir(t), "install")
 			old := mustInstall(t, prefix, f.request(t, "v1", nil))
@@ -149,8 +149,15 @@ func TestInstallFailuresPreserveSelectionAndVersions(t *testing.T) {
 			case "trust_key":
 				other := newReleaseFixture(t)
 				req = other.request(t, "v2", nil)
-			case "protocol":
+			case "cross_major_checksum":
+				// A different major is installable, but never unverified.
 				req = f.request(t, "v2", func(m *Manifest) { m.Protocol = "2.0" })
+				b := bytes.Clone(f.binary)
+				b[4096] ^= 1
+				req.Binary = bytes.NewReader(b)
+			case "cross_major_signature":
+				req = f.request(t, "v2", func(m *Manifest) { m.Protocol = "2.0" })
+				req.Signature = make([]byte, 64)
 			case "platform":
 				req.Platform.OS = "windows"
 			case "binary_platform":
@@ -396,16 +403,19 @@ func TestSelectionIsAlwaysCompleteAndAlreadyPublished(t *testing.T) {
 	}
 }
 
-// A major mismatch is resolved by upgrading the older side, so the next major's
-// installer replaces an intact selection made for the previous major. The old
-// version stays for running hosts, and launches check the new major.
+// A major mismatch is resolved by upgrading the older side, so an installer of
+// the previous major installs the next major: it verifies the artifact against
+// the manifest's own protocol and never runs it. The old version stays for
+// running hosts, and launches check the new major.
 func TestInstallReplacesSelectionAcrossProtocolMajors(t *testing.T) {
 	f := newReleaseFixture(t)
 	prefix := filepath.Join(privateTestDir(t), "install")
 	old := mustInstall(t, prefix, f.request(t, "v1", nil))
 	next := f.request(t, "v2", func(m *Manifest) { m.Protocol = "2.0" })
-	next.Protocol = "2.0"
 	current := mustInstall(t, prefix, next)
+	if current.Protocol != "2.0" || current.InstallerProtocol != "1.3" {
+		t.Fatalf("result must report both protocols: %+v", current)
+	}
 	if selected, err := Selected(prefix, f.platform, "2.0"); err != nil || selected.Path != current.Path {
 		t.Fatalf("selection: %+v %v", selected, err)
 	}

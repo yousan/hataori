@@ -48,7 +48,7 @@ func workerInstallMain(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	p := workerPlatform()
-	if _, _, err := workerinstall.Verify(raw, sig, key, p, workerproto.Version); err != nil {
+	if _, _, err := workerinstall.Verify(raw, sig, key, p, ""); err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitError
 	}

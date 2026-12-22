@@ -25,8 +25,10 @@ type Request struct {
 	Signature []byte
 	Trusted   ed25519.PublicKey
 	Platform  Platform
-	Protocol  string
-	Binary    io.Reader
+	// Protocol is the installer's own worker protocol. It is reported in the
+	// result and never gates the install: see Install.
+	Protocol string
+	Binary   io.Reader
 }
 
 type Selection struct {
@@ -39,6 +41,11 @@ type Result struct {
 	Path    string `json:"path"`
 	Prefix  string `json:"prefix"`
 	Version string `json:"version"`
+	// Protocol is the installed release's worker protocol. InstallerProtocol
+	// is the protocol of the binary that ran the install; the majors may
+	// differ, which is how an older side is upgraded.
+	Protocol          string `json:"worker_protocol,omitempty"`
+	InstallerProtocol string `json:"installer_protocol,omitempty"`
 	// Once the atomic selector rename succeeds the installation is selected.
 	// A subsequent directory sync failure must not be reported as a refusal
 	// with an unchanged selection; the operator receives the committed state.
@@ -163,6 +170,9 @@ func openStore(path string, key ed25519.PublicKey, create bool) (_ *store, err e
 	if err = checkPlatformACL(filepath.Join(s.path, "install.lock")); err != nil {
 		return nil, err
 	}
+	// Non-blocking, for run-selected too: a service that starts during an
+	// install exits as busy, and its manager (Restart=on-failure, KeepAlive)
+	// starts it again once the install is done.
 	if err = unix.Flock(int(s.lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, errors.New("worker install: installation is busy")
 	}
@@ -283,8 +293,19 @@ func binaryName(m Manifest, a Artifact) string { return "versions/" + m.Version 
 // Install publishes a verified binary exclusively, then replaces only our
 // selector atomically. No old version, host, hook, or session record is removed.
 // Partial input and every refusal before selector commit leave it unchanged.
+//
+// The artifact is verified against its own manifest's worker protocol, not the
+// installer's. Moving to another protocol major is the documented way to
+// resolve a mismatch, and the only binary of the new major on the worker may be
+// the artifact being installed: requiring the installer's major to match would
+// force the operator to run it before its signature, size and checksum were
+// checked. The installer only inspects the artifact's bytes and never executes
+// it.
 func Install(path string, req Request) (Result, error) {
-	m, a, err := Verify(req.Manifest, req.Signature, req.Trusted, req.Platform, req.Protocol)
+	if req.Protocol != "" && !protocolID.MatchString(req.Protocol) {
+		return Result{}, errors.New("worker install: invalid installer protocol")
+	}
+	m, a, err := Verify(req.Manifest, req.Signature, req.Trusted, req.Platform, "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -367,7 +388,7 @@ func Install(path string, req Request) (Result, error) {
 	if err = s.root.Rename(selectTemp, "selected.json"); err != nil {
 		return Result{}, err
 	}
-	result := Result{Path: filepath.Join(s.path, name), Prefix: s.path, Version: m.Version}
+	result := Result{Path: filepath.Join(s.path, name), Prefix: s.path, Version: m.Version, Protocol: m.Protocol, InstallerProtocol: req.Protocol}
 	if err = s.sync("."); err != nil {
 		result.DurabilityWarning = "selection committed; directory durability could not be confirmed: " + err.Error()
 	}
@@ -416,16 +437,7 @@ func (s *store) selected(platform Platform, protocol string) (Result, error) {
 	if err = d.Decode(&sel); err != nil || d.Decode(new(any)) != io.EOF || sel.Platform != platform {
 		return Result{}, errors.New("worker install: invalid selection")
 	}
-	if protocol == "" {
-		// Integrity only: verify against the selection's own protocol.
-		var own struct {
-			Protocol string `json:"worker_protocol"`
-		}
-		if json.Unmarshal(sel.Manifest, &own) != nil {
-			return Result{}, errors.New("worker install: invalid selection")
-		}
-		protocol = own.Protocol
-	}
+	// An empty protocol is integrity only: Verify uses the selection's own.
 	m, a, err := Verify(sel.Manifest, sel.Signature, s.key, platform, protocol)
 	if err != nil {
 		return Result{}, err
@@ -437,8 +449,11 @@ func (s *store) selected(platform Platform, protocol string) (Result, error) {
 	return Result{Path: filepath.Join(s.path, name), Prefix: s.path, Version: m.Version}, nil
 }
 
-// Selected resolves and re-verifies the immutable executable for an explicit
-// future launch. Existing hosts retain their original executable and hook paths.
+// Selected resolves and re-verifies the immutable executable like
+// SelectedForLaunch, and also requires the selection's protocol major to match.
+// It is used by tests only. No launch path may use it: a launcher that
+// refused a cross-major selection would strand a service written before the
+// upgrade. Use SelectedForLaunch.
 func Selected(path string, platform Platform, protocol string) (Result, error) {
 	if protocol == "" {
 		return Result{}, errors.New("worker install: missing protocol")

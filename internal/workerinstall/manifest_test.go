@@ -43,6 +43,18 @@ func TestVerifySelectsWorkerPlatform(t *testing.T) {
 	}
 }
 
+// An empty installer protocol verifies the manifest on its own, so the
+// artifact of another major is checked without running anything of it.
+func TestVerifyAcceptsOwnProtocolOfAnotherMajor(t *testing.T) {
+	raw, signature, pub := signedManifest(t, func(m *Manifest) { m.Protocol = "2.0" })
+	if m, _, err := Verify(raw, signature, pub, Platform{"linux", "amd64"}, ""); err != nil || m.Protocol != "2.0" {
+		t.Fatalf("own protocol: %+v %v", m, err)
+	}
+	if _, _, err := Verify(raw, make([]byte, 64), pub, Platform{"linux", "amd64"}, ""); err == nil {
+		t.Fatal("unsigned manifest accepted")
+	}
+}
+
 func TestVerifyRefusesBeforeInstallation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

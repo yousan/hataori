@@ -99,6 +99,14 @@ architecture is installed (`linux` or `darwin`, `amd64` or `arm64`), after its
 size and checksum match. A wrong platform, checksum, signature or a partial or
 failed copy changes nothing that is selected.
 
+`install` and `upgrade` run the `hataori` you invoke, which is the installed
+one, never the downloaded artifact. The command only reads the artifact's bytes: it checks the
+signature, size, checksum and executable format and does not run it. It
+verifies the artifact against the manifest's own `worker_protocol`, so a 1.x
+installer can install a 2.x release (the result shows `worker_protocol` and
+`installer_protocol`). The signed manifest is the only gate: an older signed
+manifest can be selected again, since the operator chooses the files.
+
 Each release is kept as its own file under `versions/VERSION-SHA256`, never
 overwritten. Selection switches atomically after the new file is complete. An
 upgrade removes no earlier version: running hosts, their waiting hooks and a
@@ -117,7 +125,10 @@ longer verifies, refuses. The launcher does not compare protocol majors: the
 resident it starts negotiates with the main. A service written before an
 upgrade, even to a new major, therefore starts the new selection. To move to an
 upgrade, the operator restarts the resident service; hosts that were already
-running are kept and reattached.
+running are kept and reattached. A service that starts while an install holds
+the lock exits as busy, and its manager restarts it. If the selected file was
+removed by hand, `install` and `upgrade` refuse until the selection is valid
+again: move `selected.json` aside to start over, or install manually.
 
 `hataori worker service-template --prefix "$WORKER_PREFIX" --manager
 systemd-user|launch-agent --root ... --main ... --installation ...` prints a
