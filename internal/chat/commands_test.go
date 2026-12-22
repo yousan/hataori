@@ -234,6 +234,19 @@ func TestRepeatedStopCommandStopsOnce(t *testing.T) {
 	}
 }
 
+func TestModelCommandWithStartOptionsIsRefusedNotStarted(t *testing.T) {
+	f := &FrontEnd{Driver: fake.New(), Trigger: "!go"}
+	for _, text := range []string{
+		"!go repo:https://example.com/project.git model target:thread action:read",
+		"!go agent:other model target:scope action:read",
+	} {
+		c, ok := f.textCommand(surface.Inbound{Text: text})
+		if !ok || c.Name != modelCommand || len(c.Args) != 1 || c.Args[0].Name != "invalid" {
+			t.Errorf("%q: command %+v, ok %v; want a refused model command", text, c, ok)
+		}
+	}
+}
+
 func TestAgentOptionIsNotACommand(t *testing.T) {
 	f := &FrontEnd{Driver: fake.New(), Trigger: "!go"}
 	for _, word := range []string{"stop", "status"} {

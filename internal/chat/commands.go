@@ -84,7 +84,7 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 			{Name: agentArgEffort, Description: "The effort: " + strings.Join(Efforts, ", ")},
 		},
 		Private: true,
-	}}
+	}, modelCommandSpec()}
 }
 
 var _ surface.Commander = (*FrontEnd)(nil)
@@ -126,6 +126,8 @@ func (f *FrontEnd) command(ctx context.Context, c surface.Command) error {
 		return f.attach(ctx, c.Conv, c.Author, argOf(c, "number"), c.ID, c.Reply)
 	case dashboardCommand:
 		return f.dashboardLink(ctx, c)
+	case modelCommand:
+		return f.modelPreferences(ctx, c)
 	case agentCommand:
 		return f.agentExecute(ctx, c)
 	}
@@ -193,7 +195,17 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 		o.Prompt = dashboardCommand
 		args = parsed
 	}
-	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand) {
+	if parsed, yes := textModelArgs(o.Prompt); yes {
+		o.Prompt = modelCommand
+		args = parsed
+		if o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" {
+			// A model command that carries start options is malformed. Keep it a
+			// command, which refuses it, so it is never read as a Start order.
+			args = []surface.Arg{{Name: "invalid"}}
+			o.Machine, o.Agent, o.Repo, o.Model, o.Effort = "", "", "", "", ""
+		}
+	}
+	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand && o.Prompt != modelCommand) {
 		return surface.Command{}, false
 	}
 	ref := in.Ref

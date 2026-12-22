@@ -1025,6 +1025,7 @@ var migrations = []Migration{
 	)},
 	workerEffortMigration,
 	workerEffortSourcesMigration,
+	modelDefaultsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

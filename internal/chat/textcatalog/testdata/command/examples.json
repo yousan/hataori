@@ -235,6 +235,94 @@
     "ja": "推論の強度: low, medium, high, xhigh, max"
   },
   {
+    "name": "command.description.model",
+    "parts": [
+      {
+        "id": "command.description.model",
+        "values": {}
+      }
+    ],
+    "en": "Read or change model preferences for an explicit target",
+    "ja": "明示した対象のモデル設定を読み取りまたは変更"
+  },
+  {
+    "name": "command.description.model.target",
+    "parts": [
+      {
+        "id": "command.description.model.target",
+        "values": {}
+      }
+    ],
+    "en": "scope; thread and supervisor controls are not available yet",
+    "ja": "scope（スレッドとスーパーバイザーの操作はまだ使えません）"
+  },
+  {
+    "name": "command.description.model.action",
+    "parts": [
+      {
+        "id": "command.description.model.action",
+        "values": {}
+      }
+    ],
+    "en": "read, set, or clear; read when omitted",
+    "ja": "read、set、clear のいずれか（省略すると read）"
+  },
+  {
+    "name": "command.description.model.scope",
+    "parts": [
+      {
+        "id": "command.description.model.scope",
+        "values": {}
+      }
+    ],
+    "en": "A served scope; may be omitted in a channel with one scope",
+    "ja": "担当する scope（scope が1つのチャンネルでは省略可）"
+  },
+  {
+    "name": "command.description.model.model",
+    "parts": [
+      {
+        "id": "command.description.model.model",
+        "values": {}
+      }
+    ],
+    "en": "Exact model to store; omitted retains the field",
+    "ja": "保存するモデル名をそのまま（省略するとこの欄を維持）"
+  },
+  {
+    "name": "command.description.model.effort",
+    "parts": [
+      {
+        "id": "command.description.model.effort",
+        "values": {}
+      }
+    ],
+    "en": "Exact effort to store; omitted retains the field",
+    "ja": "保存する推論の強度をそのまま（省略するとこの欄を維持）"
+  },
+  {
+    "name": "command.description.model.field",
+    "parts": [
+      {
+        "id": "command.description.model.field",
+        "values": {}
+      }
+    ],
+    "en": "For clear: model, effort, or both",
+    "ja": "clear の対象: model、effort、both のいずれか"
+  },
+  {
+    "name": "command.description.model.version",
+    "parts": [
+      {
+        "id": "command.description.model.version",
+        "values": {}
+      }
+    ],
+    "en": "Exact version from the last read; required for set/clear",
+    "ja": "直前の読み取りで得た version（set と clear で必須）"
+  },
+  {
     "name": "command.not_served",
     "parts": [
       {
