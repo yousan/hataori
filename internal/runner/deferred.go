@@ -191,7 +191,7 @@ func (r *Runner) actDeferred(lv *live, a agent.Actions) (bool, error) {
 		if denied != nil {
 			return denied // rollback a denial; atomic refusal below owns cleanup
 		}
-		return r.setWrittenTx(context.Background(), tx, lv, []string{input}, true, a.InputText)
+		return r.setWrittenTx(context.Background(), tx, lv, []string{input}, true, a.InputText, nil)
 	})
 	if denied != nil && !core.IsReadFailure(denied) {
 		return refuse("deferred authorization, target, question or frozen receiver changed before input")

@@ -1,0 +1,5 @@
+{
+  "steer_rejected": true,
+  "steer_error": "turn/steer: {'code': -32600, 'message': 'no active turn to steer'}",
+  "left_after_end": []
+}

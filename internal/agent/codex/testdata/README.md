@@ -9,6 +9,32 @@ Real output of `codex app-server`, for the Codex adapter. These files are not a 
 - `capture.py` took the second set (below).
 - `../captures_test.go` fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID, a long hexadecimal string or something shaped like a token.
 
+## Rejected steer (0.163.0, taken for #1366)
+
+`0.163.0/steer_rejected/` was captured on 2026-12-22 with `gpt-6-luna`,
+effort `low`. Run `python3 capture.py RAW_DIR steer_rejected`, then
+`python3 capture.py --scrub RAW_DIR OUT_DIR`. With a nondefault `TMPDIR`,
+keep that same value for both commands so temporary paths become
+`/tmp/capture-work`. The scenario uses the same
+isolated temporary Git workspace, trust override, configuration checksum and
+owned-process cleanup as the adapter scenarios below. `VERSION` records this
+capture's CLI, date, platform and model; stderr is omitted by the scrubber.
+
+After a short native turn completes, the client sends `turn/steer` with that
+completed turn's original ID. The actual app-server rejects it with JSON-RPC
+error `-32600`, `no active turn to steer`. This represents a completion racing
+with a steer whose caller has not read completion yet. The first attempt
+captured the rejection, and no capture processes remained afterward.
+
+The durable reconnect tests decode the captured response, relocating only its
+JSON-RPC request ID to the recorded command. Runner coverage preserves the
+captured completion-before-rejection ordering, closes/reopens the database,
+and reconstructs the codec with unread, decoded or retained rejection bytes.
+The codec regression also uses this refusal response in a composite native
+state that still awaits completion; it does not claim that event ordering was
+captured. Other sibling/confined tests remain state-transition or composite
+capture tests, rather than additional live sessions.
+
 ## The adapter's scenarios (0.163.0, taken for #317)
 
 ```sh
