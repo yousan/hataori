@@ -19,6 +19,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/train/'))) }}
 
 jobs:
+  evidence:
+    name: evidence (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Keep binary evidence off main
+        run: python3 .github/ci/evidence.py
+      - name: Check evidence policy regressions
+        run: python3 -m unittest discover -s .github/ci -p 'test_evidence.py'
+
   changes:
     runs-on: ubuntu-latest
     permissions:

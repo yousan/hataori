@@ -11,19 +11,19 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/panels/1440-light-en-composer.png) | [After](after/1440-light-en-composer.png) | [After](after/1440-dark-en-composer.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/panels/390-light-en-composer.png) | [After](after/390-light-en-composer.png) | [After](after/390-dark-en-composer.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/panels/1440-light-en-composer.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-light-en-composer.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-dark-en-composer.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/panels/390-light-en-composer.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-light-en-composer.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-dark-en-composer.png) |
 
 ### All after captures
 
-- [1440-dark-en-composer](after/1440-dark-en-composer.png)
-- [1440-dark-en-question](after/1440-dark-en-question.png)
-- [1440-light-en-composer](after/1440-light-en-composer.png)
-- [1440-light-en-question](after/1440-light-en-question.png)
-- [390-dark-en-composer](after/390-dark-en-composer.png)
-- [390-dark-en-question](after/390-dark-en-question.png)
-- [390-light-en-composer](after/390-light-en-composer.png)
-- [390-light-en-question](after/390-light-en-question.png)
+- [1440-dark-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-dark-en-composer.png)
+- [1440-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-dark-en-question.png)
+- [1440-light-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-light-en-composer.png)
+- [1440-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/1440-light-en-question.png)
+- [390-dark-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-dark-en-composer.png)
+- [390-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-dark-en-question.png)
+- [390-light-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-light-en-composer.png)
+- [390-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1021/after/390-light-en-question.png)
 
 Only sizing/spacing or overflow containment changes; no new layout structure or hierarchy.
 

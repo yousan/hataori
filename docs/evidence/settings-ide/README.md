@@ -15,8 +15,8 @@ Both show Japanese Personal appearance with the same selected synthetic thread.
 
 | Theme | Before | After |
 | --- | --- | --- |
-| Light | ![Before, light](before/settings-ide-ja-light.png) | ![After, light](after/settings-ide-ja-light.png) |
-| Dark | ![Before, dark](before/settings-ide-ja-dark.png) | ![After, dark](after/settings-ide-ja-dark.png) |
+| Light | ![Before, light](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/settings-ide/before/settings-ide-ja-light.png) | ![After, light](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/settings-ide/after/settings-ide-ja-light.png) |
+| Dark | ![Before, dark](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/settings-ide/before/settings-ide-ja-dark.png) | ![After, dark](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/settings-ide/after/settings-ide-ja-dark.png) |
 
 Reproduce the after images with pinned Node from `web/.nvmrc`, then:
 
