@@ -14,7 +14,10 @@ account allowance.
 - Install the same compatible hataori build manually on the main and Linux
   worker. Worker protocol versions are independent of the public control
   protocol. An incompatible major refuses before work; SSH reachability alone
-  is not readiness. Automated installation/upgrades are outside this guide.
+  is not readiness, and the away reason names both versions. Verified
+  explicit installation and upgrades are described in
+  [worker resident](worker-resident.md#verified-installation-and-upgrades);
+  the main never installs or upgrades a worker.
 - Install the chosen agent CLI and Git on the worker. Sign into the agent
   directly there as the worker's OS user, using its existing login. A worker
   with a missing CLI, unavailable login or unknown resource measurements is

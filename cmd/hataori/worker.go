@@ -14,12 +14,24 @@ import (
 	"github.com/yousan/hataori/internal/workerproto"
 )
 
+const workerUsage = "usage: hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori worker install|upgrade --prefix DIR --manifest FILE --signature FILE --trust-key FILE --artifacts DIR | hataori worker run-selected --prefix DIR --root DIR --main ID --installation ID | hataori worker service-template --prefix DIR --manager systemd-user|launch-agent --root DIR --main ID --installation ID"
+
 func workerMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: hataori worker main-id|init|run --root DIR --main ID [--installation ID]")
+		fmt.Fprintln(stderr, workerUsage)
 		return exitUsage
 	}
 	mode := args[0]
+	// Installation is an explicit operator command on the worker itself. No
+	// daemon, reconnect or resident path reaches these modes.
+	switch mode {
+	case "install", "upgrade":
+		return workerInstallMain(args[1:], stdout, stderr)
+	case "run-selected":
+		return workerRunSelected(args[1:], stderr)
+	case "service-template":
+		return workerServiceTemplateMain(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("worker "+mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", "", "worker root; must be explicit, never HATAORI_ROOT")
@@ -57,6 +69,9 @@ func workerMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		if *installation == "" {
 			return exitUsage
 		}
+		// Future host and hook launches use this exact file. Started through
+		// run-selected it is the selected versioned binary, never a path that
+		// a later upgrade replaces.
 		exe, err := os.Executable()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -72,7 +87,7 @@ func workerMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintln(stderr, err)
 			return exitError
 		}
-		if err := json.NewEncoder(stdout).Encode(map[string]string{"resident": "listening", "protocol": workerproto.Version}); err != nil {
+		if err := json.NewEncoder(stdout).Encode(map[string]string{"resident": "listening", "protocol": workerproto.Version, "executable": exe}); err != nil {
 			return exitError
 		}
 		if err := r.Serve(ctx); err != nil {
