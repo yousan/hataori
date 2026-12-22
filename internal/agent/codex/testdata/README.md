@@ -13,7 +13,9 @@ Real output of `codex app-server`, for the Codex adapter. These files are not a 
 
 `0.163.0/steer_rejected/` was captured on 2026-12-22 with `gpt-6-luna`,
 effort `low`. Run `python3 capture.py RAW_DIR steer_rejected`, then
-`python3 capture.py --scrub RAW_DIR OUT_DIR`. The scenario uses the same
+`python3 capture.py --scrub RAW_DIR OUT_DIR`. With a nondefault `TMPDIR`,
+keep that same value for both commands so temporary paths become
+`/tmp/capture-work`. The scenario uses the same
 isolated temporary Git workspace, trust override, configuration checksum and
 owned-process cleanup as the adapter scenarios below. `VERSION` records this
 capture's CLI, date, platform and model; stderr is omitted by the scrubber.
