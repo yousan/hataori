@@ -133,6 +133,12 @@ The merged #1443 initial-evidence preparation, subscription-specific recovery
 fence and held-input resend intent remain intact. Command clearing in the
 away receipt transaction uses the extended `setWrittenTx` signature.
 
+After successful warm replay, a retained read pause must still be allowed to
+reach a fresh read and commit. The written-handoff fence tests `warmPending`,
+which restoration failure sets, rather than a previous `readErr`. The existing
+`TestIOPauseRetainedUntilReadRecovery` catches the stale-error early return;
+accepted-steer ACK commit-failure coverage retains the restoration-failure fence.
+
 The implementation thread obtains fresh Codex review and records any remaining
 required Claude implementation/authority review on the PR. Applicable head CI
 and current-main own-diff/composition checks remain required. The landing

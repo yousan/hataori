@@ -2161,7 +2161,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		lv.warmPending = false
 		lv.resend = true
 		r.handOverWritten(lv)
-		if lv.readErr != nil {
+		// A prior read error remains until fresh read/commit recovery. Only
+		// failed restoration requests another warm; allow that fresh read.
+		if lv.warmPending {
 			return true
 		}
 	}
