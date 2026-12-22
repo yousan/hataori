@@ -42,6 +42,29 @@ func TestLiveTrustFiles(t *testing.T) {
 	if raw == "" {
 		t.Fatal("set HATAORI_CAPTURE_DIR")
 	}
+	for _, tc := range liveTrustCases() {
+		if only := os.Getenv("HATAORI_CAPTURE_ONLY"); only != "" && !strings.HasPrefix(tc.name, only) {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) { liveTrust(t, raw, tc.name, tc.files, tc.spec, tc.answered, tc.ignored) })
+	}
+}
+
+// A liveTrustCase is one start of TestLiveTrustFiles: the files of its
+// workspace, by their paths in it, and the spec it is launched with; and
+// whether the codec answers the dialog, or leaves it alone as a screen it
+// does not know. The replays of the dialog of 2.1.353, which names no files,
+// make the same workspaces (TestTrustDialogsOf2_1_354).
+type liveTrustCase struct {
+	name     string
+	files    map[string]string
+	spec     agent.Spec
+	answered bool
+	ignored  bool // a screen the codec does not know: no key and no event
+}
+
+// liveTrustCases are the starts of TestLiveTrustFiles.
+func liveTrustCases() []liveTrustCase {
 	settings := `{"permissions": {"allow": []}}` + "\n"
 	// A status line, a hook and environment: what a supervisor could plant.
 	local := `{"statusLine": {"type": "command", "command": "true"}, "env": {"X": "1"},` +
@@ -80,13 +103,7 @@ func TestLiveTrustFiles(t *testing.T) {
 	mcp := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}}}` + "\n"
 	mcpThree := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}, "y": {"type": "stdio", "command": "true"},` +
 		` "z": {"type": "stdio", "command": "true"}}}` + "\n"
-	for _, tc := range []struct {
-		name     string
-		files    map[string]string
-		spec     agent.Spec
-		answered bool
-		ignored  bool // a screen the codec does not know: no key and no event
-	}{
+	return []liveTrustCase{
 		// The notice above the dialog (#707): see interruptedStart.
 		{"trust_notice_allowed", nil, agent.Spec{}, true, false},
 		{"trust_notice_refused", map[string]string{".claude/settings.json": settings}, agent.Spec{}, false, false},
@@ -190,11 +207,6 @@ func TestLiveTrustFiles(t *testing.T) {
 			agent.Spec{TrustFiles: []string{".mcp.json"}}, true, false},
 		{"trust_mcp_three", map[string]string{".mcp.json": mcpThree},
 			agent.Spec{TrustFiles: []string{".mcp.json"}}, true, false},
-	} {
-		if only := os.Getenv("HATAORI_CAPTURE_ONLY"); only != "" && !strings.HasPrefix(tc.name, only) {
-			continue
-		}
-		t.Run(tc.name, func(t *testing.T) { liveTrust(t, raw, tc.name, tc.files, tc.spec, tc.answered, tc.ignored) })
 	}
 }
 
@@ -312,6 +324,7 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 		return false
 	}
 
+	spec.Found = l.Found // as the runner does
 	c := a.NewCodec(spec).(*codec)
 	c.Open()
 	var keys, events []string
@@ -373,6 +386,15 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 	if !strings.HasPrefix(string(drawn), notice) {
 		t.Fatal("the CLI did not print the notice: the capture is not of it")
 	}
+	if ignored && len(keys) > 0 && terseShown(drawn, dir) {
+		// The dialog of 2.1.353 names no files and draws no warnings, so
+		// those that imitate one have nothing to imitate: it is answered by
+		// what the launch found, as any other.
+		ignored, answered = false, true
+		if _, ok := files[".mcp.json"]; ok {
+			return // the MCP server dialog comes next: the trust_mcp_* cases record it
+		}
+	}
 	if strings.HasPrefix(name, "trust_mcp") {
 		mcpDialog(t, out, chunks, n, started)
 		return
@@ -420,6 +442,17 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 			return
 		}
 	}
+}
+
+// terseShown reports whether the screen drawn shows the folder-trust dialog
+// of 2.1.353 for the workspace dir (terseDialog).
+func terseShown(drawn []byte, dir string) bool {
+	screen, ok := renderScreen(drawn)
+	if !ok {
+		return false
+	}
+	_, _, _, ok = terseDialog(screen, dir)
+	return ok
 }
 
 // mcpDialog records what the CLI draws after the codec answered the
