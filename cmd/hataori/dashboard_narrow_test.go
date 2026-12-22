@@ -106,6 +106,7 @@ func stateOf(c *wire.Client, id control.ThreadID) control.ThreadDetail {
 // button and with the browser's Back. The same address serves the wide
 // page to a wide window.
 func TestDashboardNarrowList(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	once := filepath.Join(t.TempDir(), "fail-once")
 	os.WriteFile(once, nil, 0o600)
@@ -172,10 +173,51 @@ func TestDashboardNarrowList(t *testing.T) {
 	// 2. A thread opened: its question and its terminal, the input box and
 	// the question's buttons and nothing else, and back with the page's
 	// button.
+	// Waiting's question comes from live.ts's attention read, whereas
+	// Answers reads the open requests separately (events=40). Hold this
+	// thread's pane detail responses (also used by start/stop controls),
+	// leaving attention and terminal reads free to finish first.
+	b.eval(fmt.Sprintf(`(() => {
+		const real = window.fetch;
+		let release;
+		const held = new Promise(resolve => { release = resolve; });
+		window.__answerReadsHeld = 0;
+		window.__releaseAnswerReads = () => { window.fetch = real; release(); };
+		window.fetch = async (...args) => {
+			const response = await real(...args);
+			const url = new URL(response.url);
+			if (url.pathname === '/api/thread' && url.searchParams.get('thread') === '%d' && url.searchParams.get('events') === '40') {
+				window.__answerReadsHeld++;
+				await held;
+			}
+			return response;
+		};
+	})()`, num[2]), nil)
 	b.click(fmt.Sprintf(`.narrow-list .row[data-thread="%d"]`, num[2]))
-	b.until("the question and its terminal", fmt.Sprintf(`document.querySelector('[data-narrow-thread="%d"] [data-block=question] [data-field=question]')?.textContent === 'Which colour?'`+
+	questionAndTerminal := fmt.Sprintf(`document.querySelector('[data-narrow-thread="%d"] [data-block=question] [data-field=question]')?.textContent === 'Which colour?'`+
 		` && JSON.stringify([...document.querySelectorAll('[data-narrow-thread="%d"] [data-block=question] [data-field=choices] li')].map(li => li.textContent)) === '["red","green","blue"]'`+
-		` && !!document.querySelector('[data-narrow-thread="%d"] .narrow-pane .xterm')`, num[2], num[2], num[2]))
+		` && !!document.querySelector('[data-narrow-thread="%d"] .narrow-pane .xterm')`, num[2], num[2], num[2])
+	questionReady := questionAndTerminal + fmt.Sprintf(` && JSON.stringify([...document.querySelectorAll('[data-narrow-thread="%d"] .answers button[data-choice]')].map(b => b.dataset.choice)) === '["red","green","blue"]'`, num[2])
+	// The permission probe is independent too: wait for the owner's input
+	// box so the held response, not a pending permission check, explains
+	// the missing buttons.
+	b.until("the question, terminal and input box while the answer read is held", questionAndTerminal+
+		` && window.__answerReadsHeld > 0 && document.querySelectorAll('.narrow-thread .input-box textarea, .narrow-thread .input-box .box-send').length === 2`)
+	var ready bool
+	b.eval(questionReady, &ready)
+	if ready {
+		t.Fatal("the question is ready before its answer buttons arrive")
+	}
+	var pendingBox, pendingButtons int
+	b.eval(`document.querySelectorAll('.narrow-thread .input-box textarea, .narrow-thread .input-box .box-send').length`, &pendingBox)
+	b.eval(`document.querySelectorAll('.narrow-thread .answers button[data-choice]').length`, &pendingButtons)
+	if pendingBox != 2 || pendingButtons != 0 {
+		t.Fatalf("while the answer read is held: input box %d, answer buttons %d; want 2 and 0", pendingBox, pendingButtons)
+	}
+	b.eval(`window.__releaseAnswerReads()`, nil)
+	// The question text and terminal alone do not establish readiness.
+	// A permanently missing button must still time out, not pass this wait.
+	b.until("the question, its terminal and all three answer buttons", questionReady)
 	b.noSideScroll("a thread with its terminal")
 	var openPath string
 	b.eval(`location.pathname + location.search + location.hash`, &openPath)
@@ -266,6 +308,7 @@ func TestDashboardNarrowList(t *testing.T) {
 // A session without a terminal, opened from the narrow list, shows its
 // rebuilt output, with no sideways scroll, and a way back.
 func TestDashboardNarrowRebuiltOutput(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	c, ids, b := narrowRig(t, root, []string{"tool quick 10ms\nreply a line long enough to wrap on a phone held upright, which is the point of this line"},

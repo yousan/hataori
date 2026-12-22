@@ -169,6 +169,12 @@ func (r *Runner) finishSessionCatchup(lv *live) bool {
 }
 
 func (r *Runner) noteRemoteReadFailure(lv *live) {
+	r.noteRemoteFailure(lv, lv.readErr)
+}
+
+// noteRemoteFailure reports cause to the machine once and takes it out of
+// ready until every session on it has caught up again.
+func (r *Runner) noteRemoteFailure(lv *live, cause error) {
 	if !r.AwayEnabled || !lv.remote {
 		return
 	}
@@ -178,7 +184,7 @@ func (r *Runner) noteRemoteReadFailure(lv *live) {
 	}
 	c := r.connection(key)
 	if m := r.Remotes[key]; m.Failed != nil {
-		m.Failed(lv.readErr)
+		m.Failed(cause)
 	}
 	c = r.connection(key)
 	r.Store.ObserveConnection(context.Background(), key, false, c.Token, "retained worker I/O is unavailable", c.Immediate, r.awayGrace(), time.Now())
@@ -260,7 +266,7 @@ func (r *Runner) writtenClock(lv *live, at int64) time.Time {
 }
 
 func (r *Runner) tickCodec(lv *live) agent.Actions {
-	if lv.deferredBlocked || (r.Deferred != nil && lv.warmPending) {
+	if lv.readMore || lv.deferredBlocked || (r.Deferred != nil && lv.warmPending) {
 		return agent.Actions{}
 	}
 	if c, ok := lv.codec.(agent.ClockedTicker); ok {
@@ -288,10 +294,12 @@ func (r *Runner) actionInputs(lv *live, inputs []string) ([]string, error) {
 // the accepted answer; it never retries API acceptance or answers another hook.
 func (r *Runner) refusePendingAnswer(sid, pending int64) error {
 	ctx := context.Background()
-	return r.Store.Update(ctx, func(tx *store.Tx) error { return r.refusePendingAnswerTx(ctx, tx, sid, pending) })
+	return r.Store.Update(ctx, func(tx *store.Tx) error {
+		return r.refusePendingAnswerTx(ctx, tx, sid, pending, core.AnswerNotAccepted)
+	})
 }
 
-func (r *Runner) refusePendingAnswerTx(ctx context.Context, tx *store.Tx, sid, pending int64, reasons ...string) error {
+func (r *Runner) refusePendingAnswerTx(ctx context.Context, tx *store.Tx, sid, pending int64, why core.QueuedRefusal) error {
 	var held, turn int64
 	var id control.ThreadID
 	err := tx.QueryRowContext(ctx, `SELECT p.held_action,p.caller_turn,s.thread_id FROM pending_inputs p JOIN sessions s ON s.id=p.session_id WHERE p.id=? AND p.session_id=?`, pending, sid).Scan(&held, &turn, &id)
@@ -311,21 +319,22 @@ func (r *Runner) refusePendingAnswerTx(ctx context.Context, tx *store.Tx, sid, p
 			if err := tx.QueryRowContext(ctx, `SELECT last_seq+1 FROM sessions WHERE id=?`, sid).Scan(&seq); err != nil {
 				return err
 			}
-			if err := r.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Status: agent.Failed, Reason: agent.NotDelivered}}); err != nil {
+			n, subagents, err := r.carriedBackground(ctx, tx, sid)
+			if err != nil {
+				return err
+			}
+			if err := r.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Status: agent.Failed, Reason: agent.NotDelivered, Background: n, Subagents: subagents}}); err != nil {
 				return err
 			}
 		}
 	}
-	reason := "the original request no longer accepts this answer; no replacement request was answered"
-	if len(reasons) > 0 {
-		reason = reasons[0]
-	}
+	code, reason := core.QueuedRefusalReason(why)
 	if held != 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state='refused',reason=? WHERE id=?`, reason, held); err != nil {
 			return err
 		}
 	}
-	data, _ := json.Marshal(map[string]any{"action": "answer", "state": "refused", "reason": reason})
+	data, _ := json.Marshal(map[string]any{"action": "answer", "state": "refused", "reason": reason, "reason_code": code})
 	if _, err := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: time.Now(), Data: data}); err != nil {
 		return err
 	}
@@ -348,9 +357,11 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 		return err
 	}
 	var retryAnswer int64
+	var retiredAnswers []int64
 	var unsent []string
 	ctx := context.Background()
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
+		retiredAnswers = nil
 		if action != 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE session_machine_actions SET state=? WHERE id=?`, state, action); err != nil {
 				return err
@@ -381,8 +392,11 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 					// A correlated transient no-write proof permits another
 					// attempt only after reconstruction, hook and authority checks.
 					retryAnswer = max(retryAnswer, id)
-				} else if err := r.refusePendingAnswerTx(ctx, tx, lv.id, id); err != nil {
+				} else if err := r.refusePendingAnswerTx(ctx, tx, lv.id, id, core.AnswerNotAccepted); err != nil {
 					return err
+				}
+				if state == "complete" || len(retryUnavailable) == 0 || !retryUnavailable[0] {
+					retiredAnswers = append(retiredAnswers, id)
 				}
 			} else if state == "refused" {
 				unsent = append(unsent, in)
@@ -392,6 +406,9 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 	})
 	if err != nil {
 		return err
+	}
+	for _, id := range retiredAnswers {
+		delete(lv.handed, id)
 	}
 	if err := r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq); err != nil {
 		return err

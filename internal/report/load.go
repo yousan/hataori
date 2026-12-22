@@ -70,6 +70,12 @@ func load(ctx context.Context, db *sql.DB, thread int64, at uint64, identity fun
 	if err != nil {
 		return Draft{}, 0, err
 	}
+	// The daemon observes only its local CLI. Prefer the failed session's
+	// recorded run over the thread's binding; an unplaced thread is unknown.
+	machine, err := reportMachine(ctx, tx, sid, thread)
+	if err != nil {
+		return Draft{}, 0, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT pos,time,data FROM events WHERE thread_id=? AND kind='state' AND (?=0 OR pos<=?) ORDER BY pos DESC`, thread, at, at)
 	if err != nil {
 		return Draft{}, 0, err
@@ -129,5 +135,25 @@ func load(ctx context.Context, db *sql.DB, thread int64, at uint64, identity fun
 	if identity != nil {
 		a = identity(name)
 	}
+	if !machine.Valid || machine.String != "local" {
+		a.Version = ""
+	}
 	return Build(failure, a, issueURL), position, nil
+}
+
+// Offline reports can read pre-placement backups without migrating them.
+// Missing historical provenance means unknown, never an assumed local run.
+func reportMachine(ctx context.Context, tx *sql.Tx, sid, thread int64) (sql.NullString, error) {
+	var hasMachine, hasRuns bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('threads') WHERE name='machine'), EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_machine_runs')`).Scan(&hasMachine, &hasRuns)
+	if err != nil || !hasMachine {
+		return sql.NullString{}, err
+	}
+	var machine sql.NullString
+	if hasRuns {
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT machine FROM session_machine_runs WHERE session_id=?), machine) FROM threads WHERE id=?`, sid, thread).Scan(&machine)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT machine FROM threads WHERE id=?`, thread).Scan(&machine)
+	}
+	return machine, err
 }

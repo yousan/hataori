@@ -63,14 +63,14 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// withClock gives the front ends of the daemons this test starts c as
-// their clock, checked often.
-func withClock(t *testing.T, c *clock) {
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
-	t.Cleanup(func() { frontEndHook = nil })
+// withClock gives the front ends of the daemons this test starts at root c
+// as their clock, checked often.
+func withClock(t *testing.T, root string, c *clock) {
+	hooksAt(t, root).frontEnd = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
 }
 
 func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -90,9 +90,10 @@ func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
 }
 
 func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	r := newChatRoot(t, nil)
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply done after a long time")
@@ -117,6 +118,7 @@ func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
 }
 
 func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -136,6 +138,7 @@ func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
 }
 
 func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -150,6 +153,7 @@ func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
 }
 
 func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["login_relay"] = false })
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -170,9 +174,9 @@ func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
 	}
 }
 
-func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
+func TestStatusCardAppearsIsEditedAndFinishes(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	// The fake tool waits for the test instead of racing an eight-second
 	// sleep against scheduling, outbox commits, and clock changes.
 	bin := t.TempDir()
@@ -190,6 +194,7 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		adapter.Env = []string{"PATH=" + bin, "TOOL_RELEASE=" + release, "REAL_SLEEP=" + sleep}
 		adapters[fake.Name] = adapter
 	})
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply finished")
@@ -199,7 +204,7 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		var ref fakesurface.MessageRef
 		for _, call := range r.driver.Calls(th) {
 			switch {
-			case call.Op == fakesurface.OpPost && strings.HasPrefix(call.Message.Text, "Still working"):
+			case call.Op == fakesurface.OpPost && strings.HasPrefix(call.Message.Text, "Now:"):
 				posted++
 				ref = call.Ref
 			case call.Op == fakesurface.OpEdit && call.Ref == ref:
@@ -223,31 +228,40 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		})
 	}
 	settled()
-	c.add(95 * time.Second)
+	c.add(6 * time.Second)
 	eventually(t, "the line", 5*time.Second, func() bool { p, _, _ := line(); return p == 1 })
 	// A driver's Post is observed before its sent_at commit. Wait for
 	// that commit so the clock jump advances the edit age, not sent_at.
 	settled()
-	c.add(20 * time.Second)
+	c.add(6 * time.Second)
 	eventually(t, "an edit", 5*time.Second, func() bool { _, e, _ := line(); return e >= 1 })
 	if len(r.events(t, "tool_ended", th)) != 0 {
 		t.Fatal("the tool ended before the line was edited")
 	}
 	settled()
-	// Core events use real time. Restore that clock before final text
-	// opens another quiet stretch, or a tick can post a second line.
-	c.add(-115 * time.Second)
+	// Core events use real time. Restore the clock for the tool completion,
+	// then advance delivery time to release the final edit gate.
+	c.add(-12 * time.Second)
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.posted(t, th, "finished")
-	eventually(t, "the line removed", 5*time.Second, func() bool { _, _, d := line(); return d == 1 })
-	if p, _, _ := line(); p != 1 {
-		t.Fatalf("%d lines posted", p)
+	c.add(18 * time.Second)
+	eventually(t, "the finished card", 10*time.Second, func() bool {
+		for _, call := range r.driver.Calls(th) {
+			if call.Op == fakesurface.OpEdit && strings.HasPrefix(call.Message.Text, "done · ") && len(call.Message.Choices) == 0 {
+				return true
+			}
+		}
+		return false
+	})
+	if p, _, d := line(); p != 1 || d != 0 {
+		t.Fatalf("%d cards posted, %d deleted", p, d)
 	}
 }
 
 func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["model"] = "channel-model"
 		cfg["scopes"].([]map[string]any)[0]["effort"] = "medium"
@@ -262,6 +276,7 @@ func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T
 }
 
 func TestLoginOutageWithTheFakes(t *testing.T) {
+	t.Parallel()
 	configDir := filepath.Join(t.TempDir(), "agent-config")
 	os.MkdirAll(configDir, 0o700)
 	const code = "CODE-7f3a"

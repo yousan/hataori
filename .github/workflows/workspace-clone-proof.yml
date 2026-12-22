@@ -1,0 +1,109 @@
+name: Workspace mirror and clone filesystem proof
+
+# Offline evidence supplements, never replaces, full ready-head/actual-main CI.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - .github/workflows/workspace-clone-proof.yml
+      - internal/workspace/**
+      - internal/core/**
+      - internal/control/**
+      - go.mod
+      - go.sum
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/workspace-clone-proof.yml
+      - internal/workspace/**
+      - internal/core/**
+      - internal/control/**
+      - go.mod
+      - go.sum
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+
+jobs:
+  case-insensitive-mirror-clone:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Named cases on a disposable case-insensitive volume
+        env:
+          PROOF_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PROOF_SHA"
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          log="$RUNNER_TEMP/workspace-clone.log"
+          go test -v -count=1 -timeout 5m ./internal/workspace -run '^TestCaseInsensitiveMirrorClone$' 2>&1 | tee "$log"
+          if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+            echo 'A required collision case skipped' >&2
+            exit 1
+          fi
+          for name in MirrorCase MirrorUnicode CloneCaseExisting CloneCasePublication CloneCaseRecovery CloneUnicode NumericPath; do
+            grep -q -- "--- PASS: TestCaseInsensitiveMirrorClone/OnVolume/$name " "$log"
+          done
+          test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
+          cat "$log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Identity and refusal guard negative controls
+        run: |
+          set -euo pipefail
+          # Each overlay changes one guard only; the checked-out tree is intact.
+          python3 - <<'PY'
+          import json, os, pathlib
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          mutations = {
+              'mirror-case': ('mirror.go', 'sha256.Sum256([]byte(normalized))', 'sha256.Sum256([]byte(strings.ToLower(normalized)))'),
+              'mirror-unicode': ('mirror.go', 'sha256.Sum256([]byte(normalized))', 'sha256.Sum256([]byte(strings.ReplaceAll(normalized, "e\\u0301", "\\u00e9")))'),
+              'clone-unicode': ('registered.go', '!opaqueName(handle) || staged == nil', 'staged == nil'),
+              'clone-exclusive': ('rename_darwin.go', 'unix.RENAME_EXCL', '0'),
+          }
+          for name, (file, guard, replacement) in mutations.items():
+              source = pathlib.Path('internal/workspace', file).resolve()
+              original = source.read_text()
+              assert original.count(guard) == 1, (name, 'guard changed')
+              mutant = temp / (name + '.go')
+              mutant.write_text(original.replace(guard, replacement))
+              (temp / (name + '.json')).write_text(json.dumps({'Replace': {str(source): str(mutant)}}))
+          PY
+          check_mutant() {
+            local name="$1" case_name="$2" diagnostic="$3"
+            local log="$RUNNER_TEMP/$name-$case_name.log"
+            if go test -overlay "$RUNNER_TEMP/$name.json" -v -count=1 -timeout 5m ./internal/workspace \
+              -run "^TestCaseInsensitiveMirrorClone$/^OnVolume$/^$case_name$" >"$log" 2>&1; then
+              cat "$log"
+              echo "Guard mutant survived: $name / $case_name" >&2
+              exit 1
+            fi
+            cat "$log"
+            if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+              echo 'A required negative control skipped' >&2
+              exit 1
+            fi
+            test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
+            grep -q -- "--- FAIL: TestCaseInsensitiveMirrorClone/OnVolume/$case_name " "$log"
+            grep -q -- "$diagnostic" "$log"
+            echo "PASS: $name removal fails $case_name with its expected assertion" >> "$GITHUB_STEP_SUMMARY"
+          }
+          check_mutant mirror-case MirrorCase 'distinct mirror identities collapsed'
+          check_mutant mirror-unicode MirrorUnicode 'distinct mirror identities collapsed'
+          check_mutant clone-unicode CloneUnicode 'noncanonical Unicode handle reached journal'
+          check_mutant clone-exclusive CloneCasePublication 'clone replaced colliding destination'
+          check_mutant clone-exclusive CloneCaseRecovery 'recovery replaced colliding destination'

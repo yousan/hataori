@@ -4,8 +4,10 @@ This records the original Luna proof. The focused [Astra follow-up
 (#1198)](../codex-supervisor-1198/README.md) adds a separately captured model
 catalog, effort validation and an explicit V2 native-tool restriction.
 
-Current proof: Linux, codex-cli 0.163.0, model `gpt-6-luna`, effort `low`.
-Other CLI versions, models and operating systems are refused. This is explicit
+Original proof: Linux, codex-cli 0.163.0, model `gpt-6-luna`, effort `low`.
+The current verified release is documented in the [0.173.0 follow-up
+(#1444)](../codex-supervisor-1444/README.md), including its additional native-patch
+restriction. Unverified CLI versions, models and operating systems are refused. This is explicit
 selection, not provider failover. Ordinary workers keep their own adapter,
 model and settings.
 
@@ -22,7 +24,8 @@ of the failed thread, and pending notices survive a daemon restart.
 A version notice follows a successful `--version` probe reporting a mismatch;
 a missing executable or failed probe still uses ordinary launch failure reporting.
 
-The confined Linux launch was checked against **codex-cli 0.163.0**. A
+The current confined Linux launch is verified against **codex-cli 0.173.0**
+with the additional restriction recorded in [#1444](../codex-supervisor-1444/README.md). A
 standalone installation's updater can move its `current` link to another
 version even while ordinary workers continue to run. Keep a separate,
 version-specific executable outside the updater-managed installation and set
@@ -30,11 +33,11 @@ version-specific executable outside the updater-managed installation and set
 installed copy under a directory you control:
 
 ```json
-{"adapters":{"codex":{"command":"/opt/codex-pinned/0.163.0/codex"}}}
+{"adapters":{"codex":{"command":"/opt/codex-pinned/0.173.0/bin/codex"}}}
 ```
 
 Run that exact executable with `--version` and check that it prints
-`codex-cli 0.163.0`. Point at the executable itself, rather than a `current`
+`codex-cli 0.173.0`. Point at the executable itself, rather than a `current`
 link or wrapper that resolves the updater-managed command. Keep this copy
 outside automatic replacement by the vendor updater or a package manager;
 an absolute path alone does not prevent its target from being overwritten.

@@ -1,0 +1,24 @@
+{
+  "sequence": 4,
+  "elapsed_seconds": 1.343022,
+  "source": "socket-receive",
+  "body": {
+    "type": "hello",
+    "num_connections": 1,
+    "debug_info": {
+      "host": "opaque-3",
+      "build_number": 33,
+      "approximate_connection_time": 18060
+    },
+    "connection_info": {
+      "app_id": "A0000000001"
+    }
+  },
+  "clock": {
+    "monotonic_ns": 511406328829521,
+    "unix_ns": 1000000001467185649,
+    "read_span_ns": 3937,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  }
+}

@@ -54,6 +54,7 @@ func (r *attachmentRecoveryLaunch) Start(_ context.Context, l core.Launch) error
 // Recovery uses the real daemon initialization and attachment resolver, with
 // a recorded accepted input and a recording runner that starts no process.
 func TestDaemonAttachmentRecoveryWaitsForDrivers(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	d := &recoveryAttachmentDriver{Driver: r.driver}
 	drivers.Store(r.root, d)
@@ -61,7 +62,7 @@ func TestDaemonAttachmentRecoveryWaitsForDrivers(t *testing.T) {
 	capture := &attachmentRecoveryLaunch{ready: &ready, started: make(chan struct{})}
 	seeded := make(chan error, 1)
 	dir := t.TempDir()
-	coreHook = func(c *core.Core) {
+	hooksAt(t, r.root).core = func(c *core.Core) {
 		capture.Runner, c.Runner = c.Runner, capture
 		principal := c.People.Owner()
 		first, _ := json.Marshal(core.FirstInput{AcceptedOperation: control.OpStart,
@@ -76,7 +77,7 @@ func TestDaemonAttachmentRecoveryWaitsForDrivers(t *testing.T) {
 			return err
 		})
 	}
-	frontEndHook = func(*chat.FrontEnd) {
+	hooksAt(t, r.root).frontEnd = func(*chat.FrontEnd) {
 		// Give an incorrectly early recovery a bounded chance to reach its
 		// recording runner while driver initialization is deliberately held.
 		select {
@@ -85,7 +86,6 @@ func TestDaemonAttachmentRecoveryWaitsForDrivers(t *testing.T) {
 		}
 		ready.Store(true)
 	}
-	t.Cleanup(func() { coreHook, frontEndHook = nil, nil })
 	startDaemon(t, r.root)
 	if err := <-seeded; err != nil {
 		t.Fatal(err)

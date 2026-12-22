@@ -1,0 +1,170 @@
+[
+  {
+    "id": "actionreason.proposal.plugin_stopped",
+    "en": "the plugin {{.plugin}} stopped it at {{.point}}",
+    "ja": "プラグイン {{.plugin}} が {{.point}} で操作を停止しました",
+    "params": ["plugin", "point"],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.not_allowed",
+    "en": "not allowed",
+    "ja": "許可されていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.channel_disabled",
+    "en": "the channel is not enabled",
+    "ja": "チャンネルが有効になっていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.no_thread",
+    "en": "no such thread",
+    "ja": "該当するスレッドがありません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.unknown_agent",
+    "en": "unknown agent",
+    "ja": "不明なエージェントです",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.unknown_effort",
+    "en": "unknown effort",
+    "ja": "不明な推論の強度です",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.input_copies",
+    "en": "the required file copies could not be verified or stored",
+    "ja": "必要なファイルのコピーを検証または保存できませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.scope_machine_forbidden",
+    "en": "the scope does not permit the local machine",
+    "ja": "スコープはローカルマシンを許可していません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.machine_not_configured",
+    "en": "the requested machine is not configured",
+    "ja": "指定されたマシンは設定されていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.machine_refused",
+    "en": "the requested machine refused the start",
+    "ja": "指定されたマシンでの起動が拒否されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.supervisor_thread_open",
+    "en": "another supervisor's own thread of the scope is open",
+    "ja": "同じスコープで別の監督者専用スレッドが開いています",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.no_input",
+    "en": "the thread takes no input in its state",
+    "ja": "スレッドは現在の状態では入力を受け付けません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.unknown",
+    "en": "the call was refused",
+    "ja": "呼び出しは拒否されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.deferred_changed",
+    "en": "deferred authorization or target changed",
+    "ja": "遅延指示の権限または宛先が変更されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.unauthorized",
+    "en": "current person, scope or operation no longer authorizes this action",
+    "ja": "現在の人物・スコープ・操作では、この操作はもう許可されていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.not_open",
+    "en": "the original request is no longer open",
+    "ja": "元のリクエストはすでに終了しています",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.changed",
+    "en": "the original session, run, turn or request changed",
+    "ja": "元のセッション、実行、ターン、またはリクエストが変更されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.unsafe",
+    "en": "the queued action could not safely target its original operation; it was not retried",
+    "ja": "キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.answer_not_accepted",
+    "en": "the original request no longer accepts this answer; no replacement request was answered",
+    "ja": "元のリクエストはこの回答をもう受け付けません。代わりのリクエストにも回答していません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.answer_withdrawn",
+    "en": "authorization or scope changed; queued answer was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた回答を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.pending_withdrawn",
+    "en": "authorization or scope changed; queued delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた入力の配信を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.initial_withdrawn",
+    "en": "authorization or scope changed; initial delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、最初の入力の配信を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.unknown",
+    "en": "the queued action was refused",
+    "ja": "キューに入っていた操作は拒否されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.refused_notice",
+    "en": "Queued machine action refused: {{.reason}}",
+    "ja": "キューに入っていたマシン操作は拒否されました: {{.reason}}",
+    "params": ["reason"],
+    "kind": "text"
+  }
+]

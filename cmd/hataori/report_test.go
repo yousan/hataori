@@ -12,6 +12,7 @@ import (
 )
 
 func TestReportCommandOfflineReadOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "state"), 0700); err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func TestReportCommandOfflineReadOnly(t *testing.T) {
 }
 
 func TestReportCommandMissingRootCreatesNothing(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "missing")
 	var out, stderr bytes.Buffer
 	if run([]string{"report", "1", "--root", root}, &out, &stderr) == 0 {

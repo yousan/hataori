@@ -18,6 +18,7 @@ import (
 // fake model's assessment is scripted; this proves mechanics, not judgement.
 // No real CLI/provider/terminal is involved.
 func TestSupervisorWorkRecordLoop(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, condition string
 		restart         bool

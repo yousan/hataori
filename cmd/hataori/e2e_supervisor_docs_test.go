@@ -27,6 +27,7 @@ func lastText(t *testing.T, owner *wire.Client, id control.ThreadID) string {
 // content in docs/, and so does each wake: a file changed between two
 // wakes is new at the second.
 func TestSupervisorDocsAtEachLaunchAndWake(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	design := filepath.Join(host, "design.md")
 	os.WriteFile(design, []byte("v1\n"), 0o644)
@@ -61,6 +62,7 @@ func TestSupervisorDocsAtEachLaunchAndWake(t *testing.T) {
 // skipped with one log line each, and the supervisor's launch goes on.
 // Without files, its directory gets no docs/.
 func TestSupervisorDocsSkipWhatIsNoFile(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	missing, dir, big := filepath.Join(host, "missing.md"), filepath.Join(host, "adir"), filepath.Join(host, "big.md")
 	os.Mkdir(dir, 0o700)

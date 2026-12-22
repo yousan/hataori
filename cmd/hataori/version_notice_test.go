@@ -47,13 +47,13 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	version, err := os.ReadFile("../../internal/agent/codex/testdata/0.163.0/VERSION")
+	version, err := os.ReadFile("../../internal/agent/codex/testdata/0.173.0/VERSION")
 	if err != nil {
 		t.Fatal(err)
 	}
 	verified, _, _ := strings.Cut(string(version), "\n")
 	// Explicit fault injection into the real captured --version line.
-	installed := strings.Replace(verified, "0.163.0", "0.172.0", 1)
+	installed := strings.Replace(verified, "0.173.0", "0.163.0", 1)
 	cli := filepath.Join(root, "codex")
 	writeVersion := func(output string) {
 		t.Helper()

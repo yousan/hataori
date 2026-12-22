@@ -1,0 +1,38 @@
+[
+  {
+    "id": "pluginstop.unknown",
+    "en": "a plugin stopped it.",
+    "ja": "プラグインが処理を停止しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "pluginstop.failed",
+    "en": "the plugin {{.plugin}} failed ({{.reason}}), and its policy blocks the input.",
+    "ja": "プラグイン {{.plugin}} が失敗し（{{.reason}}）、そのポリシーにより入力がブロックされました。",
+    "params": [
+      "plugin",
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "pluginstop.stopped",
+    "en": "the plugin {{.plugin}} stopped it: {{.reason}}",
+    "ja": "プラグイン {{.plugin}} が処理を停止しました: {{.reason}}",
+    "params": [
+      "plugin",
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "pluginstop.not_sent",
+    "en": "Not sent to the agent: {{.reason}}",
+    "ja": "エージェントに送信していません: {{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  }
+]

@@ -8,19 +8,23 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/wire/golden"
 )
 
 var update = flag.Bool("update", false, "write the golden files of a new protocol version")
 
-// GoldenDir is where the golden files of the current version are.
-var GoldenDir = filepath.Join("testdata", "protocol", Version)
+// goldenFile holds all golden messages of the current version.
+var goldenFile = filepath.Join("testdata", "protocol", Version+".jsonl")
 
 const sumsFile = "testdata/protocol/SUMS"
 
@@ -35,17 +39,17 @@ var (
 	exampleInfo     = control.ThreadInfo{Machine: "build", PlacementPending: true, PlacementReason: "waiting for room", Availability: &control.MachineAvailability{State: "ready", At: exampleTime}, ID: exampleID, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: exampleLink, Opened: true}, {LinkRef: exampleAttached}}, Title: "Fix the build", Name: "Build fix, take two", Repo: "https://example.com/repo.git",
 		State: control.Running, StartedBy: "webhook:W1", Created: exampleTime, Updated: exampleTime,
 		Agent: "claude-code", Model: "opus", Effort: "high", Turns: 12, Last: "Running the tests...", Background: 1,
-		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
+		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, LastTurn: &control.TurnCost{Tools: 7, Input: 150, CacheRead: 2000, CacheWrite: 200, Output: 100}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
 	exampleConfined = control.ThreadInfo{ID: 2, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: control.LinkRef{Client: "discord", Channel: "C0123", Thread: "T0455"}, Opened: true}}, Title: "Supervisor of this channel",
-		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor}
+		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}, TitleOutside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastTextOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
 )
 
 // eventData is an example of every event kind's data.
 var eventData = map[control.EventKind]string{
-	"approval_asked":       `{"request":"approval-1","action":"interrupt","target":8,"turn":12,"reason":"urgent","principal":"sv1","from":"supervisor:C0123"}`,
+	"approval_asked":       `{"request":"approval-1","action":"interrupt","target":8,"turn":12,"reason":"urgent","principal":"sv1","from":"supervisor:C0123","outside":[{"kind":"message","id":"message-outside"}]}`,
 	"approval_answered":    `{"request":"approval-1","allow":true,"outcome":"not_interrupted","target":8,"principal":"alice","from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"via":"dashboard"}`,
-	"proposal_made":        `{"deferred":9,"action":"send","machine":"build","agent":"claude-code","effort":"high","from":"supervisor:C0123","model":"opus","number":3,"principal":"sv1","question":"request-1","repo":"https://example.com/repo.git","research":true,"request":"proposal-1","target":8,"text":"Run the tests."}`,
-	"proposal_answered":    `{"deferred":9,"action":"send","allow":true,"from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"number":3,"outcome":"failed","principal":"alice","reason":"not allowed","request":"proposal-1","target":8,"via":"dashboard"}`,
+	"proposal_made":        `{"deferred":9,"action":"send","machine":"build","agent":"claude-code","effort":"high","from":"supervisor:C0123","model":"opus","number":3,"principal":"sv1","question":"request-1","repo":"https://example.com/repo.git","research":true,"request":"proposal-1","target":8,"text":"Run the tests.","outside":[{"kind":"file","id":"file-outside"}]}`,
+	"proposal_answered":    `{"deferred":9,"action":"send","allow":true,"from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"number":3,"outcome":"failed","principal":"alice","reason":"the plugin guard stopped it at before_agent_run","reason_code":"plugin_stopped","reason_params":{"plugin":"guard","point":"before_agent_run"},"request":"proposal-1","target":8,"via":"dashboard"}`,
 	"thread_created":       `{"effort":"high","from":"discord:W1","kind":"ordinary","model":"opus","principal":"dispatch","repo":"https://example.com/repo.git","research":true,"session":3,"thread":7,"via":"proposal"}`,
 	"state":                `{"detail":"the folder-trust dialog names .mcp.json","from":"creating","reason":"blocked at start","session":3,"to":"failed","trust":[".mcp.json"]}`,
 	"turn_started":         `{"by":"caller","from":"discord:W1","key":"M0789","principal":"dispatch","session":3,"turn":12}`,
@@ -53,14 +57,15 @@ var eventData = map[control.EventKind]string{
 	"post_sent":            `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"text":"All tests pass."}`,
 	"post_cancelled":       `{"edit":true,"event":41,"failed":true,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"part":0,"plugin":"secret-scan","reason":"it did not answer within 5s"}`,
 	"post_refused":         `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"reason":"discord: post: 403 Missing Access (code 50001)"}`,
-	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
+	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
 	"input_waiting":        `{"session":3,"input":"42","reason":"Enter could not be handed to the agent's window"}`,
 	"input_waits":          `{"running":[12,15],"session":3}`,
 	"input_failed":         `{"from":"discord:W1","input":"42","key":"M0789","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","reason":"not delivered","session":3,"text":"Run the tests.","via":"dashboard"}`,
-	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
+	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
-	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
+	"plan_updated":         `{"session":3,"text":"- [x] Inspect\n- [~] Implement\n- [ ] Verify"}`,
+	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"summary":"Bash: echo hello","tool":"Bash"}`,
 	"tool_ended":           `{"activity":"result: hello; exit 0","id":"toolu_1","session":3,"tool":"Bash"}`,
 	"subagent_started":     `{"id":"agent_1","name":"general-purpose","session":3}`,
 	"subagent_ended":       `{"id":"agent_1","session":3}`,
@@ -70,10 +75,11 @@ var eventData = map[control.EventKind]string{
 	"usage":                `{"cache_read":1200,"cache_write":300,"context_size":200000,"context_used":45000,"input":800,"model":"opus","output":150,"session":3,"turn":12}`,
 	"login_lost":           `{"agent":"claude-code","outage":1,"thread":7}`,
 	"machine_availability": `{"machine":"build","state":"away","since":1700000000000,"reason":"transport"}`,
-	"machine_action":       `{"action":"stop","state":"pending","reason":"No stop has been performed; waiting for reconciliation."}`,
+	"machine_action":       `{"action":"stop","state":"refused","reason":"the original request is no longer open","reason_code":"not_open"}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
-	"session_replaced":     `{"new_session":4,"reason":"cannot resume","session":3}`,
+	"agent_switch":         `{"agent":"codex","state":"not_applied","reason":"agent_not_configured"}`,
+	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
 	"start_chosen":         `{"choice":"trusted","event":41,"from":"discord:U0123","new_session":4,"principal":"alice","session":3,"via":"dashboard"}`,
 	"reopened":             `{"conversation":"resume","principal":"alice","session":3,"workspace":"restored"}`,
 	"named":                `{"channel":"C0123","client":"discord","name":"Fix the build","thread":"T0456"}`,
@@ -104,10 +110,13 @@ func examples(t *testing.T) map[string]any {
 			Message: `wire: operation "Unheard": not supported`}},
 	}
 	args := map[string]any{
+		"PluginViews":  struct{}{},
+		"PluginView":   control.PluginViewRequest{Plugin: "metrics", View: "status", Query: exampleViewQuery},
 		"DeferredSend": control.DeferredSendRequest{Action: "queue", Number: 9, Target: exampleID, Key: "stable-instruction", Text: "Run focused checks after the turn."},
 		"Threads":      threadsArgs{Filter: control.Filter{Scope: "C0123", Link: &exampleLink}},
 		"Thread":       threadArgs{ID: exampleID, Recent: 2000, Events: 5},
 		"ThreadEvents": threadEventsArgs{ID: exampleID, Before: 42, Limit: 100},
+		"HostStatus":   struct{}{},
 		"Scopes":       scopesArgs{},
 		"SetName":      setNameArgs{Link: control.LinkRef{Client: "discord", Channel: "C0123"}, Name: "#builds"},
 		"Layout":       layoutArgs{},
@@ -117,8 +126,8 @@ func examples(t *testing.T) map[string]any {
 				Threads: []control.LayoutThread{{ID: "T0456", Name: "Fix the build", URL: "https://chat.example.com/T0456"}}}}},
 		}},
 		"Start": control.StartRequest{Machine: "build", Agent: "codex", Key: "M0789", Scope: "C0123", Repo: "https://example.com/repo.git",
-			Input: control.Input{Text: "Fix the build."}, Model: "opus", Effort: "high", Research: true},
-		"Send":                 sendArgs{ID: exampleID, Key: "M0790", Input: control.Input{Text: "And the docs.", Link: &exampleLink}, Busy: control.Deliver},
+			Input: control.Input{Text: "Fix the build.", ScopeFiles: []string{"notes/brief.md"}}, Model: "opus", Effort: "high", Research: true},
+		"Send":                 sendArgs{ID: exampleID, Key: "M0790", Input: control.Input{Text: "And the docs.", ScopeFiles: []string{"notes/brief.md"}, Link: &exampleLink}, Busy: control.Deliver},
 		"AskInterrupt":         askInterruptArgs{ID: exampleID, Key: "ask-1", Reason: "urgent"},
 		"Answer":               answerArgs{Request: "3:toolu_2", Answer: control.Answer{Text: "blue", Choices: []string{"blue"}, Link: &exampleLink}},
 		"Stop":                 stopArgs{ID: exampleID, Turn: 12},
@@ -126,6 +135,7 @@ func examples(t *testing.T) map[string]any {
 		"Link":                 linkArgs{ID: exampleID, Link: control.LinkRef{Client: "discord", Channel: "C0999", Thread: ""}},
 		"Remove":               removeArgs{ID: exampleID},
 		"Reopen":               reopenArgs{ID: exampleID},
+		"SwitchAgent":          control.SwitchAgentRequest{ID: exampleID, Key: "M0791", Agent: "codex", Model: "gpt-5.5", Effort: "medium"},
 		"TakeIn":               control.TakeInRequest{Window: "tmux:/tmp/tmux-1000/default,4242,%4", Scope: "C0123", Key: "take-1"},
 		"Release":              releaseArgs{ID: exampleID},
 		"Trust":                trustArgs{ID: exampleID, Session: 3, Files: []string{".mcp.json"}},
@@ -154,7 +164,7 @@ func examples(t *testing.T) map[string]any {
 	}
 	results := map[string]any{
 		"DeferredSend": control.DeferredSend{Number: 9, State: "proposed", Target: exampleID, Session: 3, Text: "Run focused checks after the turn.", Reason: "awaiting a person", Proposal: 3, Created: exampleTime, Updated: exampleTime},
-		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined},
+		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined, {ID: 9, Kind: control.KindConversation, State: control.Waiting, Restricted: true, Links: []control.ThreadLink{}}},
 		"Thread": control.ThreadDetail{ThreadInfo: exampleInfo, Recent: "Reading the code.\n\nRunning the tests...",
 			Cancelled: []control.CancelledPost{{Time: exampleTime, Link: exampleLink, Event: 41, Part: 0, Plugin: "secret-scan",
 				Failed: true, Edit: true, Reason: "The post holds a secret."}},
@@ -168,7 +178,8 @@ func examples(t *testing.T) map[string]any {
 				Data: raw(`{"final":false,"session":3,"text":"Running the tests..."}`)}}},
 		"ThreadEvents": []control.Event{{Pos: 41, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "input",
 			Data: raw(`{"from":"discord:U0456","principal":"alice","session":3,"text":"Fix the build.","turn":1}`)}},
-		"Scopes": []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
+		"HostStatus": control.HostStatus{ObservedAt: exampleTime, Load1: new(1.25), Load5: new(2.5), Load15: new(3.75), CPUs: new(8), MemoryAvailableBytes: new(uint64(4096)), MemoryTotalBytes: new(uint64(8192)), DiskAvailableBytes: new(uint64(16384))},
+		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456", Unlisted: true}},
 		"Layout": []control.ChatLayout{{Client: "discord", Groups: []control.LayoutGroup{
 			{Channels: []control.LayoutChannel{{ID: "C0100", Name: "#welcome", URL: "https://chat.example.com/C0100", Threads: []control.LayoutThread{}}}},
 			{ID: "G0200", Name: "Work", Channels: []control.LayoutChannel{{ID: "C0123", Name: "#builds", URL: "https://chat.example.com/C0123", Scope: "C0123",
@@ -183,7 +194,7 @@ func examples(t *testing.T) map[string]any {
 		"AskInterrupt": control.RequestID("approval-1"),
 		"Link":         control.LinkRef{Client: "discord", Channel: "C0999", Thread: "T0999"},
 		"Workspace": control.WorkspaceState{Branch: "fix-build", Base: "9fceb02d0ae598e95dc970b74767f19372d61af8",
-			Added: 12, Removed: 3, Uncommitted: 2, Unpushed: 1, Fetched: &exampleTime},
+			Added: 12, Removed: 3, Uncommitted: 2, Unpushed: 1, Fetched: &exampleTime, FiltersDisabled: true},
 		"SignInLink":     "https://dashboard.example.com/signin#t=Q2hhbmdlIG1lIGV2ZXJ5IHRpbWU",
 		"DashboardSetup": control.DashboardSetupStatus{Reference: "intent-fixture", Version: exampleVersion, State: "requested", Listen: "127.0.0.1:7466", Change: true, Message: "Inspect the exact plan before applying."},
 		"HostTerminals": []control.HostTerminal{
@@ -218,12 +229,15 @@ func examples(t *testing.T) map[string]any {
 			Checks: control.ForgeChecks{Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", State: "pending", Items: []control.ForgeCheck{
 				{Kind: "check_run", Name: "test", State: "completed", Conclusion: "success", URL: "https://forge.example.com/acme/widgets/runs/5"},
 				{Kind: "status", Name: "deploy/preview", State: "pending"}}}}},
-		"Remind": control.RemindAnswer{Number: 3, At: exampleTime},
-		"Files":  control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
+		"Remind":      control.RemindAnswer{Number: 3, At: exampleTime},
+		"SwitchAgent": int64(8),
+		"Files":       control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
 		"Limits": []control.AgentLimits{{Agent: "claude-code", At: exampleTime, Every: 300, Windows: []control.LimitWindow{
 			{Name: "five_hour", Minutes: 300, Used: 4, Resets: &exampleTime},
 			{Name: "seven_day", Minutes: 10080, Used: 21, Resets: &exampleTime}}}},
 	}
+	results["PluginViews"] = []control.PluginView{exampleView}
+	results["PluginView"] = exampleViewData
 	ex["terminal.json"] = response{ID: 1, Terminal: &control.TerminalChunk{Run: "5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f",
 		Pos: 1046, Reset: false, Cols: 120, Rows: 40, Data: []byte("\x1b[32mok\x1b[0m tests pass\r\n")}}
 	ex["operate-ended.json"] = response{ID: 1, Ended: control.HostIdle}
@@ -233,6 +247,8 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Forge-deployed.json"] = request{ID: 1, Op: "Forge", Args: mustJSON(control.ForgeRequest{Repo: "acme/widgets", Read: control.ForgeReadDeployed, Number: 42})}
 	ex["response-Forge-deployed.json"] = response{ID: 1, Result: mustJSON(control.ForgeAnswer{Repo: "acme/widgets", Deployed: &control.ForgeDeployed{
 		Build: "1f2e3d4c5b6a79880706f5e4d3c2b1a098765432", Pull: 42, Merged: &merged, Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", In: &in}})}
+	ex["response-HostStatus-unknown.json"] = response{ID: 1, Result: mustJSON(control.HostStatus{ObservedAt: exampleTime})}
+
 	// Files listed, one read, a passage replaced, and a write that did not
 	// fit. Since 3.41.
 	ex["request-Files-list.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesList})}
@@ -334,14 +350,16 @@ func examples(t *testing.T) map[string]any {
 	// The requests the daemon sends a client, and their answers. Since 3.16.
 	changed := "Run the tests, then fix the build."
 	daemonArgs := map[string]any{
-		control.OpHook: control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
+		control.OpPluginView: control.PluginViewCall{View: "status", Query: exampleViewQuery, Left: 15000},
+		control.OpHook:       control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
 		control.OpPluginStarted: control.PluginStarted{Plugin: "secret-scan", Scopes: []string{"C0123"}, Operations: []string{"Threads"},
 			Events: []string{"turn_ended"}, Hooks: []control.GrantedHook{{Point: "message_sending", Priority: 100, Timeout: 5000, OnFailure: "block"}},
 			Conversation: true},
 		control.OpPluginStopping: control.PluginStopping{Plugin: "secret-scan", Left: 10000},
 	}
 	daemonResults := map[string]any{
-		control.OpHook: control.HookAnswer{Action: control.HookContinue, Text: &changed},
+		control.OpPluginView: exampleViewData,
+		control.OpHook:       control.HookAnswer{Action: control.HookContinue, Text: &changed},
 	}
 	for op := range requests {
 		a, ok := daemonArgs[op]
@@ -389,6 +407,16 @@ func examples(t *testing.T) map[string]any {
 		}
 		ex["event-"+string(kind)+".json"] = response{ID: 1, Event: &e}
 	}
+	// Preserve the refused-action example and cover the pending extension.
+	ex["event-machine_action-pending.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":"machine_unavailable"}`),
+	}}
+	// A withdrawn queued input carries its code since 4.23.
+	ex["event-machine_action-withdrawn.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"pending input","reason":"authorization or scope changed; queued delivery was withdrawn","reason_code":"pending_withdrawn","state":"refused"}`),
+	}}
 	return ex
 }
 
@@ -399,24 +427,66 @@ func encode(v any) []byte {
 	return b.Bytes()
 }
 
-// dirSum is the checksum of a version's golden files.
-func dirSum(t *testing.T, dir string) string {
-	t.Helper()
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	sort.Strings(files)
+// messageSum preserves the original directory checksum: sorted names, lengths
+// and exact message bytes, independent of their archive representation.
+func messageSum(messages map[string][]byte) string {
+	names := make([]string, 0, len(messages))
+	for name := range messages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	h := sha256.New()
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(h, "%s\n%d\n", filepath.Base(f), len(b))
+	for _, name := range names {
+		b := messages[name]
+		fmt.Fprintf(h, "%s\n%d\n", name, len(b))
 		h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func readSums(t *testing.T) map[string]string {
+func readGolden(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	messages, err := golden.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return messages
+}
+
+// writeGolden creates a new archive in name order. Only this call's newly
+// created, incomplete file is removed on failure; existing files stay untouched.
+func writeGolden(path string, messages map[string][]byte) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		f.Close()
+		if err != nil {
+			if removeErr := os.Remove(path); removeErr != nil {
+				err = fmt.Errorf("%w; remove incomplete archive: %v", err, removeErr)
+			}
+		}
+	}()
+	names := make([]string, 0, len(messages))
+	for name := range messages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	e := json.NewEncoder(f)
+	e.SetEscapeHTML(false)
+	for _, name := range names {
+		if err := e.Encode(struct {
+			Name string `json:"name"`
+			Data string `json:"data"`
+		}{Name: name, Data: string(messages[name])}); err != nil {
+			return err
+		}
+	}
+	return f.Close()
+}
+
+func readSums(t *testing.T) (map[string]string, []byte) {
 	t.Helper()
 	sums := map[string]string{}
 	b, err := os.ReadFile(sumsFile)
@@ -428,77 +498,310 @@ func readSums(t *testing.T) map[string]string {
 			sums[v] = s
 		}
 	}
-	return sums
+	return sums, b
 }
 
 // The encodings are those of the golden files of this version, and no
 // version's golden files changed since its checksum was recorded.
 func TestGolden(t *testing.T) {
+	checkGolden(t, Version)
+}
+
+// version is explicit so the growth regression can freeze today's messages
+// under future versions using the same updater and checksum verification.
+func checkGolden(t *testing.T, version string) {
+	t.Helper()
+	goldenFile := filepath.Join("testdata", "protocol", version+".jsonl")
 	ex := examples(t)
-	sums := readSums(t)
+	sums, manifest := readSums(t)
 	if *update {
-		if _, recorded := sums[Version]; recorded {
-			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", Version, sumsFile)
+		if _, recorded := sums[version]; recorded {
+			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", version, sumsFile)
 		}
-		os.MkdirAll(GoldenDir, 0o755)
+		messages := make(map[string][]byte, len(ex))
 		for name, v := range ex {
-			if err := os.WriteFile(filepath.Join(GoldenDir, name), encode(v), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			messages[name] = encode(v)
 		}
-		f, err := os.OpenFile(sumsFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+		f, err := os.CreateTemp(filepath.Dir(sumsFile), ".SUMS-*")
 		if err != nil {
 			t.Fatal(err)
 		}
-		sums[Version] = dirSum(t, GoldenDir)
-		fmt.Fprintf(f, "%s %s\n", Version, sums[Version])
-		f.Close()
+		defer os.Remove(f.Name())
+		defer f.Close()
+		sum := messageSum(messages)
+		if err := writeGolden(goldenFile, messages); os.IsExist(err) {
+			// A previous attempt may have written the archive but failed to
+			// append SUMS. Register it only if every name and byte matches.
+			if messageSum(readGolden(t, goldenFile)) != sum {
+				t.Fatalf("unrecorded archive %s differs from the new examples", goldenFile)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		manifest = append(manifest, []byte(fmt.Sprintf("%s %s\n", version, sum))...)
+		if _, err := f.Write(manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Chmod(0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Publish only the complete manifest. A failed write must leave all
+		// frozen checksums intact and the new version safe to retry.
+		if err := os.Rename(f.Name(), sumsFile); err != nil {
+			t.Fatal(err)
+		}
+		sums[version] = sum
 	}
-	files, _ := filepath.Glob(filepath.Join(GoldenDir, "*.json"))
-	if len(files) != len(ex) {
-		t.Errorf("%d golden files in %s, %d examples", len(files), GoldenDir, len(ex))
+	messages := readGolden(t, goldenFile)
+	if len(messages) != len(ex) {
+		t.Errorf("%d golden messages in %s, %d examples", len(messages), goldenFile, len(ex))
 	}
 	for name, v := range ex {
-		want, err := os.ReadFile(filepath.Join(GoldenDir, name))
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
+		want, ok := messages[name]
+		if !ok {
+			t.Errorf("%s: missing from %s", name, goldenFile)
 			continue
 		}
 		if got := encode(v); !bytes.Equal(got, want) {
-			t.Errorf("%s: the encoding changed in version %s:\n got %s\nwant %s", name, Version, got, want)
+			t.Errorf("%s: the encoding changed in version %s:\n got %s\nwant %s", name, version, got, want)
 		}
 	}
-	dirs, _ := filepath.Glob(filepath.Join("testdata", "protocol", "*.*"))
-	for _, d := range dirs {
-		v := filepath.Base(d)
-		if got := dirSum(t, d); sums[v] != got {
-			t.Errorf("the golden files of version %s differ from their checksum in %s: a version's encodings never change; change the version", v, sumsFile)
+	// Check both directions: no recorded version may disappear, and no
+	// archive may bypass SUMS. The unchanged digests prove that every old
+	// message name and byte is still present, with no extra messages.
+	files, err := filepath.Glob(filepath.Join("testdata", "protocol", "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(sums) {
+		t.Errorf("%d archives, %d recorded versions", len(files), len(sums))
+	}
+	for version, want := range sums {
+		t.Run(version, func(t *testing.T) {
+			path := filepath.Join("testdata", "protocol", version+".jsonl")
+			if got := messageSum(readGolden(t, path)); got != want {
+				t.Errorf("the golden messages of version %s differ from their checksum in %s: a version's encodings never change; change the version", version, sumsFile)
+			}
+		})
+	}
+	for _, path := range files {
+		version := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		if _, ok := sums[version]; !ok {
+			t.Errorf("version %s has no checksum in %s", version, sumsFile)
 		}
 	}
-	if _, ok := sums[Version]; !ok {
-		t.Errorf("version %s has no checksum in %s", Version, sumsFile)
+	if _, ok := sums[version]; !ok {
+		t.Errorf("version %s has no checksum in %s", version, sumsFile)
 	}
 }
 
 // Every golden message decodes and encodes again to the same bytes: the
 // file is what the code reads as well as what it writes.
 func TestGoldenRoundTrip(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join(GoldenDir, "*.json"))
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
+	for name, b := range readGolden(t, goldenFile) {
 		var v any = &response{}
-		switch name := filepath.Base(f); {
+		switch {
 		case strings.HasPrefix(name, "hello"):
 			v = &hello{}
 		case strings.HasPrefix(name, "request-"):
 			v = &request{}
 		}
 		if err := json.Unmarshal(b, v); err != nil {
-			t.Errorf("%s: %v", f, err)
+			t.Errorf("%s: %v", name, err)
 			continue
 		}
 		if got := encode(v); !bytes.Equal(got, b) {
-			t.Errorf("%s: decoded and encoded again:\n got %s\nwant %s", f, got, b)
+			t.Errorf("%s: decoded and encoded again:\n got %s\nwant %s", name, got, b)
 		}
+	}
+}
+
+// Small messages must not each occupy a filesystem block in every checkout.
+// Scale the budget with recorded versions, rather than cap protocol history.
+func TestGoldenStorageBudget(t *testing.T) {
+	entries, err := os.ReadDir("testdata/protocol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums, manifest := readSums(t)
+	if limit := len(sums) + 1; len(entries) > limit {
+		t.Errorf("%d protocol fixture files, want at most %d (one per version plus SUMS)", len(entries), limit)
+	}
+	const blockSize = 4096
+	allocated := int64(blockSize) // Include the directory itself.
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Errorf("%s: want archives and SUMS to be regular files", entry.Name())
+			continue
+		}
+		allocated += (info.Size() + blockSize - 1) / blockSize * blockSize
+	}
+	// Allow 64 KiB per recorded version, plus SUMS and the directory. The
+	// original 100-file/3-MiB goal measured the one-time compaction; a fixed
+	// global limit would prevent following the documented version procedure.
+	budget := int64(len(sums))*64*1024 + int64((len(manifest)+blockSize-1)/blockSize+1)*blockSize
+	if allocated > budget {
+		t.Errorf("protocol fixtures occupy %d bytes in 4 KiB blocks, want at most %d for %d versions", allocated, budget, len(sums))
+	}
+}
+
+// Exercise 50 successive freezes of today's messages, including the actual
+// -update path, all frozen SUMS checks, round trips and the storage budget.
+func TestGoldenVersionGrowth(t *testing.T) {
+	const versionEnv = "HATAORI_TEST_GOLDEN_VERSION"
+	if version := os.Getenv(versionEnv); version != "" {
+		checkGolden(t, version)
+		TestGoldenRoundTrip(t)
+		TestGoldenStorageBudget(t)
+		return
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, "testdata", "protocol"), os.DirFS("testdata/protocol")); err != nil {
+		t.Fatal(err)
+	}
+	_, originalManifest := readSums(t)
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, minorText, ok := strings.Cut(Version, ".")
+	minor, err := strconv.Atoi(minorText)
+	if !ok || err != nil {
+		t.Fatalf("invalid protocol version %q", Version)
+	}
+	for i := 1; i <= 50; i++ {
+		version := fmt.Sprintf("%s.%d", major, minor+i)
+		cmd := exec.Command(binary, "-test.run=^TestGoldenVersionGrowth$", "-update")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), versionEnv+"="+version)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("freeze future version %s: %v\n%s", version, err, out)
+		}
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(manifest, originalManifest) || bytes.Count(manifest, []byte("\n")) != bytes.Count(originalManifest, []byte("\n"))+50 {
+		t.Fatal("growth did not preserve the original SUMS and append 50 versions")
+	}
+}
+
+// Exercise the actual -update command in an isolated fixture directory where
+// the current version has not yet been frozen.
+func TestGoldenUpdate(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "testdata", "protocol")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sums, _ := readSums(t)
+	var manifest bytes.Buffer
+	for version, sum := range sums {
+		if version == Version {
+			continue
+		}
+		name := version + ".jsonl"
+		b, err := os.ReadFile(filepath.Join("testdata", "protocol", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&manifest, "%s %s\n", version, sum)
+	}
+	if err := os.WriteFile(filepath.Join(root, sumsFile), manifest.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() ([]byte, error) {
+		cmd := exec.Command(binary, "-test.run=^TestGolden$", "-update")
+		cmd.Dir = root
+		return cmd.CombinedOutput()
+	}
+	path := filepath.Join(dir, Version+".jsonl")
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(); err == nil {
+			t.Fatalf("update in a read-only fixture directory succeeded:\n%s", out)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("failed update left an archive: %v", err)
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := run(); err != nil {
+		t.Fatalf("freeze new version: %v\n%s", err, out)
+	}
+	if got := messageSum(readGolden(t, path)); got != sums[Version] {
+		t.Fatal("new archive does not contain the original messages")
+	}
+	// Simulate an interrupted attempt after the archive was written but
+	// before SUMS was updated. An identical archive must permit a retry.
+	if err := os.WriteFile(filepath.Join(root, sumsFile), manifest.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil {
+		t.Fatalf("retry with a complete unrecorded archive: %v\n%s", err, out)
+	}
+	before, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err == nil || !bytes.Contains(out, []byte("change the version")) {
+		t.Fatalf("rewriting a recorded version was not refused: %v\n%s", err, out)
+	}
+	after, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("refused update changed SUMS: %v", err)
+	}
+}
+
+func TestGoldenArchiveWritePreservesMessages(t *testing.T) {
+	messages, err := golden.Read(goldenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "new.jsonl")
+	if err := writeGolden(path, messages); err != nil {
+		t.Fatal(err)
+	}
+	got, err := golden.Read(path)
+	if err != nil || !reflect.DeepEqual(got, messages) {
+		t.Fatalf("message names or bytes changed: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGolden(path, nil); !os.IsExist(err) {
+		t.Fatalf("overwriting a frozen archive: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("frozen archive was changed: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "same.jsonl")
+	if err := writeGolden(other, messages); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := os.ReadFile(other)
+	if err != nil || !bytes.Equal(before, repeated) {
+		t.Fatalf("archive writing is not deterministic: %v", err)
 	}
 }

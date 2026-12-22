@@ -114,7 +114,11 @@ func (a *api) StartWithoutSettings(ctx context.Context, id control.ThreadID, blo
 	if err := a.left(name, scope); err != nil {
 		return err
 	}
-	if a.caller.Propose {
+	propose, err := a.outsideProposal(ctx)
+	if err != nil {
+		return err
+	}
+	if propose {
 		// A caller whose starts are proposals starts nothing itself, and
 		// this choice is not one a proposal carries: a person makes it.
 		return a.refused(name, scope, "the caller's starts are proposals")
@@ -123,6 +127,9 @@ func (a *api) StartWithoutSettings(ctx context.Context, id control.ThreadID, blo
 	var l Launch
 	var waits bool
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		if err := a.outsideCheck(ctx, tx); err != nil {
+			return err
+		}
 		sid, state, err := a.c.current(ctx, tx, id)
 		if err != nil {
 			return err
@@ -143,6 +150,9 @@ func (a *api) StartWithoutSettings(ctx context.Context, id control.ThreadID, blo
 		}
 		return a.startChosen(ctx, tx, id, scope, sid, pos, control.StartWithoutSettings, l.Session, now)
 	})
+	if errors.Is(err, errOutsideChanged) {
+		return a.refused(name, scope, "the caller's starts are proposals")
+	}
 	if err != nil {
 		return err
 	}
@@ -325,9 +335,9 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 	if dir == "" {
 		dir = workspace.String
 	}
-	first := FirstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
-		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: old.Context, Dir: dir, NoInput: old.NoInput}
-	if old.Wake {
+	first := FirstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
+		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: old.Context, Dir: dir, NoInput: old.NoInput, ConversationKey: old.ConversationKey}
+	if old.Wake && old.ConversationKey == "" {
 		// A woken session's agent would have resumed the conversation; the
 		// new one gets it before the input, as a session that replaces one
 		// that cannot resume does.
@@ -354,12 +364,17 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 	}
 	fb, _ := json.Marshal(first)
 	now := at.UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, int64(id), l.Agent, string(state), l.Model, l.Effort, string(fb), launch, now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
+		int64(id), l.Agent, string(state), l.Model, l.Effort, string(fb), launch, now, now, first.ConversationKey, first.ConversationKey, sid)
 	if err != nil {
 		return l, false, err
 	}
 	if l.Session, err = res.LastInsertId(); err != nil {
+		return l, false, err
+	}
+	l.Session, err = c.newAttachmentSession(ctx, tx, l.Session)
+	if err != nil {
 		return l, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
@@ -376,6 +391,7 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 		}
 	}
 	l.AcceptedOperation = first.AcceptedOperation
+	l.Webhook = first.Webhook
 	l.Dir, l.Principal, l.From, l.Key, l.Context, l.NoInput = first.Dir, first.Principal, first.From, first.Key, first.Context, first.NoInput
 	l.Input = first.Input()
 	return l, waits, nil

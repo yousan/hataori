@@ -24,6 +24,7 @@ import (
 //
 //	HATAORI_CAPTURE_WAKE=$PWD/internal/supervisor/testdata/wake go test -run TestCaptureWakeEvents ./cmd/hataori
 func TestCaptureWakeEvents(t *testing.T) {
+	t.Parallel()
 	out := os.Getenv("HATAORI_CAPTURE_WAKE")
 	if out == "" {
 		t.Skip("set HATAORI_CAPTURE_WAKE to the directory to write")

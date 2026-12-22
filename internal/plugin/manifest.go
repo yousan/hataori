@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/registry"
 )
 
@@ -25,12 +26,13 @@ const MaxManifest = 1 << 20
 
 // Manifest is what a plugin says it is and asks for (design, section 7.3).
 type Manifest struct {
-	ID         string   // the plugin's name
-	Version    string   // the plugin's version, as its author writes it
-	Protocol   Protocol // the control protocol it speaks
-	Operations []string // the control operations it calls
-	Events     []string // the event kinds it reads
-	Hooks      []ManifestHook
+	ID             string   // the plugin's name
+	Version        string   // the plugin's version, as its author writes it
+	Protocol       Protocol // the control protocol it speaks
+	Operations     []string // the control operations it calls
+	Events         []string // the event kinds it reads
+	Hooks          []ManifestHook
+	DashboardViews []control.PluginView
 	// Conversation is whether it asks to read message text.
 	Conversation bool
 	// Config is a JSON Schema for the plugin's settings, an object or true
@@ -53,7 +55,7 @@ type Protocol struct{ Major, Minor int }
 func (p Protocol) String() string { return fmt.Sprintf("%d.%d", p.Major, p.Minor) }
 
 var (
-	manifestKeys     = []string{"id", "version", "protocol", "operations", "events", "hooks", "conversation", "config"}
+	manifestKeys     = []string{"id", "version", "protocol", "operations", "events", "hooks", "conversation", "config", "dashboard_views"}
 	manifestHookKeys = []string{"point", "priority", "timeout"}
 )
 
@@ -144,6 +146,9 @@ func ReadManifest(path string) (*Manifest, error) {
 		m.Hooks = append(m.Hooks, h)
 	}
 	if m.Conversation, err = o.boolean("conversation"); err != nil {
+		return nil, err
+	}
+	if m.DashboardViews, err = manifestViews(o, m.ID); err != nil {
 		return nil, err
 	}
 	schema, ok, err := o.value("config")

@@ -43,6 +43,16 @@ const (
 func threadLock(id control.ThreadID) string { return fmt.Sprintf("thread:%d", id) }
 
 func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
+	return a.closeThread(ctx, id, nil)
+}
+
+// CloseBlockedStart closes only the failed start named by the choice. The
+// ordinary thread-wide CloseThread remains available to explicit close commands.
+func (a *api) CloseBlockedStart(ctx context.Context, id control.ThreadID, expected int64) error {
+	return a.closeThread(ctx, id, &expected)
+}
+
+func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *int64) error {
 	scope, err := a.actThread(ctx, control.OpClose, "CloseThread", id)
 	if err != nil {
 		return err
@@ -55,8 +65,23 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	if err != nil {
 		return err
 	}
-	if canceled, err := a.c.cancelUnplaced(ctx, id, sid, a.caller.Principal, "waiting start canceled"); err != nil || canceled {
-		return err
+	// Refuse before cancellation or runner I/O. Retries take this same lock;
+	// the transaction callback below also checks changes made by the machine.
+	if expected != nil {
+		if _, err := a.blockedClose(ctx, a.c.Store.DB, id, *expected); err != nil {
+			return err
+		}
+	}
+	if state == control.Closed {
+		// An explicit close takes ownership even of an earlier automatic close.
+		if _, err := a.c.Store.DB.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
+	}
+	if expected == nil {
+		if canceled, err := a.c.cancelUnplaced(ctx, id, sid, a.caller.Principal, "waiting start canceled"); err != nil || canceled {
+			return err
+		}
 	}
 	// The runner applies the Close, so that nothing the agent reports after
 	// it is read. Which states may be closed is the machine's to decide, in
@@ -69,7 +94,15 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	// had, and is recorded as one. Read under the thread's lock, which every
 	// choice takes.
 	var also []func(*store.Tx) error
-	if state == control.Failed {
+	if expected != nil {
+		also = append(also, func(tx *store.Tx) error {
+			pos, err := a.blockedClose(ctx, tx, id, *expected)
+			if err != nil {
+				return err
+			}
+			return a.startChosen(ctx, tx, id, scope, sid, pos, control.StartClosed, 0, a.c.now())
+		})
+	} else if state == control.Failed {
 		files, pos, err := blockedFiles(ctx, a.c.Store.DB, id, sid)
 		if err != nil {
 			return fmt.Errorf("core: close %v: %w", id, err)
@@ -83,6 +116,9 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	// What waits for a place is not given to a closed thread.
 	var dropped int64
 	also = append(also, func(tx *store.Tx) (err error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
 		dropped, err = dropWaiting(ctx, tx, id)
 		return err
 	})
@@ -99,6 +135,26 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	return nil
 }
 
+// blockedClose checks both the session identity and the last state event:
+// a failed session that was not blocked by trust files offers no close choice.
+func (a *api) blockedClose(ctx context.Context, q interface {
+	querier
+	rowsQuerier
+}, id control.ThreadID, expected int64) (uint64, error) {
+	sid, state, err := a.c.current(ctx, q, id)
+	if err != nil {
+		return 0, err
+	}
+	files, pos, err := blockedFiles(ctx, q, id, sid)
+	if err != nil {
+		return 0, err
+	}
+	if expected <= 0 || sid != expected || state != control.Failed || len(files) == 0 {
+		return 0, fmt.Errorf("core: close blocked start of thread %d: its session is no longer blocked by files: %w", id, session.ErrRefused)
+	}
+	return pos, nil
+}
+
 func (a *api) RemoveThread(ctx context.Context, id control.ThreadID) error {
 	if _, err := a.actThread(ctx, control.OpRemove, "RemoveThread", id); err != nil {
 		return err
@@ -110,7 +166,26 @@ func (a *api) RemoveThread(ctx context.Context, id control.ThreadID) error {
 // Remover, and marks the thread removed. Every outcome writes one event:
 // the state change to removed, or removal_refused with the reason.
 func (c *Core) remove(ctx context.Context, id control.ThreadID, principal control.Principal, trigger string) error {
+	return c.removeAt(ctx, id, principal, trigger, nil)
+}
+
+type closedCandidate struct {
+	id           control.ThreadID
+	sid, updated int64
+}
+
+func (c *Core) removeAt(ctx context.Context, id control.ThreadID, principal control.Principal, trigger string, expected *closedCandidate) error {
 	defer c.locks.lock(threadLock(id))()
+	if expected != nil {
+		var sid, updated int64
+		if err := c.Store.DB.QueryRowContext(ctx, `SELECT s.id,t.updated_at FROM threads t
+			JOIN sessions s ON s.id=(SELECT max(id) FROM sessions WHERE thread_id=t.id) WHERE t.id=?`, int64(id)).Scan(&sid, &updated); err != nil {
+			return err
+		}
+		if sid != expected.sid || updated != expected.updated {
+			return session.ErrRefused
+		}
+	}
 	if err := c.requireCheckedMachine(ctx, id); err != nil {
 		return err
 	}
@@ -208,6 +283,10 @@ func (c *Core) remove(ctx context.Context, id control.ThreadID, principal contro
 	}
 	c.Log.Info("workspace removed", "thread", int64(id), "trigger", trigger,
 		"principal", string(principal), "trash", trash)
+	// Nothing appends to a removed thread's records: they are compressed.
+	// A failure is logged and leaves the removal as it is; the next
+	// CompressRemoved finishes it.
+	c.compressRecords(done, id)
 	return nil
 }
 
@@ -276,7 +355,7 @@ func (c *Core) RemoveClosed(ctx context.Context, age time.Duration) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	var ids []control.ThreadID
+	var ids []closedCandidate
 	for _, v := range candidates {
 		elapsed, err := store.ActiveAge(ctx, c.Store.DB, v.sid, time.UnixMilli(v.updated), now)
 		if err != nil {
@@ -294,14 +373,14 @@ func (c *Core) RemoveClosed(ctx context.Context, age time.Duration) (int, error)
 				continue
 			}
 		}
-		ids = append(ids, v.id)
+		ids = append(ids, closedCandidate{id: v.id, sid: v.sid, updated: v.updated})
 	}
 	n := 0
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
-		if err := c.remove(ctx, id, "", ByClosedAge); err == nil {
+		if err := c.removeAt(ctx, id.id, "", ByClosedAge, &id); err == nil {
 			n++
 		}
 	}

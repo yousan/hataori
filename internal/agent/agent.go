@@ -15,7 +15,9 @@ import (
 
 // Adapter is one coding agent.
 type Adapter interface {
-	// Probe reports whether the agent is installed and logged in.
+	// Probe reports whether the agent is installed and logged in. It reads
+	// no settings of the directory it runs in: files there do not choose
+	// the login it reports.
 	Probe(ctx context.Context, spec Spec) (Health, error)
 
 	// Launch returns how to start the agent for spec: a new session,
@@ -95,8 +97,11 @@ type FollowSources interface {
 
 // Health is the result of Probe.
 type Health struct {
-	Installed bool
-	LoggedIn  bool
+	// SharedLogin is positive evidence of API-key or third-party billing.
+	// False, including an unknown status, requires owner-only admission.
+	SharedLogin bool
+	Installed   bool
+	LoggedIn    bool
 	// Unknown means the probe could not establish installation/login state.
 	// Installed may still be true when only the login check was inconclusive.
 	// It never means logged out, and cannot authorize new work.
@@ -150,9 +155,11 @@ const (
 	File
 	// Screen is the agent's terminal output, the bytes as the terminal got
 	// them and not cut into lines, each call carrying what came after the
-	// last. It is given only to a codec whose Open asked for it
+	// last. It is given only to a codec that asked for it
 	// (Actions.WatchScreen), and only until the codec ends the watch
-	// (Actions.StopScreen); after that the terminal is never read again.
+	// (Actions.StopScreen); after that the terminal is not read until the
+	// codec asks again. A watch asked for after Open starts where the
+	// terminal stands then, mid-stream.
 	Screen
 )
 
@@ -176,12 +183,40 @@ type Codec interface {
 	Tick(now time.Time) Actions
 }
 
+// TurnAttributor correlates native lifecycle segments with durable machine
+// turns. Restoration changes metadata only: it must not produce actions,
+// acknowledge input, or restore terminal editor state. This is internal to
+// the runner and codec, not part of the control protocol.
+type TurnAttributor interface {
+	TurnAttribution() TurnAttribution
+	RestoreTurnAttribution(TurnAttribution)
+}
+
+type TurnAttribution struct {
+	Current int64            `json:"current"`
+	Waiting bool             `json:"waiting,omitempty"`
+	Native  string           `json:"native,omitempty"`
+	Turns   map[string]int64 `json:"turns,omitempty"`
+}
+
 // InputRefuser releases a codec's attempted inputs when the machine proves
 // that their encoded actions cannot be sent. Remote codecs implement it so a
 // transport limit fails those inputs visibly without waiting for a response
 // that can never arrive, or ending an unrelated running turn.
 type InputRefuser interface {
 	RefuseInput(ids []string, reason Reason) Actions
+}
+
+// LineTooLong is implemented by a codec that can tell what the agent's next
+// line means when it is too long for the runner to read, so it is never
+// decoded. The runner asks once, before it ends the session as it does for
+// any such line, and applies the events returned as decoded ones. A codec
+// returns events only while the line can only be its agent's answer to
+// resuming the conversation: SessionEnded with CannotResume, so that the
+// session is replaced as for an answer that it has no conversation. It
+// returns none at any other point; the session then just ends.
+type LineTooLong interface {
+	LineTooLong() Actions
 }
 
 // ClockedTicker separates paused main delivery deadlines from a worker hook's
@@ -245,11 +280,16 @@ type Actions struct {
 	NotInterrupted bool
 	// InterruptReason explains NotInterrupted to the person who asked.
 	InterruptReason string
-	// WatchScreen, from Open only, asks for the terminal's output (Source
-	// Screen) until the codec says StopScreen: for what no hook reports,
-	// such as a start-up dialog, or whether the agent reads keys yet.
-	// Elsewhere it is ignored. A codec rebuilt after a restart is not
-	// opened, so it never watches.
+	// WatchScreen asks for the terminal's output (Source Screen) until the
+	// codec says StopScreen: for what no hook reports, such as a start-up
+	// dialog, or whether the agent reads keys yet. From Open, the output
+	// comes from the agent's start. From a later call, only a codec that
+	// Open let watch may ask again, after its watch ended: the output comes
+	// from where the terminal stands then, and only for a session whose
+	// own host holds its terminal; for a session on another machine or one
+	// taken in, the runner ignores it and the codec gets no output. A codec
+	// rebuilt after a restart is not opened, so it never watches. When one
+	// Actions asks for the screen and ends the watch, the watch ends first.
 	WatchScreen bool
 	// StopScreen ends the watch, from any call: the codec needs the screen
 	// no more. A codec that watches must end the watch itself; the session
@@ -432,6 +472,8 @@ const (
 	InputTaken
 	// InputWaiting reports a delayed terminal handoff without ending a turn.
 	InputWaiting
+	// PlanUpdated replaces the current turn's visible checklist (Text).
+	PlanUpdated
 )
 
 // Starter says who started a turn.
@@ -477,6 +519,12 @@ type Event struct {
 	Seq  uint64
 	Kind Kind
 
+	// NativeTurn and Turn are internal lifecycle correlation, never wire
+	// fields. Turn is the expected machine turn of a completion; zero is
+	// unbound (a native start in the same uncommitted batch).
+	NativeTurn string `json:"-"`
+	Turn       int64  `json:"-"`
+
 	SessionID string // SessionReady, SessionEnded: the agent's own session id
 	Model     string // SessionReady: the model the agent reports
 	Effort    string // SessionReady: the effort the agent reports
@@ -500,6 +548,11 @@ type Event struct {
 	// Activity is bounded, scrubbed user-visible tool arguments/results.
 	// It never contains provider envelopes or hidden model messages.
 	Activity string `json:",omitempty"`
+	// Summary is the adapter's bounded, scrubbed display for a tool step.
+	// File-step paths are relative to Spec.Dir; command previews retain the
+	// selected command words. Consumers never need to interpret native tool
+	// arguments to display it.
+	Summary string `json:",omitempty"` // ToolStarted
 
 	Request *RequestInfo // Request; RequestWithdrawn uses only its ID
 
@@ -572,9 +625,12 @@ type UsageCount struct {
 type RequestInfo struct {
 	ID       string
 	Approval bool // an approval rather than a question
-	Text     string
-	Choices  []string
-	Multi    bool // several of Choices may be chosen at once
+	// NonBlocking marks an asynchronous question that leaves the agent's
+	// turn running. Approvals always block; false preserves older adapters.
+	NonBlocking bool `json:",omitempty"`
+	Text        string
+	Choices     []string
+	Multi       bool // several of Choices may be chosen at once
 }
 
 // Factory makes an Adapter from its section of the instance's config,

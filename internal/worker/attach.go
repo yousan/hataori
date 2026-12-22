@@ -24,7 +24,7 @@ func (r *Resident) openAttachment(ctx context.Context, p *workerproto.Connection
 		reply.Body, _ = json.Marshal(failure(code, message))
 		return reply, nil
 	}
-	if r.closed || !r.ready || r.visibleRoot() != nil {
+	if !r.usable() || r.visibleRoot() != nil {
 		return deny("unavailable", "resident is not ready")
 	}
 	if route.Target == nil {

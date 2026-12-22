@@ -22,6 +22,14 @@ type observeHandoff struct {
 	writes int
 }
 
+func (c *observeHandoff) TurnAttribution() agent.TurnAttribution {
+	return c.Codec.(agent.TurnAttributor).TurnAttribution()
+}
+
+func (c *observeHandoff) RestoreTurnAttribution(a agent.TurnAttribution) {
+	c.Codec.(agent.TurnAttributor).RestoreTurnAttribution(a)
+}
+
 func (c *observeHandoff) Input(in agent.Input) (agent.Actions, error) {
 	a, err := c.Codec.Input(in)
 	c.writes += len(a.Keys) + len(a.Write)

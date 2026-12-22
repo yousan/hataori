@@ -194,6 +194,10 @@ func (a *api) TakeIn(ctx context.Context, req control.TakeInRequest) (control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
+		sessionID, err = a.c.newAttachmentSession(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
 		data, _ := json.Marshal(map[string]any{"thread": thread, "session": sessionID, "repo": "",
 			"principal": string(a.caller.Principal), "model": rep.Model, "effort": "", "kind": string(control.KindOrdinary)})
 		_, err = tx.Append(ctx, control.Event{Thread: id, Scope: req.Scope, Time: a.c.now(), Kind: "thread_created", Data: data})

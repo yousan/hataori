@@ -100,7 +100,7 @@ func TestFirstWorkerProcessOwnershipAndExitBarrier(t *testing.T) {
 }
 
 func TestFirstWorkerSSHCleanupAcrossMainRestart(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	c := f.client()
 	defer c.Close()
 	id, conv := f.start(c, "cleanup", "reply before cleanup restart", "build")
@@ -172,7 +172,7 @@ func TestFirstWorkerFixtureFailureCleanup(t *testing.T) {
 			}
 			t.Log("FAILED_FIXTURE_CHILDREN_CONFIRMED_EXITED")
 		})
-		f = newFirstWorker(t)
+		f = newFirstWorkerHere(t)
 		records = f.ssh.processes.snapshot()
 		var err error
 		children, err = firstWorkerDescendants(records)
@@ -196,7 +196,7 @@ func TestFirstWorkerFixtureFailureCleanup(t *testing.T) {
 }
 
 func TestFirstWorkerSSHAuthorityRejectsForeignConnection(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	o := f.ssh
 	o.mu.Lock()
 	var control string
@@ -236,7 +236,7 @@ func TestFirstWorkerSSHAuthorityRejectsForeignConnection(t *testing.T) {
 }
 
 func TestFirstWorkerGenerationWaitsForAuthorizedHandler(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	o := f.ssh
 	arrived, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -362,7 +362,7 @@ func TestFirstWorkerDescendantExitEvidence(t *testing.T) {
 }
 
 func TestFirstWorkerLateSSHDescendantExitEvidence(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	o := f.ssh
 	before := map[*firstWorkerProcess]bool{}
 	for _, record := range o.processes.snapshot() {

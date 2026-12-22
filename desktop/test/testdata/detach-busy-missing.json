@@ -1,0 +1,8 @@
+{
+  "source": "https://github.com/yousan/hataori/actions/runs/47047541329/attempts/2",
+  "provenance": "Intel macOS Desktop log: busy detach followed by missing-mount diagnostics. Status 1 is recorded for the final forced detach with the same missing-mount diagnostic; the replay uses it for the second call.",
+  "failures": [
+    { "stderr": "hdiutil: couldn't eject \"disk2\" - Resource busy\n" },
+    { "status": 1, "stderr": "hdiutil: detach failed - No such file or directory\n" }
+  ]
+}

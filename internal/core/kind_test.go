@@ -117,7 +117,7 @@ func TestOneOwnThreadOpenBesideConversations(t *testing.T) {
 	}
 	k.close(t, look)
 	var refusal *control.ReopenRefused
-	if _, err := k.owner.ReopenThread(ctx, look); !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "look-up") {
+	if _, err := k.owner.ReopenThread(ctx, look); !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "look-up") || refusal.Code != "lookup" {
 		t.Fatalf("a look-up's reopen: %v", err)
 	}
 	if k.threadState(t, look) != control.Closed || len(k.eventsOf(t, look, KindReopened)) != 0 {

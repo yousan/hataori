@@ -1,0 +1,8 @@
+{
+  "sources": [
+    "https://github.com/yousan/hataori/actions/runs/47550257244/job/145768781326",
+    "https://github.com/yousan/hataori/actions/runs/47550535207/job/145769645964"
+  ],
+  "status": 1,
+  "stderr": "hdiutil: convert failed - Resource temporarily unavailable\n"
+}

@@ -209,7 +209,7 @@ func TestAttachmentReplacementKeepsCopyAndConfirmsOnlyDelivery(t *testing.T) {
 	}
 	var replacement int64
 	if err := f.st.Update(ctx, func(tx *store.Tx) error {
-		l, err := f.run.replaceTx(ctx, tx, &live{id: 1})
+		l, err := f.run.replaceTx(ctx, tx, &live{id: 1}, 0)
 		if err != nil {
 			return err
 		}

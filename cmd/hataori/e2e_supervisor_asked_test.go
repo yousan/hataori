@@ -84,6 +84,7 @@ func names(digest string, id control.ThreadID) bool {
 // second is held as any other. The held ones come in one wake at the next
 // hour, across restarts, without the first again.
 func TestAskedThreadWakesPastTheTurnLimit(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(1, 0, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t) // its first turn is the hour's
 	x, pos := wt.worker(t, owner, "c1", "x", "reply held")
@@ -120,6 +121,7 @@ func TestAskedThreadWakesPastTheTurnLimit(t *testing.T) {
 
 // A thread started in a wake's turn, which no person started, is held.
 func TestThreadStartedInAWakeIsHeld(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(2, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
 	})
@@ -140,6 +142,7 @@ func TestThreadStartedInAWakeIsHeld(t *testing.T) {
 
 // The day's tokens hold a marked thread too, also with the turns used up.
 func TestAskedThreadIsHeldByTheTokens(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(1, 0, 1000), autonomy("act"))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -161,6 +164,7 @@ func TestAskedThreadIsHeldByTheTokens(t *testing.T) {
 
 // The hour's sends do not hold it either.
 func TestAskedThreadWakesPastTheSendLimit(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 1, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -176,6 +180,7 @@ func TestAskedThreadWakesPastTheSendLimit(t *testing.T) {
 // person's turn: its thread is marked all the same. The decision waits for
 // the next hour.
 func TestAskedThreadOfAnApprovedProposal(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(1, 0, 0), autonomy("propose"))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -201,6 +206,7 @@ func TestAskedThreadOfAnApprovedProposal(t *testing.T) {
 // A daemon that died after the wake past the limit was accepted, or before
 // it was sent, gives it once, and keeps what is held.
 func TestAskedThreadWakesOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"stored", "sent"} {
 		t.Run(step, func(t *testing.T) {
 			wt := newWakeTest(t, budget(1, 0, 0), autonomy("act"))
@@ -244,6 +250,7 @@ func TestAskedThreadWakesOnceAcrossARestart(t *testing.T) {
 // A wake past the limit tells no other thread's turn end: the loop guard
 // counts no cycle for one that is held.
 func TestAskedWakeIsNoCycleOfAHeldThread(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(1, 0, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -272,6 +279,7 @@ func TestAskedWakeIsNoCycleOfAHeldThread(t *testing.T) {
 
 // More marked threads than a digest shows come in more wakes, each shown.
 func TestAskedThreadsOverThreadsMax(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(1, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["threads_max"] = 1
 	})
@@ -292,13 +300,13 @@ func TestAskedThreadsOverThreadsMax(t *testing.T) {
 // A mark left by a daemon that died before its start made anything does
 // not pass to a start under the same key in a wake's turn, or in none.
 func TestAskedMarkOfALostStartGoes(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, budget(1, 0, 0), autonomy("act"))
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	stop, _, sv := wt.start(t)
 	defer stop()
 	wt.mu.Lock()
@@ -324,6 +332,7 @@ func TestAskedMarkOfALostStartGoes(t *testing.T) {
 // A wake that is not held carries the mark of a thread it only counts too:
 // that was its first wake, and its next turn end is held as any.
 func TestAskedMarkOfAThreadOnlyCounted(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(3, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["threads_max"] = 1
 	})
@@ -346,6 +355,7 @@ func TestAskedMarkOfAThreadOnlyCounted(t *testing.T) {
 // whose message came while that turn ran, and waited for its end; the one
 // started in that person's own turn is.
 func TestAskedForByAMessageDuringAWake(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
 	})
