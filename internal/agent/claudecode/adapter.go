@@ -162,7 +162,9 @@ func (a *Adapter) Launch(spec agent.Spec) (agent.Launch, error) {
 		files[InstructionsFile] = []byte(instructions)
 		argv = append(argv, "--append-system-prompt-file", stateFile(spec, InstructionsFile))
 	}
-	l := agent.Launch{Argv: argv, Env: a.env(spec), Terminal: true, Files: files}
+	// Here, where the workspace is: its folder-trust dialog no longer says
+	// what trusting it loads (found.go).
+	l := agent.Launch{Argv: argv, Env: a.env(spec), Terminal: true, Files: files, Found: findLoads(spec.Dir)}
 	if spec.NoProjectSettings && spec.Confine == nil {
 		// The project's and the local settings stay out, with their hooks:
 		// every launch of the spec, a --resume too (#590).

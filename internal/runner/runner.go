@@ -561,8 +561,9 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 		}
 	}
 	// The scope's config as it is at this launch, not as it was at the
-	// session's first.
-	spec.TrustFiles = nil
+	// session's first; and what this launch finds in the workspace, not
+	// what an earlier one found.
+	spec.TrustFiles, spec.Found = nil, nil
 	var repo string
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT repo, no_project_settings FROM threads WHERE id = ?`, int64(thread)).
 		Scan(&repo, &spec.NoProjectSettings); err != nil {
@@ -616,6 +617,9 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	if err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
 	}
+	// The launch looked at the workspace here, where the session runs: its
+	// codec answers a start-up dialog by it (agent.Spec.Found).
+	spec.Found = launch.Found
 	if repo != "" && !confined {
 		launch.Env = repositoryEnv(launch.Env, r.RepositoryEnv[repo])
 	}

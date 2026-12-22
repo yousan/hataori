@@ -141,6 +141,9 @@ type Launch struct {
 	// as Spec.NoProjectSettings asks. Unless it is confined, such a spec is
 	// never started without it either.
 	NoProjectSettings bool
+	// Found is what the launch found in Spec.Dir that trusting the workspace
+	// would load (Spec.Found); nil when the adapter did not look.
+	Found *Found
 }
 
 // Source says where a line came from: Output (the agent's output on pipes),
@@ -350,6 +353,21 @@ type Spec struct {
 	// its original home, rather than an explicit configuration override.
 	// It survives resuming a session after its taken-in window has closed.
 	ConfigDirDefault bool `json:",omitempty"`
+	// Found is what the launch of this session found in Dir (Launch.Found):
+	// the runner sets it from the launch it starts on the machine that holds
+	// the workspace, and nil means nobody looked, as for a session started
+	// on another machine. A codec that needs it to answer a start-up dialog
+	// does not answer one without it.
+	Found *Found `json:",omitempty"`
+}
+
+// Found is what a launch found in the workspace for a start-up dialog that
+// asks to trust the folder without naming what trusting it loads: the paths,
+// relative to the workspace, of the files and directories that could run
+// code once it is trusted, as the adapter's package defines them. A path the
+// launch could not check is in Loads too.
+type Found struct {
+	Loads []string `json:",omitempty"`
 }
 
 // Confinement is what a confined session may use besides its file tools.
@@ -552,7 +570,8 @@ type Event struct {
 	// by the ids of their SubagentStarted.
 	Subagents []string
 	// Trust is, for SessionEnded with BlockedAtStart, every file a start-up
-	// dialog asked to trust, as it named them, when the start was blocked
+	// dialog asked to trust, as it named them (or, for a dialog that names
+	// none, as Spec.Found does), when the start was blocked
 	// because the session may not trust some of them. A person may let
 	// exactly these through (Spec.TrustFiles).
 	Trust []string

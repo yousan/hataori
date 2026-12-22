@@ -44,6 +44,9 @@ import (
 // including for confined sessions or launches omitting project settings.
 // The warning 2.1.347 adds of skills, agents, plugins, MCP servers and memory
 // (capabilities, #2535) is read but changes no answer.
+// Since 2.1.353 the dialog names nothing (#3037): the codec answers it by
+// what the launch found in the workspace (Spec.Found, found.go), by the same
+// rules, and not at all when the launch did not look.
 //
 // The first input (#178): SessionStart is reported before the CLI reads its
 // terminal as keys. Input written in between reaches the terminal's line
@@ -530,6 +533,40 @@ func homeDialogFiles(lines []screenLine, dir string) ([]string, bool) {
 		return files, true
 	}
 	return directoryHookDeclarations(passages)
+}
+
+// The folder-trust dialog as 2.1.353 draws it (#3023, #3037, testdata/
+// 2.1.354/trust_*): below its top rule, in bold, its header and the
+// workspace's path; then, not in bold, for the home folder a sentence on
+// that, and a sentence and a link the same for any folder; the choices and
+// the footer as before. It names no files: the codec answers it by what the
+// launch found in the workspace (found.go).
+const (
+	terseHeader = "Trust this folder?"
+	terseHome   = "This is your home folder, so Yes lasts for this session only."
+	terseText   = "Files here can run code without asking."
+	terseLink   = "Learn more: https://code.claude.com/docs/en/permissions"
+)
+
+// terseDialog reads the screen as that dialog for the workspace dir: the
+// line the cursor is on and the line that says yes, counted among the
+// choices, and whether it says the folder is the home folder. ok is false
+// when the screen is anything else.
+func terseDialog(screen []screenLine, dir string) (cursor, yes int, home, ok bool) {
+	cursor, yes, _, ok = readTrustDialog(screen, dir, func(lines []screenLine, dir string) ([]string, bool) {
+		passages, ok := passagesOf(lines)
+		if !ok || len(passages) != 2 || !passages[0].bold || passages[1].bold || dir == "" {
+			return nil, false
+		}
+		path, found := strings.CutPrefix(passages[0].text, terseHeader+" ")
+		if !found || withoutSpaces(path) != withoutSpaces(dir) {
+			return nil, false
+		}
+		text := passages[1].text
+		text, home = strings.CutPrefix(text, terseHome+" ")
+		return nil, text == terseText+" "+terseLink
+	})
+	return cursor, yes, home, ok
 }
 
 // headerMatches reports whether text is the dialog's header for the
@@ -1314,25 +1351,23 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	if s.done {
 		return Actions{}
 	}
+	if cursor, yes, home, terse := terseDialog(screen, c.spec.Dir); terse {
+		if e, refused := c.terseRefusal(home, lineTexts(screen)); refused {
+			s.done, s.over = true, true
+			return c.events(e)
+		}
+		return c.answerTrust(cursor, yes)
+	}
 	if _, _, declared, homeDialog := readTrustDialog(screen, c.spec.Dir, homeDialogFiles); homeDialog {
 		s.done, s.over = true, true
-		_, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true, HomeDialog: true}, c.spec.TrustFiles)
-		reason := "hataori did not answer Claude Code's home-folder trust dialog: the home folder is never trusted automatically."
-		if len(untrusted) > 0 {
-			reason += " Untrusted hooks or settings: " + strings.Join(untrusted, ", ") + "."
-		}
-		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
-			Text: blockedDialogText(reason, lineTexts(screen), c.cliVersion.Load())})
+		return c.events(homeRefusal(declared, c.spec.TrustFiles, lineTexts(screen), c.cliVersion.Load()))
 	}
 	cursor, yes, declared, directoryDialog := readTrustDialog(screen, c.spec.Dir, directoryHookFiles)
 	if directoryDialog {
 		eligible, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true}, c.spec.TrustFiles)
 		if !eligible {
 			s.done, s.over = true, true
-			return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
-				Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog because hooks declared in "+
-					strings.Join(untrusted, ", ")+" can run commands without asking. List each untrusted directory or settings file exactly in trust_files to allow it.",
-					lineTexts(screen), c.cliVersion.Load())})
+			return c.events(directoryRefusal(untrusted, lineTexts(screen), c.cliVersion.Load()))
 		}
 	} else {
 		var files []string
@@ -1347,6 +1382,13 @@ func (c *codec) tickScreen(now time.Time) Actions {
 				Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
 		}
 	}
+	return c.answerTrust(cursor, yes)
+}
+
+// answerTrust returns the key that takes the trust dialog's cursor toward
+// the line that says yes, or Enter once it is on it.
+func (c *codec) answerTrust(cursor, yes int) Actions {
+	s := &c.scr
 	if s.moved > 0 && cursor == s.from {
 		return Actions{}
 	}
@@ -1372,6 +1414,65 @@ func (c *codec) tickScreen(now time.Time) Actions {
 		s.moved, s.from = s.moved+1, cursor
 		return c.press(keyUp, failed)
 	}
+}
+
+// homeRefusal ends a start at the home folder's trust dialog: the home
+// folder is never trusted automatically. declared are the files and
+// directories the dialog, or the launch, found that trusting it loads.
+func homeRefusal(declared, trustFiles, screen []string, version string) agent.Event {
+	_, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true, HomeDialog: true}, trustFiles)
+	reason := "hataori did not answer Claude Code's home-folder trust dialog: the home folder is never trusted automatically."
+	if len(untrusted) > 0 {
+		reason += " Untrusted hooks or settings: " + strings.Join(untrusted, ", ") + "."
+	}
+	return agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Text: blockedDialogText(reason, screen, version)}
+}
+
+// directoryRefusal ends a start at a trust dialog for a folder whose
+// directories declare hooks, some of which, or of the settings files with
+// them, trust_files does not list exactly (#855).
+func directoryRefusal(untrusted, screen []string, version string) agent.Event {
+	return agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+		Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog because hooks declared in "+
+			strings.Join(untrusted, ", ")+" can run commands without asking. List each untrusted directory or settings file exactly in trust_files to allow it.",
+			screen, version)}
+}
+
+// terseRefusal returns the end of a start at the dialog of 2.1.353 (see
+// terseDialog), and true, when the codec may not answer it yes: the home
+// folder's; any, when the launch did not look at the workspace (a session on
+// another machine, Spec.Found); and else by what the launch found, as the
+// dialog would have named it before: directories that declare hooks need
+// exact trust entries, as their dialog did (#855), and files those of an
+// older dialog (untrusted).
+func (c *codec) terseRefusal(home bool, screen []string) (agent.Event, bool) {
+	version := c.cliVersion.Load()
+	var loads []string
+	if c.spec.Found != nil {
+		loads = c.spec.Found.Loads
+	}
+	if home {
+		return homeRefusal(loads, c.spec.TrustFiles, screen, version), true
+	}
+	if c.spec.Found == nil {
+		return agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+			Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog: this dialog no longer names the files "+
+				"that trusting the folder loads, and hataori could not look at the workspace for them where this session runs.", screen, version)}, true
+	}
+	if slices.ContainsFunc(loads, func(f string) bool { return slices.Contains(directoryHooks, f) }) {
+		eligible, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: loads, Complete: true}, c.spec.TrustFiles)
+		if !eligible {
+			return directoryRefusal(untrusted, screen, version), true
+		}
+		return agent.Event{}, false
+	}
+	if len(c.untrusted(loads)) > 0 {
+		return agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: loads,
+			Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog for you, because the workspace holds files "+
+				"that trusting the folder loads: "+strings.Join(loads, ", ")+". Trusting the folder lets the repository's own settings run commands without asking. "+
+				"hataori stops for any such file, whatever it holds; it has not judged this repository dangerous.", screen, version)}, true
+	}
+	return agent.Event{}, false
 }
 
 // blockedText is what a person reads of a start blocked at the trust
@@ -1407,7 +1508,9 @@ func blockedDialogText(reason string, screen []string, version string) string {
 // link and the choices, up to the footer: the workspace's path that 2.1.347
 // may draw below it is left out, as the header is. The warning is found by
 // the start of its first line, so a sentence the terminal wrapped is kept
-// whole; without it, the text from the line naming the files on.
+// whole; without it, the text from the line naming the files on; and of the
+// dialog of 2.1.353, which has neither, from its sentence on the home folder
+// or the one below it on.
 func dialogBody(screen []string) []string {
 	lines := trimLines(screen)
 	from := -1
@@ -1417,11 +1520,10 @@ func dialogBody(screen []string) []string {
 			break
 		}
 	}
-	if from < 0 {
+	for _, prefix := range []string{loadsPrefix, terseHome, terseText} {
 		for i, l := range lines {
-			if strings.HasPrefix(l, loadsPrefix) {
+			if from < 0 && strings.HasPrefix(l, prefix) {
 				from = i
-				break
 			}
 		}
 	}

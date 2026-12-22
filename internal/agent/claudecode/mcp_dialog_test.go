@@ -11,7 +11,8 @@ import (
 
 // The MCP server dialog (#2254): after the folder-trust dialog that names
 // .mcp.json is answered, Claude Code 2.1.341 (and 2.1.346, #2277, 2.1.347,
-// #2535, 2.1.348, #2597, 2.1.351, #2723, and 2.1.352, #2928) asks which of its servers to use. The codec answers the trust dialog as before, presses no key on the
+// #2535, 2.1.348, #2597, 2.1.351, #2723, 2.1.352, #2928, 2.1.353, #3023, and
+// 2.1.354, #3037) asks which of its servers to use. The codec answers the trust dialog as before, presses no key on the
 // MCP server dialog, and ends the start as soon as the dialog has settled,
 // naming it: not on the start timeout.
 func TestMCPServerDialogFailsTheStart(t *testing.T) {
@@ -32,9 +33,16 @@ func TestMCPServerDialogFailsTheStart(t *testing.T) {
 		{"2.1.351", "trust_mcp_three", "screen-13.raw"},
 		{"2.1.352", "trust_mcp_one", "screen-13.raw"},
 		{"2.1.352", "trust_mcp_three", "screen-11.raw"},
+		{"2.1.353", "trust_mcp_one", "screen-14.raw"},
+		{"2.1.353", "trust_mcp_three", "screen-14.raw"},
+		{"2.1.354", "trust_mcp_one", "screen-11.raw"},
+		{"2.1.354", "trust_mcp_three", "screen-11.raw"},
 	} {
 		t.Run(tc.version+"/"+tc.capture, func(t *testing.T) {
-			spec := agent.Spec{Dir: "/tmp/capture-work/sessions/" + tc.capture, TrustFiles: []string{".mcp.json"}}
+			// What the launch found, for the dialog of 2.1.353, which names
+			// nothing; the dialogs before it name the file themselves.
+			spec := agent.Spec{Dir: "/tmp/capture-work/sessions/" + tc.capture, TrustFiles: []string{".mcp.json"},
+				Found: &agent.Found{Loads: []string{".mcp.json"}}}
 			c := (&Adapter{}).NewCodec(spec).(*codec)
 			c.Open()
 			chunks, _ := filepath.Glob(filepath.Join("testdata", tc.version, tc.capture, "screen-*.raw"))
@@ -93,9 +101,9 @@ func TestMCPServerDialogFailsTheStart(t *testing.T) {
 // Without .mcp.json trusted, the start fails at the folder-trust dialog,
 // as before: no key, and the event names the file.
 func TestMCPServerDialogNotReachedWhenUntrusted(t *testing.T) {
-	for _, version := range []string{"2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352"} {
+	for _, version := range []string{"2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354"} {
 		for _, capture := range []string{"trust_mcp_one", "trust_mcp_three"} {
-			keys, events := replayTrustOf(t, version, capture, agent.Spec{})
+			keys, events := replayTrustOf(t, version, capture, agent.Spec{Found: &agent.Found{Loads: []string{".mcp.json"}}})
 			if keys != "" || len(events) != 1 || events[0].Reason != agent.BlockedAtStart ||
 				len(events[0].Trust) != 1 || events[0].Trust[0] != ".mcp.json" {
 				t.Fatalf("%s %s: keys %q events %+v, want no key and the trust dialog blocked on .mcp.json", version, capture, keys, events)
