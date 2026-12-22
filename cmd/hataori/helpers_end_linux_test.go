@@ -14,6 +14,7 @@ import (
 
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/proctest"
+	"golang.org/x/sys/unix"
 )
 
 // The session hosts and agents that tests start end with the test binary,
@@ -47,10 +48,18 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			waited := false
+			t.Cleanup(func() {
+				cmd.Process.Kill()
+				if !waited {
+					cmd.Wait()
+				}
+			})
 			if c.end != nil {
 				c.end(t, cmd, since)
 			}
 			err := cmd.Wait()
+			waited = true
 			timedOut := strings.Contains(out.String(), "panic: test timed out after "+c.timeout)
 			if (err != nil) != c.failed || timedOut != (c.timeout == "5s") {
 				t.Fatalf("the test binary: %v, timed out %v:\n%s", err, timedOut, out.String())
@@ -102,27 +111,33 @@ func killWithHost(t *testing.T, cmd *exec.Cmd, since time.Time) {
 	defer cmd.Process.Kill()
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if err := cmd.Process.Signal(syscall.SIGSTOP); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		// Wait for the group stop, not just delivery of SIGSTOP. No thread
 		// of the test binary can start another helper after this event.
 		for {
-			var status syscall.WaitStatus
-			pid, err := syscall.Wait4(cmd.Process.Pid, &status, syscall.WUNTRACED|syscall.WNOHANG, nil)
+			// Consume only a stop event: reaping an exit here would leave
+			// exec.Cmd unaware that its PID could already have been reused.
+			var info unix.Siginfo
+			err := unix.Waitid(unix.P_PID, cmd.Process.Pid, &info, unix.WSTOPPED|unix.WNOHANG, nil)
 			if err == syscall.EINTR {
 				continue
 			}
 			if err != nil {
-				t.Fatal(err)
+				t.Error(err)
+				return
 			}
-			if pid != 0 {
-				if !status.Stopped() {
-					t.Fatalf("the test binary ended before it stopped: %v", status)
-				}
+			if info.Signo != 0 {
 				break
 			}
+			if proctest.Ended(cmd.Process.Pid) {
+				t.Error("the test binary ended before it stopped")
+				return
+			}
 			if time.Now().After(deadline) {
-				t.Fatal("the test binary did not stop")
+				t.Error("the test binary did not stop")
+				return
 			}
 			time.Sleep(time.Millisecond)
 		}
@@ -149,7 +164,8 @@ func killWithHost(t *testing.T, cmd *exec.Cmd, since time.Time) {
 			return
 		}
 		if err := cmd.Process.Signal(syscall.SIGCONT); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 	}
 	t.Error("no session host ran alone")
