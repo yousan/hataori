@@ -11,29 +11,29 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/1440-light-en-list.png) | [After](after/1440-light-en-list.png) | [After](after/1440-dark-en-list.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/390-light-en-list.png) | [After](after/390-light-en-list.png) | [After](after/390-dark-en-list.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/1440-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/1440-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/1440-dark-en-list.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/390-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/390-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/390-dark-en-list.png) |
 
-![Constrained desktop before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/tablet/800-light-en-list.png)
-![Constrained desktop after](after/800-light-en-list.png)
+![Constrained desktop before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/tablet/800-light-en-list.png)
+![Constrained desktop after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/800-light-en-list.png)
 
 ### All after captures
 
-- [1440-dark-en-list](after/1440-dark-en-list.png)
-- [1440-light-en-list](after/1440-light-en-list.png)
-- [390-dark-en-list](after/390-dark-en-list.png)
-- [390-light-en-list](after/390-light-en-list.png)
-- [800-dark-en-list](after/800-dark-en-list.png)
-- [800-light-en-list](after/800-light-en-list.png)
+- [1440-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/1440-dark-en-list.png)
+- [1440-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/1440-light-en-list.png)
+- [390-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/390-dark-en-list.png)
+- [390-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/390-light-en-list.png)
+- [800-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/800-dark-en-list.png)
+- [800-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/after/800-light-en-list.png)
 
 ## Wireframes rendered before source changes
 
 Choose A: a 16ch minimum keeps a useful title while retaining more metadata in view at 800 px. B reserves 28ch and pushes the state/age column out of the viewport. Both keep every column available through pane scrolling.
 
-- [A, 800-dark-en-list](wireframe-A/800-dark-en-list.png)
-- [A, 800-light-en-list](wireframe-A/800-light-en-list.png)
-- [B, 800-dark-en-list](wireframe-B/800-dark-en-list.png)
-- [B, 800-light-en-list](wireframe-B/800-light-en-list.png)
+- [A, 800-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/wireframe-A/800-dark-en-list.png)
+- [A, 800-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/wireframe-A/800-light-en-list.png)
+- [B, 800-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/wireframe-B/800-dark-en-list.png)
+- [B, 800-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1019/wireframe-B/800-light-en-list.png)
 
 ## Validation
 

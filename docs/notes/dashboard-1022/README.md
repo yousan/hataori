@@ -11,40 +11,40 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/1440-light-en-question.png) | [After](after/1440-light-en-question.png) | [After](after/1440-dark-en-question.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/390-light-en-question.png) | [After](after/390-light-en-question.png) | [After](after/390-dark-en-question.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/1440-light-en-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-light-en-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-dark-en-question.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/390-light-en-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-light-en-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-dark-en-question.png) |
 
 ### All after captures
 
-- [1440-dark-en-approval](after/1440-dark-en-approval.png)
-- [1440-dark-en-composer](after/1440-dark-en-composer.png)
-- [1440-dark-en-long-question](after/1440-dark-en-long-question.png)
-- [1440-dark-en-question](after/1440-dark-en-question.png)
-- [1440-light-en-approval](after/1440-light-en-approval.png)
-- [1440-light-en-composer](after/1440-light-en-composer.png)
-- [1440-light-en-long-question](after/1440-light-en-long-question.png)
-- [1440-light-en-question](after/1440-light-en-question.png)
-- [390-dark-en-approval](after/390-dark-en-approval.png)
-- [390-dark-en-composer](after/390-dark-en-composer.png)
-- [390-dark-en-long-question](after/390-dark-en-long-question.png)
-- [390-dark-en-question](after/390-dark-en-question.png)
-- [390-light-en-approval](after/390-light-en-approval.png)
-- [390-light-en-composer](after/390-light-en-composer.png)
-- [390-light-en-long-question](after/390-light-en-long-question.png)
-- [390-light-en-question](after/390-light-en-question.png)
+- [1440-dark-en-approval](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-dark-en-approval.png)
+- [1440-dark-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-dark-en-composer.png)
+- [1440-dark-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-dark-en-long-question.png)
+- [1440-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-dark-en-question.png)
+- [1440-light-en-approval](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-light-en-approval.png)
+- [1440-light-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-light-en-composer.png)
+- [1440-light-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-light-en-long-question.png)
+- [1440-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/1440-light-en-question.png)
+- [390-dark-en-approval](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-dark-en-approval.png)
+- [390-dark-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-dark-en-composer.png)
+- [390-dark-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-dark-en-long-question.png)
+- [390-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-dark-en-question.png)
+- [390-light-en-approval](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-light-en-approval.png)
+- [390-light-en-composer](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-light-en-composer.png)
+- [390-light-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-light-en-long-question.png)
+- [390-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/after/390-light-en-question.png)
 
 ## Wireframes rendered before source changes
 
 Choose A: neutral outlined actions match the existing Type/Stop controls and do not assign primary emphasis to every alternative, including Allow/Deny. B fills every choice with accent color, making competing choices equally prominent.
 
-- [A, 1440-dark-en-question](wireframe-A/1440-dark-en-question.png)
-- [A, 1440-light-en-question](wireframe-A/1440-light-en-question.png)
-- [A, 390-dark-en-question](wireframe-A/390-dark-en-question.png)
-- [A, 390-light-en-question](wireframe-A/390-light-en-question.png)
-- [B, 1440-dark-en-question](wireframe-B/1440-dark-en-question.png)
-- [B, 1440-light-en-question](wireframe-B/1440-light-en-question.png)
-- [B, 390-dark-en-question](wireframe-B/390-dark-en-question.png)
-- [B, 390-light-en-question](wireframe-B/390-light-en-question.png)
+- [A, 1440-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-A/1440-dark-en-question.png)
+- [A, 1440-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-A/1440-light-en-question.png)
+- [A, 390-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-A/390-dark-en-question.png)
+- [A, 390-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-A/390-light-en-question.png)
+- [B, 1440-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-B/1440-dark-en-question.png)
+- [B, 1440-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-B/1440-light-en-question.png)
+- [B, 390-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-B/390-dark-en-question.png)
+- [B, 390-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1022/wireframe-B/390-light-en-question.png)
 
 ## Validation
 

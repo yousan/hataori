@@ -39,19 +39,19 @@ All names, scopes, accounts, tools and responses are invented component fixtures
 
 | View | Before | After |
 | --- | --- | --- |
-| Japanese personal settings, light | [before](before/before-personal-ja.png) | [after](after/settings-personal-ja.png) |
-| English personal settings, light | [before](before/before-personal-en.png) | [after](after/settings-personal-en.png) |
-| Japanese Overview, light | [before](before/before-overview-ja.png) | [after](after/settings-overview-ja.png) |
-| English Overview, light | [before](before/before-overview-en.png) | [after](after/settings-overview-en.png) |
-| Japanese narrow settings, dark | [before](before/before-narrow-ja.png) | [after](after/settings-narrow-ja.png) |
-| English narrow settings, dark | [before](before/before-narrow-en.png) | [after](after/settings-narrow-en.png) |
-| Japanese Work | [before, dark](before/before-work-ja.png) | [after, light](after/settings-work-ja.png) |
-| English Work | [before, dark](before/before-work-en.png) | [after, light](after/settings-work-en.png) |
+| Japanese personal settings, light | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-personal-ja.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-personal-ja.png) |
+| English personal settings, light | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-personal-en.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-personal-en.png) |
+| Japanese Overview, light | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-overview-ja.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-overview-ja.png) |
+| English Overview, light | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-overview-en.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-overview-en.png) |
+| Japanese narrow settings, dark | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-narrow-ja.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-narrow-ja.png) |
+| English narrow settings, dark | [before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-narrow-en.png) | [after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-narrow-en.png) |
+| Japanese Work | [before, dark](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-work-ja.png) | [after, light](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-work-ja.png) |
+| English Work | [before, dark](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/before/before-work-en.png) | [after, light](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-work-en.png) |
 
-Also: [Japanese narrow Overview](after/settings-overview-narrow-ja.png),
-[English narrow Overview](after/settings-overview-narrow-en.png),
-[Japanese observed usage](after/settings-admin-ja.png),
-[English observed usage](after/settings-admin-en.png).
+Also: [Japanese narrow Overview](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-overview-narrow-ja.png),
+[English narrow Overview](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-overview-narrow-en.png),
+[Japanese observed usage](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-admin-ja.png),
+[English observed usage](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/evidence/dashboard-settings/after/settings-admin-en.png).
 
 ## Reproduction and limits
 

@@ -11,27 +11,27 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/1440-light-en-long-question.png) | [After](after/1440-light-en-long-question.png) | [After](after/1440-dark-en-long-question.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/390-light-en-long-question.png) | [After](after/390-light-en-long-question.png) | [After](after/390-dark-en-long-question.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/1440-light-en-long-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-long-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-long-question.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/390-light-en-long-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-light-en-long-question.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-dark-en-long-question.png) |
 
 ### All after captures
 
-- [1440-dark-en-failed](after/1440-dark-en-failed.png)
-- [1440-dark-en-long-question](after/1440-dark-en-long-question.png)
-- [1440-dark-en-long-split](after/1440-dark-en-long-split.png)
-- [1440-dark-en-question](after/1440-dark-en-question.png)
-- [1440-dark-en-split3](after/1440-dark-en-split3.png)
-- [1440-light-en-failed](after/1440-light-en-failed.png)
-- [1440-light-en-long-question](after/1440-light-en-long-question.png)
-- [1440-light-en-long-split](after/1440-light-en-long-split.png)
-- [1440-light-en-question](after/1440-light-en-question.png)
-- [1440-light-en-split3](after/1440-light-en-split3.png)
-- [390-dark-en-failed](after/390-dark-en-failed.png)
-- [390-dark-en-long-question](after/390-dark-en-long-question.png)
-- [390-dark-en-question](after/390-dark-en-question.png)
-- [390-light-en-failed](after/390-light-en-failed.png)
-- [390-light-en-long-question](after/390-light-en-long-question.png)
-- [390-light-en-question](after/390-light-en-question.png)
+- [1440-dark-en-failed](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-failed.png)
+- [1440-dark-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-long-question.png)
+- [1440-dark-en-long-split](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-long-split.png)
+- [1440-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-question.png)
+- [1440-dark-en-split3](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-dark-en-split3.png)
+- [1440-light-en-failed](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-failed.png)
+- [1440-light-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-long-question.png)
+- [1440-light-en-long-split](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-long-split.png)
+- [1440-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-question.png)
+- [1440-light-en-split3](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/1440-light-en-split3.png)
+- [390-dark-en-failed](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-dark-en-failed.png)
+- [390-dark-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-dark-en-long-question.png)
+- [390-dark-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-dark-en-question.png)
+- [390-light-en-failed](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-light-en-failed.png)
+- [390-light-en-long-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-light-en-long-question.png)
+- [390-light-en-question](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1017/after/390-light-en-question.png)
 
 Only sizing/spacing or overflow containment changes; no new layout structure or hierarchy.
 

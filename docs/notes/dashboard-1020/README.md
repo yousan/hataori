@@ -11,51 +11,51 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/1440-light-en-running.png) | [After](after/1440-light-en-running.png) | [After](after/1440-dark-en-running.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/390-light-en-running.png) | [After](after/390-light-en-running.png) | [After](after/390-dark-en-running.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/1440-light-en-running.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-light-en-running.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-dark-en-running.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/390-light-en-running.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-light-en-running.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-dark-en-running.png) |
 
-![Constrained desktop before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/tablet/800-light-en-running.png)
-![Constrained desktop after](after/800-light-en-running.png)
+![Constrained desktop before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/tablet/800-light-en-running.png)
+![Constrained desktop after](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/800-light-en-running.png)
 
 ### All after captures
 
-- [1024-dark-en-long-status](after/1024-dark-en-long-status.png)
-- [1024-dark-en-running](after/1024-dark-en-running.png)
-- [1024-light-en-long-status](after/1024-light-en-long-status.png)
-- [1024-light-en-running](after/1024-light-en-running.png)
-- [1100-dark-en-long-status](after/1100-dark-en-long-status.png)
-- [1100-dark-en-running](after/1100-dark-en-running.png)
-- [1100-light-en-long-status](after/1100-light-en-long-status.png)
-- [1100-light-en-running](after/1100-light-en-running.png)
-- [1101-dark-en-long-status](after/1101-dark-en-long-status.png)
-- [1101-dark-en-running](after/1101-dark-en-running.png)
-- [1101-light-en-long-status](after/1101-light-en-long-status.png)
-- [1101-light-en-running](after/1101-light-en-running.png)
-- [1440-dark-en-long-status](after/1440-dark-en-long-status.png)
-- [1440-dark-en-running](after/1440-dark-en-running.png)
-- [1440-light-en-long-status](after/1440-light-en-long-status.png)
-- [1440-light-en-running](after/1440-light-en-running.png)
-- [390-dark-en-long-status](after/390-dark-en-long-status.png)
-- [390-dark-en-running](after/390-dark-en-running.png)
-- [390-light-en-long-status](after/390-light-en-long-status.png)
-- [390-light-en-running](after/390-light-en-running.png)
-- [721-dark-en-long-status](after/721-dark-en-long-status.png)
-- [721-dark-en-running](after/721-dark-en-running.png)
-- [721-light-en-long-status](after/721-light-en-long-status.png)
-- [721-light-en-running](after/721-light-en-running.png)
-- [800-dark-en-long-status](after/800-dark-en-long-status.png)
-- [800-dark-en-running](after/800-dark-en-running.png)
-- [800-light-en-long-status](after/800-light-en-long-status.png)
-- [800-light-en-running](after/800-light-en-running.png)
+- [1024-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1024-dark-en-long-status.png)
+- [1024-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1024-dark-en-running.png)
+- [1024-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1024-light-en-long-status.png)
+- [1024-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1024-light-en-running.png)
+- [1100-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1100-dark-en-long-status.png)
+- [1100-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1100-dark-en-running.png)
+- [1100-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1100-light-en-long-status.png)
+- [1100-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1100-light-en-running.png)
+- [1101-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1101-dark-en-long-status.png)
+- [1101-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1101-dark-en-running.png)
+- [1101-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1101-light-en-long-status.png)
+- [1101-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1101-light-en-running.png)
+- [1440-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-dark-en-long-status.png)
+- [1440-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-dark-en-running.png)
+- [1440-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-light-en-long-status.png)
+- [1440-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/1440-light-en-running.png)
+- [390-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-dark-en-long-status.png)
+- [390-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-dark-en-running.png)
+- [390-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-light-en-long-status.png)
+- [390-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/390-light-en-running.png)
+- [721-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/721-dark-en-long-status.png)
+- [721-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/721-dark-en-running.png)
+- [721-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/721-light-en-long-status.png)
+- [721-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/721-light-en-running.png)
+- [800-dark-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/800-dark-en-long-status.png)
+- [800-dark-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/800-dark-en-running.png)
+- [800-light-en-long-status](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/800-light-en-long-status.png)
+- [800-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/after/800-light-en-running.png)
 
 ## Wireframes rendered before source changes
 
 Choose A: proportional clamped widths reclaim a 400 px center at 800 px and grow smoothly with the window, retaining the original 320/300 px panels at 1440 px. B fixes the narrow panels at 200/220 px and leaves them unnecessarily narrow at 1024 px, with a jump at its breakpoint. Both prototypes include the adaptive sidebar header and wrapping footer.
 
-- [A, 1024-light-en-running](wireframe-A/1024-light-en-running.png)
-- [A, 800-light-en-running](wireframe-A/800-light-en-running.png)
-- [B, 1024-light-en-running](wireframe-B/1024-light-en-running.png)
-- [B, 800-light-en-running](wireframe-B/800-light-en-running.png)
+- [A, 1024-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/wireframe-A/1024-light-en-running.png)
+- [A, 800-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/wireframe-A/800-light-en-running.png)
+- [B, 1024-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/wireframe-B/1024-light-en-running.png)
+- [B, 800-light-en-running](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1020/wireframe-B/800-light-en-running.png)
 
 ## Validation
 

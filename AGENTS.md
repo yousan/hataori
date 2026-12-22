@@ -78,6 +78,12 @@ This repository tracks problems that any hataori user could hit.
 Do not put deployment details in issues, pull requests, commits or code: no host names, absolute paths from your machine, disk sizes, user or channel IDs, tokens.
 A problem that only happens on one deployment belongs in that deployment's own tracker.
 
+## Screenshot evidence
+
+Push image/video evidence to the orphan branch `evidence-store` and link its
+full commit-pinned URL from notes or PRs. Only user-facing documentation images
+under `docs/images/` stay on `main`. Procedure: [docs/development/evidence.md](docs/development/evidence.md).
+
 ## Protocol
 
 The control socket's messages and the events are a public format. Change them only as [docs/protocol.md](docs/protocol.md) says, with its version and golden files.

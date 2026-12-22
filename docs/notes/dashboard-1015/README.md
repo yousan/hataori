@@ -11,19 +11,19 @@ after measurement. No installation data or configuration is used.
 
 | Width | Before | After, light | After, dark |
 | --- | --- | --- | --- |
-| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/1440-light-en-list.png) | [After](after/1440-light-en-list.png) | [After](after/1440-dark-en-list.png) |
-| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/757f311/docs/notes/dashboard-1007/before/390-light-en-list.png) | [After](after/390-light-en-list.png) | [After](after/390-dark-en-list.png) |
+| 1440 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/1440-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-dark-en-list.png) |
+| 390 px | [Before](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1007/before/390-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-light-en-list.png) | [After](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-dark-en-list.png) |
 
 ### All after captures
 
-- [1440-dark-en-list](after/1440-dark-en-list.png)
-- [1440-dark-ja-list](after/1440-dark-ja-list.png)
-- [1440-light-en-list](after/1440-light-en-list.png)
-- [1440-light-ja-list](after/1440-light-ja-list.png)
-- [390-dark-en-list](after/390-dark-en-list.png)
-- [390-dark-ja-list](after/390-dark-ja-list.png)
-- [390-light-en-list](after/390-light-en-list.png)
-- [390-light-ja-list](after/390-light-ja-list.png)
+- [1440-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-dark-en-list.png)
+- [1440-dark-ja-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-dark-ja-list.png)
+- [1440-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-light-en-list.png)
+- [1440-light-ja-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/1440-light-ja-list.png)
+- [390-dark-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-dark-en-list.png)
+- [390-dark-ja-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-dark-ja-list.png)
+- [390-light-en-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-light-en-list.png)
+- [390-light-ja-list](https://raw.githubusercontent.com/yousan/hataori/45c40821f1098d8dfd29c06e3a083a22fbd42997/docs/notes/dashboard-1015/after/390-light-ja-list.png)
 
 Only sizing/spacing or overflow containment changes; no new layout structure or hierarchy.
 
