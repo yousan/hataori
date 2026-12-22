@@ -181,6 +181,11 @@ func TestWorkerRetiresObsoleteCheckoutBases(t *testing.T) {
 	if head != fourth || copies.Load() == 0 {
 		t.Fatalf("fourth HEAD did not use a new base: head %s, copies %d", head, copies.Load())
 	}
+	// Wait until retirement can no longer move a listed base before reading it.
+	waitFor(t, "third base retired", func() bool {
+		current, retiring := baseNames()
+		return len(current) == 1 && len(retiring) == 0 && trashed() == 3
+	})
 	found := false
 	current, _ = baseNames()
 	for _, name := range current {
@@ -194,7 +199,6 @@ func TestWorkerRetiresObsoleteCheckoutBases(t *testing.T) {
 	f.git(dir, "fsck", "--full")
 
 	// Retired bases leave trash only after the retention.
-	waitFor(t, "third base retired", func() bool { return trashed() == 3 })
 	// A registered workspace's trash leaves only through the main's purge.
 	removed := f.receipt(f.request("remove", "remove-base", &firstTarget, workerproto.Workspace{Workspace: firstHandle}))
 	if removed.State != "complete" || removed.Result == nil {
