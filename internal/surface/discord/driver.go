@@ -97,8 +97,6 @@ var (
 	_ surface.Account    = (*Driver)(nil)
 	_ surface.IDChecker  = (*Driver)(nil)
 	_ surface.Warner     = (*Driver)(nil)
-
-	_ surface.AppConfigured = (*Driver)(nil)
 )
 
 // New is the driver's surface.Factory. The token is read from config, the

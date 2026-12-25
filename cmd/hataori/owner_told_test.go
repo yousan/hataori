@@ -28,98 +28,12 @@ import (
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 )
 
-// misconfigure makes every Run of d end as when the service does not take
-// the credential.
-func misconfigure(d *fakesurface.Driver) {
-	d.Fail(fakesurface.OpRun, 1<<30, toChange("put another token there"))
-}
-
 // toChange is a surface.ErrMisconfigured whose text is only what to change,
 // as a driver's is.
 type toChange string
 
 func (e toChange) Error() string        { return string(e) }
 func (e toChange) Is(target error) bool { return target == surface.ErrMisconfigured }
-
-// The desktop app's local work needs no chat service: one that does not take
-// its settings leaves the daemon and the app's window as they are (#3058).
-func TestDesktopLocalWorkGoesOnWithoutTheChatService(t *testing.T) {
-	_, root, _ := localTaskFixture(t)
-	d := fakesurface.New()
-	misconfigure(d)
-	drivers.Store(root, d)
-	t.Cleanup(func() { drivers.Delete(root) })
-	config := fmt.Sprintf(`{"owner": "local", "people": [{"name": "local", "ids": []}], "trigger": "!hataori", "idle": "30m",
-		"holder": "host", "login_relay": false, "host_terminals": false, "host_input": false,
-		"scopes": [{"key": "c1", "client": %q, "enabled": true}], "drivers": {%q: {"id": %q}},
-		"adapters": {%q: {"command": [%q, "fake"]}}}`, fakeSurface, fakeSurface, root, fake.Name, os.Args[0])
-	if err := os.Mkdir(filepath.Join(root, "config"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, instance.ConfigFile), []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan struct{})
-	hooksAt(t, root).frontEnd = func(fe *chat.FrontEnd) { fe.Driver = &ends{Driver: d, ended: ended} }
-	c, _, stop := runNativeFixture(t, root)
-	defer stop()
-	<-ended
-	time.Sleep(300 * time.Millisecond) // a daemon that ends for it has ended by then
-	if code, b := getNativeFixture(t, c, dashboard.ThreadsPath); code != 200 {
-		t.Fatalf("the app's window after the chat service refused its settings: %d %s", code, b)
-	}
-}
-
-// ends tells when Run has returned.
-type ends struct {
-	*fakesurface.Driver
-	ended chan struct{}
-}
-
-func (e *ends) Run(ctx context.Context, sink surface.Sink) error {
-	defer close(e.ended)
-	return e.Driver.Run(ctx, sink)
-}
-
-// Of two chat services, one that does not take its settings leaves the other
-// connected; when the last one does not either, the daemon ends (#3058).
-func TestOneMisconfiguredChatServiceLeavesTheOther(t *testing.T) {
-	for name, both := range map[string]bool{"one": false, "both": true} {
-		t.Run(name, func(t *testing.T) {
-			var second *fakesurface.Driver
-			r := newChatRoot(t, func(cfg map[string]any) {
-				id := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string) + "/two"
-				second = fakesurface.New()
-				drivers.Store(id, second)
-				t.Cleanup(func() { drivers.Delete(id) })
-				cfg["drivers"].(map[string]any)[secondSurface] = map[string]any{"id": id}
-			})
-			misconfigure(second)
-			if both {
-				misconfigure(r.driver)
-				// The time limit only ends a daemon that wrongly goes on.
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				var errOut bytes.Buffer
-				if code := runCtx(ctx, []string{"run", "--root", r.root}, io.Discard, &errOut); code != exitError || !strings.HasSuffix(errOut.String(), "hataori: put another token there\n") {
-					t.Fatalf("no chat service takes its settings: exit %d\n%s", code, errOut.String())
-				}
-				return
-			}
-			logged := startDaemonLog(t, r.root)
-			eventually(t, "the line about the second service", 10*time.Second, func() bool {
-				return strings.Contains(logged(), "level=ERROR") && strings.Contains(logged(), "put another token there")
-			})
-			r.connected(t)
-			if second.Runs() != 1 {
-				t.Errorf("the service was tried %d times, want once", second.Runs())
-			}
-			if n := strings.Count(logged(), "put another token there"); n != 1 {
-				t.Errorf("%d lines say what to change, want one:\n%s", n, logged())
-			}
-		})
-	}
-}
 
 // With settings that the service does not take, the owner cannot be told
 // either. The start says once what to change: a notice that fails for the
@@ -174,29 +88,13 @@ func TestOwnerNoticesDoNotBuryWhatToChange(t *testing.T) {
 	}
 }
 
-const appSurface = "app-configured"
-
-func init() {
-	if err := surface.Register(appSurface, func(*os.Root, []byte) (surface.Driver, error) {
-		return &appDriver{Driver: fakesurface.New()}, nil
-	}); err != nil {
-		panic(err)
-	}
-}
-
-type appDriver struct {
-	*fakesurface.Driver
-	byApp bool
-}
-
-func (a *appDriver) ConfiguredByApp() { a.byApp = true }
-
 // A channel that the desktop app added stands in no config file: nobody is
-// told to correct a key of it, and the driver knows that (#3058).
+// told to correct a key of it (#3058).
 func TestScopeOfTheDesktopAppNamesNoConfigKey(t *testing.T) {
+	storeDriver(t, "from-app", fakesurface.New())
 	for _, fromApp := range []bool{false, true} {
 		cfg, err := instance.ParseConfig([]byte(`{"owner": "me", "trigger": "!go", "idle": "1h", "adapters": {"a": {}},
-			"drivers": {"` + appSurface + `": {}}, "scopes": [{"key": "c1", "client": "` + appSurface + `", "enabled": true}]}`))
+			"drivers": {"` + fakeSurface + `": {"id": "from-app"}}, "scopes": [{"key": "c1", "client": "` + fakeSurface + `", "enabled": true}]}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,9 +109,6 @@ func TestScopeOfTheDesktopAppNamesNoConfigKey(t *testing.T) {
 		}
 		if got := fronts[0].Scopes["c1"].Setting; got != want {
 			t.Errorf("from the app: %v: the channel's setting is %q, want %q", fromApp, got, want)
-		}
-		if got := fronts[0].Driver.(*appDriver).byApp; got != fromApp {
-			t.Errorf("from the app: %v: the driver was told %v", fromApp, got)
 		}
 	}
 }

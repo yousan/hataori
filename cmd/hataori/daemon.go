@@ -686,9 +686,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
 				// It returns only for what will not pass. A chat service that
 				// does not take its settings ends only its own front end while
-				// another one, or the desktop app's local work, goes on.
-				if left := running.Add(-1); (left > 0 || desktopLocal) && errors.Is(err, surface.ErrMisconfigured) {
-					lg.Error("this chat service is not used until it is fixed; everything else goes on", "client", fe.Name, "err", err)
+				// another one goes on.
+				if left := running.Add(-1); left > 0 && errors.Is(err, surface.ErrMisconfigured) {
+					lg.Error("this chat service is not used until it is fixed; the others go on", "client", fe.Name, "err", err)
 					return
 				}
 				end(daemonServiceError{err})
@@ -1189,11 +1189,8 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				continue
 			}
 			setting := ""
-			if !s.Unlisted && !s.FromApp {
+			if !s.Unlisted {
 				setting = scopeKey(i)
-			}
-			if a, ok := d.(surface.AppConfigured); ok && s.FromApp {
-				a.ConfiguredByApp()
 			}
 			scopes[s.Key] = chat.Scope{Setting: setting, Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}

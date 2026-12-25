@@ -176,12 +176,11 @@ type fakeGateway struct {
 	refuseResume bool
 	// closeWith answers every IDENTIFY and RESUME with this close code
 	// instead, as the service does for a connection it does not take.
-	closeWith   int
-	closeReason string // of that close frame
+	closeWith int
 }
 
 func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
-	g := &fakeGateway{ready: ready, closeReason: "refused", connected: make(chan struct{}, 8)}
+	g := &fakeGateway{ready: ready, connected: make(chan struct{}, 8)}
 	up := websocket.Upgrader{}
 	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := up.Upgrade(w, r, nil)
@@ -200,10 +199,10 @@ func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
 				return
 			}
 			g.mu.Lock()
-			code, reason := g.closeWith, g.closeReason
+			code := g.closeWith
 			g.mu.Unlock()
 			if code != 0 && m.Op != 1 {
-				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, "refused"), time.Now().Add(time.Second))
 				return
 			}
 			switch m.Op {

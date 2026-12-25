@@ -129,14 +129,6 @@ type Warner interface {
 	Warnings() []string
 }
 
-// AppConfigured is implemented by a Driver whose errors name a setting or a
-// file to change. ConfiguredByApp, called before Run, tells it that the
-// desktop app saved its settings: a person has no config key to correct, and
-// an edited credential file is refused at the next start.
-type AppConfigured interface {
-	ConfiguredByApp()
-}
-
 // DecorationDriver returns rate limits to the durable sender instead of
 // retrying a disposable update inside the driver. Other drivers may use their
 // ordinary Post and Edit methods. Retryable errors may expose RetryAfter.

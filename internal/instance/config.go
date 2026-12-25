@@ -160,7 +160,6 @@ type Scope struct {
 	// a non-nil empty list permits none. Confined threads stay local.
 	Machines []string
 	Unlisted bool // stored scope omitted from config; never set by config parsing
-	FromApp  bool // added by the desktop app, in no config file; never set by config parsing
 	// ShowIn lists the channels, besides the scope's own, where its threads
 	// may be shown, each as "<client>:<channel>" (design, section 5.2).
 	ShowIn []string
