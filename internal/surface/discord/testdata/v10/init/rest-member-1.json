@@ -1,0 +1,17 @@
+{
+ "body": {
+  "roles": [
+   "1000000000000000011"
+  ]
+ },
+ "date": "2026-12-25T03:01:37Z",
+ "request": {
+  "method": "GET",
+  "path": "/guilds/1000000000000000004/members/1000000000000000010"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": [
+  "roles"
+ ]
+}

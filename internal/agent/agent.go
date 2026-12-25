@@ -95,6 +95,14 @@ type FollowSources interface {
 	FollowSources(Source, []byte) []string
 }
 
+// FirstOpen is implemented by an adapter whose agent asks a person something
+// the first time it is opened on a machine, which no session gets past.
+type FirstOpen interface {
+	// NeverOpened is whether that is still to come for a session started
+	// from the spec. It only reads, and is false when it cannot tell.
+	NeverOpened(Spec) bool
+}
+
 // Health is the result of Probe.
 type Health struct {
 	// SharedLogin is positive evidence of API-key or third-party billing.
@@ -108,6 +116,15 @@ type Health struct {
 	Unknown bool
 	Version string
 	Detail  string // why not, when either is false
+}
+
+// Advisor is implemented by an adapter that can say how a person corrects
+// what Probe found.
+type Advisor interface {
+	// Advice returns, for a Health that is not Unknown and says that the
+	// agent is not installed or not logged in, what is wrong and what to do
+	// about it, in a sentence that names the command and the setting.
+	Advice(Health) string
 }
 
 // Launch is everything the session host needs to start an agent.

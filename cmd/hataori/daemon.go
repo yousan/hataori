@@ -880,6 +880,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		serveCancel()
 	}()
+	defer startAgentCheck(ctx, adapters, lg)()
 	lg.Info("hataori runs", "root", abs, "agent", agentName)
 	err = srv.Serve(serveCtx)
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {

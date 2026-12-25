@@ -1,0 +1,19 @@
+{
+ "body": {
+  "bot": true,
+  "id": "1000000000000000010",
+  "username": "name-1"
+ },
+ "date": "2026-12-25T03:01:35Z",
+ "request": {
+  "method": "GET",
+  "path": "/users/@me"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": [
+  "id",
+  "username",
+  "bot"
+ ]
+}

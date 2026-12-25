@@ -22,6 +22,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.352/`: Claude Code 2.1.352, on 2026-12-18 (also in `2.1.352/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2928 (see "Claude Code 2.1.352" below), the same 52 as for 2.1.351.
 - `2.1.353/`: Claude Code 2.1.353, on 2026-12-22 (also in `2.1.353/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #3023 (see "Claude Code 2.1.353 and 2.1.354" below), the same 52 as for 2.1.352.
 - `2.1.354/`: Claude Code 2.1.354, on 2026-12-22 (also in `2.1.354/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #3037, the same 52 as for 2.1.353, and `trust_command_hooks*` and `trust_home*`, taken by `TestCollectNoKeyTrust` (see "Claude Code 2.1.353 and 2.1.354" below).
+- `first_run/`: Claude Code 2.1.358, on 2026-12-25 (also in `first_run/VERSION`), on Linux: two starts of a machine that is new to the CLI, taken for #3054 (see "The first-run setup and the theme Auto" below). It is not a version folder: 2.1.358 is not a checked version by these two.
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -292,6 +293,22 @@ All 52 scenarios passed with each version. The scenarios that the dialogs before
 `2.1.354/trust_command_hooks`, `trust_command_hooks_settings`, `trust_home`, `trust_home_settings` and `trust_home_command_hooks` were taken on 2026-12-22 by `TestCollectNoKeyTrust` as described in "Directory-hook trust and home-folder captures" and [NO_KEY_CAPTURES.md](NO_KEY_CAPTURES.md), with `HATAORI_CAPTURE_CLAUDE` naming the read-only copy of 2.1.354. Each shows the shorter dialog (the home ones with the home line) and stopped at its deadline with no key sent. `scrub.py` was followed by replacement of the disposable workspace path with `/tmp/capture-work/sessions/<scenario>`; `observation.md` in each says so.
 
 `TestTrustDialogsOf2_1_353` and `TestTrustDialogsOf2_1_354` replay each live scenario but `trust_mcp_*` with what `findLoads` finds in a workspace holding the scenario's files, require the keys and the event that `keys.txt` and `events.txt` recorded, and require a refusal when the launch did not look. `TestTerseHomeDialogNeverAnswered` replays the home captures, and `TestTerseDialogByWhatTheLaunchFound` replays the directory-hook ones with what a launch may find. `TestMCPServerDialogFailsTheStart` and `TestMCPServerDialogNotReachedWhenUntrusted` replay `trust_mcp_*` of both versions (the dialog is `screen-14` in both scenarios of 2.1.353 and `screen-11` in both of 2.1.354).
+
+## The first-run setup and the theme Auto (2.1.358, taken for #3054)
+
+`first_run/trust_first_run/` and `first_run/trust_auto_theme/`, taken on 2026-12-25 with Claude Code 2.1.358, then `VERSION` written by hand and `scrub.py` into a new directory:
+
+```sh
+TMPDIR=<short dir> HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<raw dir> go test -run '^TestLive(FirstRun|AutoTheme)$' -v ./internal/agent/claudecode
+TMPDIR=<short dir> python3 scrub.py <raw dir> <new dir>
+```
+
+The setup is the one of `TestLiveTrustFiles`, in an empty workspace, but for the CLI's own `.claude.json`:
+
+- `trust_first_run` has none, as on a machine where nobody has opened the CLI. The CLI draws the folder-trust dialog first; after its answer it puts the terminal back (with `ESC[?7h`), then draws the first screen of its first-run setup, the choice of a theme (`screen-10`). The codec sends no key there and ends the start.
+- `trust_auto_theme` has the setup finished with `"theme": "auto"`, "Auto (match terminal)", which the setup offers first. The CLI asks the terminal for its background colour (`ESC]11;?`) below the folder-trust dialog. `trust_first_run` holds the same query. Before #3054 the codec did not read a screen with it, and every such start ended on the start timeout.
+
+`first_run_test.go` replays both.
 
 ## The MCP server dialog after the folder-trust dialog (2.1.341, taken for #2224)
 

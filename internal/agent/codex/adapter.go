@@ -176,6 +176,17 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	return h, nil
 }
 
+var _ agent.Advisor = (*Adapter)(nil)
+
+// Advice says how to install Codex, or how to log it in.
+func (a *Adapter) Advice(h agent.Health) string {
+	if !h.Installed {
+		return fmt.Sprintf("the command %s was not found: install Codex so that this command is on the PATH of the user that runs hataori, "+
+			"or set adapters.%s.command to the program's full path; then start hataori again", a.command, Name)
+	}
+	return fmt.Sprintf("Codex is not logged in: run %s login in a terminal on this machine, as the user that runs hataori", a.command)
+}
+
 // run executes a probe with the session environment in the temporary
 // directory. A command that ran and failed returns a *probeError.
 func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]byte, []byte, error) {

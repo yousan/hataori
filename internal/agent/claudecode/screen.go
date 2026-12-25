@@ -722,6 +722,11 @@ func trimBlank(lines []screenLine) []screenLine {
 var inertModes = map[string]bool{"12": true, "25": true, "1000": true, "1002": true, "1003": true, "1004": true,
 	"1005": true, "1006": true, "1015": true, "1016": true, "2004": true, "2031": true}
 
+// autoWrap is the private mode of wrapping at the line's end. Terminals begin
+// with it on, and the CLI turns it on when it puts the terminal back between
+// the trust dialog and its first-run setup (seen, #3054).
+const autoWrap = "7"
+
 // altScreen is the private mode of the alternate screen that saves the
 // cursor and clears the screen: xterm's 1049.
 const altScreen = "1049"
@@ -729,6 +734,13 @@ const altScreen = "1049"
 // inertOSC are the operating system commands that change nothing shown: a
 // title (0, 1, 2), a link around text (8), and a query (7501, seen).
 var inertOSC = map[string]bool{"0": true, "1": true, "2": true, "8": true, "7501": true}
+
+// colorOSC are the operating system commands for the text's, the
+// background's and the cursor's colour. With "?" in place of a colour they
+// only ask for it, as the CLI does at each start under the theme "Auto
+// (match terminal)", the one its first run offers first (11, seen, #3054);
+// with a colour they could hide text.
+var colorOSC = map[string]bool{"10": true, "11": true, "12": true}
 
 // rendition reads a graphic rendition: whether text is bold after it, given
 // whether it was before. ok is false for one that may leave the text
@@ -932,7 +944,7 @@ func renderScreen(b []byte) (screen []screenLine, ok bool) {
 				case 'h', 'l':
 					for _, m := range strings.Split(p, ";") {
 						switch {
-						case inertModes[m]:
+						case inertModes[m] || m == autoWrap && final == 'h':
 						case m == altScreen && final == 'h' && !alt:
 							// The cursor saved, a blank screen of its own.
 							alt, mainGrid, main = true, grid, at
@@ -1042,7 +1054,8 @@ func renderScreen(b []byte) (screen []screenLine, ok bool) {
 			for num < len(b) && b[num] >= '0' && b[num] <= '9' {
 				num++
 			}
-			if num < len(b) && !inertOSC[string(b[i+2:num])] {
+			color := colorOSC[string(b[i+2:num])]
+			if num < len(b) && !inertOSC[string(b[i+2:num])] && !color {
 				return nil, false // an image, a palette change, or one not known
 			}
 			j := i + 2
@@ -1051,6 +1064,9 @@ func renderScreen(b []byte) (screen []screenLine, ok bool) {
 			}
 			if j >= len(b) {
 				return gridLines(grid), true
+			}
+			if color && string(b[num:j]) != ";?" {
+				return nil, false // a colour is set, not asked for
 			}
 			if b[j] == 0x07 {
 				i = j + 1
@@ -1319,8 +1335,8 @@ func boxHolds(screen []string, text string) bool {
 // trust dialog needs now, if the screen shows it and has not changed for
 // screenSettle. A move is sent only once the screen shows where the last
 // one took the cursor. Until the CLI starts, also after the trust dialog
-// was confirmed, a settled screen that shows the MCP server dialog ends the
-// start.
+// was confirmed, a settled screen that shows the MCP server dialog, or the
+// first screen of the CLI's first-run setup, ends the start.
 func (c *codec) tickScreen(now time.Time) Actions {
 	s := &c.scr
 	if !c.watch || len(s.seen) == 0 {
@@ -1347,6 +1363,12 @@ func (c *codec) tickScreen(now time.Time) Actions {
 		s.done, s.over = true, true
 		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
 			Text: mcpBlockedText(lineTexts(screen), c.cliVersion.Load())})
+	}
+	if firstRunScreen(screen) {
+		// Not answered: what follows it is a login, which only a person can do.
+		s.done, s.over = true, true
+		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+			Text: firstRunText(c.cliVersion.Load())})
 	}
 	if s.done {
 		return Actions{}
@@ -1603,6 +1625,46 @@ func mcpBlockedText(screen []string, version string) string {
 		b.WriteString("\nClaude Code version: " + version)
 	}
 	return b.String()
+}
+
+// firstRunLines are lines of the first screen of the CLI's first-run setup,
+// in their order: the choice of a theme.
+var firstRunLines = []string{
+	"Let's get started.",
+	"Choose the text style that looks best with your terminal",
+}
+
+// firstRunScreen reports whether the screen shows the first screen of the
+// first-run setup, which the CLI draws until somebody has finished it on
+// this machine (#3054).
+func firstRunScreen(screen []screenLine) bool {
+	raw, ok := belowNotice(trimBlank(screen))
+	if !ok {
+		return false
+	}
+	lines := trimLines(lineTexts(raw))
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "Welcome to Claude Code") {
+		return false
+	}
+	want := firstRunLines
+	for _, l := range lines {
+		if len(want) > 0 && l == want[0] {
+			want = want[1:]
+		}
+	}
+	return len(want) == 0
+}
+
+// firstRunText is what a person reads of a start blocked at the first-run
+// setup: what to do, and the CLI's version, when it was read.
+func firstRunText(version string) string {
+	t := "Claude Code has not been set up on this machine yet: it is waiting at its first-run setup, which only a person can finish. " +
+		"Open claude once in a terminal on the machine that runs hataori, as the same user, and finish the setup (theme and login). " +
+		"Then start a new thread."
+	if version != "" {
+		t += "\nClaude Code version: " + version
+	}
+	return t
 }
 
 // settingsFiles are the files --setting-sources user leaves out: a launch

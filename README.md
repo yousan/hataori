@@ -31,9 +31,32 @@ What works today:
 Not built yet:
 
 - Slack (next) and Microsoft Teams (planned).
-- An installer or release binaries; build from source, or use the macOS artifacts from CI.
 
 ## Getting started
+
+You need a Discord server where you have the Manage Server permission, a git repository, and Claude Code or Codex, installed and logged in. If you have never opened `claude` on this machine, open it once and finish its setup. On Linux (WSL included) or macOS:
+
+1. Install hataori. [Install](#install) has the other ways.
+
+   ```sh
+   curl -fsSL https://yousan.github.io/hataori/install.sh | sh
+   ```
+
+2. Set it up. In your repository's directory it suggests that repository.
+
+   ```sh
+   hataori init
+   ```
+
+   It asks for the bot token ([The Discord bot](#the-discord-bot), steps 1 to 3, says how to get one), the channel, the repository and the coding agent, and looks up the rest. When something is missing, such as a permission of the bot, it says what to do and goes on when you have done it. It only reads from Discord, and writes two files at the very end: `config/hataori.json` and `config/discord-token` in `~/hataori-instance`, or in the directory you name with `--root`.
+
+3. Run the command it prints, `hataori run --root ...`, and leave it running.
+
+4. Write the message it prints in the channel. Type `@` and pick the bot from the list Discord shows; its name typed as plain text calls nobody. hataori opens a thread on it, and the agent answers there.
+
+If something does not work, `hataori init --check --root ...` looks at the same things again, says what to fix, one line each, and changes nothing.
+
+Without a terminal, `hataori init` asks nothing: put the bot token in `$HATAORI_DISCORD_TOKEN` or in a file named with `--token-file`, and give `--channel` and `--repo`.
 
 ### Install
 
@@ -64,16 +87,33 @@ Then move `hataori` to a directory on your `PATH`, or write `./hataori` in the s
 - Linux or another Unix. hataori runs agents on pseudo-terminals and talks to them over Unix sockets.
 - `git` on `PATH`. Repositories are cloned with prompts switched off, so private ones need credentials that work without a prompt (an SSH key, a credential helper).
 - At least one coding agent, installed and logged in as the user that will run hataori. You need only the ones your `hataori.json` configures under `adapters`:
-  - For the `claude-code` adapter: Claude Code installed as `claude` on `PATH` (or its absolute path in `adapters.claude-code.command`). Check with `claude auth status`. A Codex-only instance does not need Claude Code.
+  - For the `claude-code` adapter: Claude Code installed as `claude` on `PATH` (or its absolute path in `adapters.claude-code.command`). Check with `claude auth status`. Open `claude` once as well and finish its first-run setup: until then no thread can start, even when the login is there. A Codex-only instance does not need Claude Code.
   - For the `codex` adapter: the Codex CLI on the `PATH` of the user that runs the daemon (or its absolute path in `adapters.codex.command`). Check with `command -v codex`, `codex --version` and `codex login status`.
 
   hataori uses whatever login the CLI has; it never handles the login itself.
 - On WSL: `command -v codex` must print a Linux executable, not a path under `/mnt/` (such as `/mnt/c/...`). A Windows install can come first on `PATH` there and fails when hataori starts it, for example with `node: not found`. Install the Linux Codex CLI inside WSL, or set `adapters.codex.command` to the absolute path of the Linux one.
-- A Discord application with a bot user:
-  - the **Message Content** privileged intent switched on in the Developer Portal (hataori also uses the Guilds, Guild Messages and Direct Messages intents, which need no switch);
-  - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files.
+- A Discord bot that is in your server, set up as below.
 
-### From the install to one channel taking orders
+### The Discord bot
+
+`hataori init` needs steps 1 to 3 from you. It checks steps 4 and 5, and shows the page to open when one is missing.
+
+1. Open the Developer Portal, https://discord.com/developers/applications, and log in with your Discord account. hataori takes requests from the account that owns the bot.
+2. Press **New Application**, give it a name, and create it. The bot gets the same name.
+3. Open **Bot** in the menu on the left. Under **Token**, press **Reset Token** and copy the token. Discord shows it only once. Whoever has it controls the bot, so do not post it anywhere.
+4. On the same page, under **Privileged Gateway Intents**, switch on **Message Content Intent** and press **Save Changes**. The other intents hataori uses need no switch.
+5. Add the bot to your server. Open this link with your application's id in it (**General Information**, **Application ID**):
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot+applications.commands&permissions=309237744704
+   ```
+
+   The page lists only the servers where you have the **Manage Server** permission. For another server, ask somebody who has it there to open the link. The link asks for the permissions the bot needs in the channel it serves, and no other: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files, Add Reactions.
+6. To call the bot in the channel, type `@`, begin its name, and pick it from the list that Discord shows.
+
+### Setting it up by hand
+
+This makes what `hataori init` makes. Set up [the bot](#the-discord-bot) first.
 
 1. Make an instance root. This example uses `$HOME/hataori-instance`; any directory works.
 
@@ -90,11 +130,14 @@ Then move `hataori` to a directory on your `PATH`, or write `./hataori` in the s
    chmod 600 "$HATAORI_ROOT/config/discord-token"
    ```
 
-3. Write `$HATAORI_ROOT/config/hataori.json` and `chmod 600` it. With Discord's Developer Mode on, copy the ids from the context menus.
+3. Write `$HATAORI_ROOT/config/hataori.json` and `chmod 600` it. Switch on Developer Mode in Discord's settings, then copy the ids from the context menus of your account, the channel and the bot. `ada` stands for you: any name does, the same in both places.
 
    ```json
    {
-     "owner": "<your Discord user id>",
+     "owner": "ada",
+     "people": [
+       {"name": "ada", "ids": ["discord:<your Discord user id>"]}
+     ],
      "trigger": "!hataori",
      "idle": "30m",
      "terminal_size": {"cols": 160, "rows": 60},
@@ -111,13 +154,16 @@ Then move `hataori` to a directory on your `PATH`, or write `./hataori` in the s
    }
    ```
 
-   To let a webhook post orders, add its id to the scope's `posters`. Every option is in [the configuration reference](docs/configuration.md).
+   To let a webhook post orders, list it under `people` with its id, and add its name to the scope's `people`. Every option is in [the configuration reference](docs/configuration.md).
 
    To run Codex only, without Claude Code, configure the `codex` adapter alone and name it in the scope:
 
    ```json
    {
-     "owner": "<your Discord user id>",
+     "owner": "ada",
+     "people": [
+       {"name": "ada", "ids": ["discord:<your Discord user id>"]}
+     ],
      "trigger": "!hataori",
      "idle": "30m",
      "scopes": [

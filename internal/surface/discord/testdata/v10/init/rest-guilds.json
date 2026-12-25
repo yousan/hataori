@@ -1,0 +1,26 @@
+{
+ "body": [
+  {
+   "id": "1000000000000000004",
+   "name": "name-10",
+   "permissions": "2248473465835073"
+  },
+  {
+   "id": "1000000000000000012",
+   "name": "name-11",
+   "permissions": "2248473465835073"
+  }
+ ],
+ "date": "2026-12-25T03:01:36Z",
+ "request": {
+  "method": "GET",
+  "path": "/users/@me/guilds"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": [
+  "id",
+  "name",
+  "permissions"
+ ]
+}

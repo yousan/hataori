@@ -1,0 +1,32 @@
+{
+ "body": {
+  "bot_public": false,
+  "bot_require_code_grant": false,
+  "flags": 8912896,
+  "id": "1000000000000000010",
+  "name": "name-1",
+  "owner": {
+   "id": "1000000000000000001",
+   "username": "name-2"
+  },
+  "team": null
+ },
+ "date": "2026-12-25T03:01:35Z",
+ "request": {
+  "method": "GET",
+  "path": "/applications/@me"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": [
+  "id",
+  "name",
+  "flags",
+  "bot_public",
+  "bot_require_code_grant",
+  "owner",
+  "team",
+  "owner.id",
+  "owner.username"
+ ]
+}
