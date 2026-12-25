@@ -118,7 +118,8 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	// an existing unlinked thread. It keeps the ordinary Start's checks.
 	if o, order := parseTrigger(f.Trigger, stripOwnMentions(in)); order {
 		if o.Repo == "" || o.Prompt == "" {
-			return f.refuseCall(in, "the order needs a repository and prompt")
+			f.refuseCall(in, "the order needs a repository and prompt")
+			return f.incompleteOrder(f.context(), in, o)
 		}
 		text, n, err := f.remember(f.context(), in.Ref, stripOwnMentions(in))
 		if err != nil {

@@ -74,8 +74,10 @@ characters (`internal/surface/slack/choice_blocks.go`; Discord's bound is 80 in
 - Agent/user/plugin output, logs, errors supplied by other layers, prompts,
   repository URLs, machine names, model/effort tokens, command/argument names,
   opaque tokens and CLI examples are not translated or evaluated.
-- Silent forbidden/bot/disabled-scope/missing-input paths have no message and
-  receive no invented entry. Runtime English behavior and tests are unchanged.
+- Silent forbidden/bot/disabled-scope paths have no message and receive no
+  invented entry. Since #3058 the owner's order without a repository or a
+  prompt is answered (`incompleteOrder`): its two entries are newer than the
+  inspected commit, and their expressions are the English fallback there.
 
 Run just this independent family with:
 

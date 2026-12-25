@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -358,10 +359,10 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		return nil
 	case o.Repo == "":
 		refuse("no repo:<url> on the trigger line")
-		return nil
+		return f.incompleteOrder(ctx, in, o)
 	case o.Prompt == "":
 		refuse("no prompt")
-		return nil
+		return f.incompleteOrder(ctx, in, o)
 	}
 	var n int64
 	if text, n, err = f.remember(ctx, in.Ref, text); err != nil {
@@ -374,6 +375,23 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 	ref := in.Ref
 	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 	return err
+}
+
+// incompleteOrder tells the owner, once, what their order lacks: o has no
+// repository or no prompt, and started nothing. Anyone else's order stays
+// unanswered, as every refusal of theirs does.
+func (f *FrontEnd) incompleteOrder(ctx context.Context, in surface.Inbound, o order) error {
+	if in.Author.Kind != surface.Person || !f.owner(in.Author) {
+		return nil
+	}
+	channel := in.Ref.Conv.Channel
+	if o.Repo == "" {
+		repo := cmp.Or(f.Scopes[channel].Repo, "<url>")
+		return f.refusedNotice(ctx, in, f.commandLine(channel, "command.new.no_repository", map[string]string{"trigger": f.Trigger, "repo": repo},
+			"Nothing was started: the order names no repository. Write it as `"+f.Trigger+" repo:"+repo+" what to do`."))
+	}
+	return f.refusedNotice(ctx, in, f.commandLine(channel, "command.new.no_prompt", map[string]string{"trigger": f.Trigger},
+		"Nothing was started: the order does not say what to do. Write it as `"+f.Trigger+" repo:<url> what to do`."))
 }
 
 // request is what asked for a Start: a trigger message, or a /new command.
@@ -463,10 +481,12 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	// on the trigger. An existing unlinked chat thread is linked in place.
 	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
 		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
+	// The owner is told of an agent hataori does not have; nobody else is.
+	told := r.author.Kind == surface.Person && f.owner(r.author)
 	switch {
 	// An agent local's machines[].agents forbids is refused too, and is
 	// answered below.
-	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent) && !errors.Is(startErr, session.ErrRefused):
+	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent) && !errors.Is(startErr, session.ErrRefused) && !told:
 		return 0, nil // the core logged it; nothing is shown to the author
 	case errors.Is(startErr, control.ErrUnknownEffort):
 		return 0, f.refuseEffort(ctx, r, o, n)
@@ -480,7 +500,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	// forbids, or a scope whose machines exclude local (#2546). So does the
 	// chat service, as when the driver's account may not open a thread
 	// (#3053); that is logged too, as the answer may be refused as well.
-	if id == 0 && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
+	if id == 0 && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused) || errors.Is(startErr, control.ErrUnknownAgent)) {
 		if errors.Is(startErr, surface.ErrRefused) {
 			f.Log.Error("trigger: the chat service refused the start", "scope", channel, "message", r.key, "err", startErr)
 		}
