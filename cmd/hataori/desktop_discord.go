@@ -241,6 +241,6 @@ func desktopLoadDiscord(ctx context.Context, root string, cfg *instance.Config) 
 	}
 	cfg.Drivers[discord.Name] = settings
 	cfg.People = next
-	cfg.Scopes = append(cfg.Scopes, instance.Scope{Key: record.Channel, Client: discord.Name, Enabled: true, Agent: cfg.Agent, Machines: []string{instance.LocalMachine}})
+	cfg.Scopes = append(cfg.Scopes, instance.Scope{Key: record.Channel, Client: discord.Name, FromApp: true, Enabled: true, Agent: cfg.Agent, Machines: []string{instance.LocalMachine}})
 	return nil
 }

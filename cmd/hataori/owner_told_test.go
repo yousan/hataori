@@ -13,11 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
-	"github.com/yousan/hataori/internal/dashboard"
 	"github.com/yousan/hataori/internal/desktopstate"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/relay"
