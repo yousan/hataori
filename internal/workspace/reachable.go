@@ -16,7 +16,8 @@ import (
 
 // CheckReachable is nil when git can read the repository at address without
 // asking anybody anything, as Maker's clone has to. It reads only the list of
-// refs, and writes nothing. Its error holds what git said, without a password
+// refs, and writes nothing itself; ssh may note the host's key, where the
+// person's own ssh configuration has it do so without asking. Its error holds what git said, without a password
 // that address has.
 func CheckReachable(ctx context.Context, address string) error {
 	if err := CheckAddress(address); err != nil {

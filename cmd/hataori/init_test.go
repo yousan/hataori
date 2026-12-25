@@ -680,16 +680,24 @@ func TestInitCheck(t *testing.T) {
 	}
 
 	// What init does not write, and hataori run refuses to start with.
-	for name, c := range map[string]struct{ add, want string }{
-		"driver":     {`"drivers":{"no-such-chat":{}}`, `FIX  drivers: this build of hataori has no "no-such-chat".`},
-		"forge":      {`"forges":{"no-such-forge":{}}`, `FIX  forges: this build of hataori has no "no-such-forge".`},
-		"token file": {`"forges":{"github":{"token_file":"gone"}}`, "FIX  github: "},
-		"plugin":     {`"plugins":[{"id":"p","path":"relative"}]`, "is not an absolute path"},
+	initAgentsOn(t, "in", "in")
+	for name, c := range map[string]struct {
+		add, want string
+		fixes     int
+	}{
+		"nothing":    {`"scopes":[{"key":"1","client":"discord","supervisor":{"agent":"codex"}}]`, "Everything is in order", 0},
+		"driver":     {`"drivers":{"no-such-chat":{}}`, `FIX  drivers: this build of hataori has no "no-such-chat".`, 1},
+		"forge":      {`"forges":{"no-such-forge":{}}`, `FIX  forges: this build of hataori has no "no-such-forge".`, 1},
+		"token file": {`"forges":{"github":{"token_file":"gone"}}`, "FIX  github: ", 1},
+		"supervisor": {`"scopes":[{"key":"1","client":"discord","supervisor":{"agent":"other"}}]`, `"other" is not under adapters`, 1},
+		"fallback":   {`"scopes":[{"key":"1","client":"discord","supervisor":{"agent":"claude-code","fallback":{"agent":"codex","effort":"no-such-effort"}}}]`, "supervisor.fallback", 1},
+		"dashboard":  {`"dashboard":{"web":{"listen":"127.0.0.1:0","url":"https://example.com","tls_cert":"gone.pem","tls_key":"gone.key"}}`, "tls_cert", 1},
+		"plugin":     {`"plugins":[{"id":"p","path":"relative"}]`, "is not an absolute path", 1},
 	} {
-		if err := os.WriteFile(filepath.Join(bare, instance.ConfigFile), []byte(`{"owner":"ada","trigger":"!hataori","idle":"30m","people":[{"name":"ada","ids":["discord:1"]}],"adapters":{"claude-code":{}},`+c.add+`}`), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(bare, instance.ConfigFile), []byte(`{"owner":"ada","trigger":"!hataori","idle":"30m","people":[{"name":"ada","ids":["discord:1"]}],"agent":"claude-code","adapters":{"claude-code":{},"codex":{}},`+c.add+`}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if code, out := runInit(t, d, nil, "--check", "--root", bare); code != exitError || !strings.Contains(out, c.want) || !strings.Contains(out, "1 thing to fix.") {
+		if code, out := runInit(t, d, nil, "--check", "--root", bare); (code == 0) != (c.fixes == 0) || !strings.Contains(out, c.want) || strings.Count(out, "FIX  ") != c.fixes {
 			t.Errorf("%s: exit %d\n%s", name, code, out)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/forge"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/plugin"
@@ -168,6 +169,28 @@ func checkRest(r *checkup, root string, cfg *instance.Config) {
 	}
 	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
 		fix(err)
+	}
+	// As much of the core as decides which model a fallback runs.
+	c := &core.Core{Agent: cfg.Agent, Model: cfg.Model, Effort: cfg.Effort, Agents: map[string]core.AgentDefaults{}, Scopes: map[string]core.Scope{}}
+	for name, d := range cfg.AgentDefaults {
+		c.Agents[name] = core.AgentDefaults{Model: d.Model, Effort: d.Effort}
+	}
+	for _, scope := range cfg.Scopes {
+		c.Scopes[scope.Key] = core.Scope{Agent: scope.Agent, Model: scope.Model, Effort: scope.Effort}
+	}
+	if err := checkSupervisorFallbacks(cfg.Scopes, adapters, c); err != nil {
+		fix(err)
+	}
+	if d := cfg.Dashboard; d != nil && d.Web != nil && d.Web.TLSCert != "" {
+		top, err := os.OpenRoot(root)
+		if err != nil {
+			fix(err)
+			return
+		}
+		defer top.Close()
+		if _, err := loadCert(top, d.Web.Key, d.Web.TLSCert, d.Web.TLSKey); err != nil {
+			fix(err)
+		}
 	}
 }
 
