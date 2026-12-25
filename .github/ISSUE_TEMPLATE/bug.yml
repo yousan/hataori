@@ -1,0 +1,28 @@
+name: Something is broken
+description: hataori did something it should not, or did not do something it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Leave out tokens, ids, private repository names and paths from your machine.
+  - type: textarea
+    id: saw
+    attributes:
+      label: What did you do, and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `hataori version`.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report draft
+      description: For a thread that failed, the output of `hataori report <thread>`. Read it before you paste it.

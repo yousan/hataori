@@ -1,0 +1,10 @@
+name: Question
+description: Can it do this? How do I do that?
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true

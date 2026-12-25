@@ -1,0 +1,21 @@
+name: My first hour with hataori
+description: You tried to set it up. Tell us how it went, also if you gave up.
+labels: ["documentation"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: What happened?
+      description: Where did you get stuck, what did you have to guess, and how far did you get? A few lines are enough.
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Your machine
+      placeholder: Ubuntu 24.04 on WSL2, macOS 26 on Apple silicon, a VPS with Debian 13
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent did you want to run?
+      options: [Claude Code, Codex, Both, Another one]
