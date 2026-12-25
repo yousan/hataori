@@ -54,11 +54,42 @@
 <p>サーバーへの招待は次の手順で行います。招待の URL は <code>hataori init</code> が作ります。</p></section>
 <section class="step"><h2>hataori init で設定する</h2><pre>hataori init</pre><p>頼みたいリポジトリのフォルダーで動かすと、そのリポジトリを候補に出します。聞かれるのは次の4つです。</p>
 <ol class="todo"><li><b>Paste the bot token</b><br>コピーしたトークンを貼って Enter。画面には何も出ませんが、入っています。<br>続けて <b>The bot is not in a server yet.</b> と出たら、一緒に出る URL を開いて、bot を自分のサーバーに招待します。必要な権限は選んであります</li>
-<li><b>Which channel … should it work in?</b><br>チャンネルの一覧が番号付きで出るので、使うチャンネルの番号を入れます。一覧に無いチャンネルは、bot から見えていません。権限が足りないときは、足りない権限の名前が出ます。チャンネルの設定で bot に許可すると、続きへ進めます</li>
+<li><b>Which channel … should it work in?</b><br>チャンネルの一覧が番号付きで出るので、使うチャンネルの番号を入れます。一覧に無いチャンネルは、bot から見えていません。サーバーがいくつもあるときは、先にサーバーを選びます。間違えたら <code>b</code> で戻れます。権限が足りないときは、足りない権限の名前が出ます。チャンネルの設定で bot に許可すると、続きへ進めます</li>
 <li><b>Which repository should it work on?</b><br>リポジトリの URL を <code>https://github.com/OWNER/REPO.git</code> の形で入れます</li>
 <li><b>The coding agent</b><br>Claude Code と Codex の両方にログインしていれば、どちらを使うか選びます</li></ol>
+<details><summary>実際の画面の例（名前は差し替えてあります）</summary><pre>The Discord bot
+Open https://discord.com/developers/applications.
+Make an application with New Application, or open one you have.
+On its Bot page, press Reset Token and copy the token.
+Paste the bot token (it does not show):
+The bot is my-hataori.
+It may read the text of messages.
+It will take requests from alice only.
+
+The Discord channel
+Which channel in my-server should it work in?
+  1) #dev
+  2) #general
+A channel that is not in the list is one the bot does not see.
+Number (1-2, r to read the list again): <b>1</b>
+In #dev the bot has all the permissions it needs.
+
+The repository
+Which repository should it work on? You can name another one in any request later.
+Address (Enter for https://github.com/alice/shop): <b>Enter</b>
+Git can read it.
+
+The coding agent
+These are installed and logged in. Which one should work?
+  1) Claude Code
+  2) Codex
+Number (1-2): <b>1</b>
+
+Done. This was written:
+  /home/alice/hataori-instance/config/hataori.json
+  /home/alice/hataori-instance/config/discord-token</pre></details>
 <p>設定ファイルを書くのは、最後の答えのあとです。途中で Ctrl-C を押せば、何も残りません。</p></section>
-<section class="step"><h2>動かして、頼む</h2><pre>hataori run --root ~/hataori-instance</pre><p>この画面は開いたままにします。次に、選んだチャンネルで頼みます。</p><pre class="say">@botの名前 README を読んで、何をするプロジェクトか教えて</pre>
+<section class="step"><h2>動かして、頼む</h2><pre>hataori run --root ~/hataori-instance</pre><p>この画面は開いたままにします。<code>connected as … serving #…</code> と出たら、つながっています。次に、選んだチャンネルで頼みます。</p><pre class="say">@botの名前 README を読んで、何をするプロジェクトか教えて</pre>
 <p><code>@</code> を打つと出る候補から、bot を選んでください。文字で <code>@名前</code> と打っただけでは届きません。発言にスレッドが付き、答えはその中に返ってきます。続きはスレッドに書くだけです。日本語で頼めば、日本語で返ってきます。</p><p>返事が来たら、次は小さな直しを頼んでみてください。</p><pre class="say">@botの名前 README の誤字を探して、直した PR を開いて</pre></section>
 <section class="step"><h2>うまくいかないとき</h2><pre>hataori init --check --root ~/hataori-instance</pre><p>設定を順に調べて、直す所に <b>FIX</b> と出します。何も書き換えません。それでも動かないときは、<a href="https://github.com/yousan/hataori/issues/new?template=first-hour.yml">どこで止まったか</a>を教えてください。日本語で構いません。</p></section>
 <section class="step"><h2>使う前に知っておくこと</h2><ul class="limits"><li>頼んだ内容は、自分のユーザー権限で実行されます。初期設定では、エージェントは確認を求めずにコマンドを動かします</li><li>チャンネルは非公開に。個人の定額プランのログインでは、頼めるのは自分だけです</li><li>くわしくは「<a href="/hataori/ja/#safe">マシンを任せる前に</a>」を読んでください</li></ul></section>
