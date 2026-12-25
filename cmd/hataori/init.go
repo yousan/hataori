@@ -605,7 +605,18 @@ func (s *setup) channelIn(ctx context.Context, look *discord.Inspector, server d
 	if others {
 		letters = append(letters, "b to go back to the servers")
 	}
-	for {
+	for first := true; ; first = false {
+		if !first {
+			now, ok, err := serverNow(ctx, look, server)
+			if err != nil {
+				return discord.Channel{}, false, err
+			}
+			if !ok {
+				s.say("The bot is not in %s any more.", clean(server.Name))
+				return discord.Channel{}, false, nil
+			}
+			server = now
+		}
 		all, err := look.Channels(ctx, server, bot.ID)
 		if err != nil {
 			return discord.Channel{}, false, err
@@ -647,6 +658,21 @@ func (s *setup) channelIn(ctx context.Context, look *discord.Inspector, server d
 	}
 }
 
+// serverNow is server read again: what the bot may do in its channels starts
+// from what its roles allow in the whole server, which may have been changed
+// too. False when the bot is no longer in it.
+func serverNow(ctx context.Context, look *discord.Inspector, server discord.Server) (discord.Server, bool, error) {
+	all, err := look.Servers(ctx)
+	if err != nil {
+		return server, false, err
+	}
+	i := slices.IndexFunc(all, func(v discord.Server) bool { return v.ID == server.ID })
+	if i < 0 {
+		return server, false, nil
+	}
+	return all[i], true, nil
+}
+
 func permissionFix(c discord.Channel) string {
 	return fmt.Sprintf("In #%s the bot lacks: %s.", clean(c.Name), strings.Join(c.Missing, ", "))
 }
@@ -665,6 +691,10 @@ func (s *setup) askPermissions(ctx context.Context, look *discord.Inspector, ser
 		}
 		if strings.EqualFold(line, "r") {
 			return c, false, nil
+		}
+		var ok bool
+		if server, ok, err = serverNow(ctx, look, server); err != nil || !ok {
+			return c, false, err
 		}
 		now, err := look.Channels(ctx, server, bot.ID)
 		if err != nil {

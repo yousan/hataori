@@ -64,6 +64,9 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 			r.ok("Git can read %s.", clean(repo))
 		}
 	}
+	if len(cfg.Adapters) == 0 {
+		r.fix(`adapters: no coding agent is named. Write "adapters": {"claude-code": {}} or "adapters": {"codex": {}}.`)
+	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Adapters)) {
 		settings := cfg.Adapters[name]
 		i := slices.IndexFunc(initAgents, func(a initAgent) bool { return a.name == name })

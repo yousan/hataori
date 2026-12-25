@@ -330,6 +330,17 @@ func TestInitFromNothing(t *testing.T) {
 	p.sees("2) #name-9")
 	p.answers("Number (1-5", "2")
 	p.sees("In #name-9 the bot lacks: Create Public Threads.")
+	// Allowed in the channel, but now a role takes another one in the whole server.
+	d.set(func(path string, body any) any {
+		if path == "/users/@me/guilds" {
+			for _, v := range body.([]any) {
+				v.(map[string]any)["permissions"] = "2248473465835009" // the captured ones without Add Reactions
+			}
+		}
+		return body
+	})
+	p.types("")
+	p.sees("In #name-9 the bot lacks: Add Reactions.")
 	d.set(nil)
 	p.types("")
 	p.sees("has all the permissions")
@@ -606,6 +617,18 @@ func TestInitCheck(t *testing.T) {
 		t.Errorf("a new setup: exit %d\n%s", code, out)
 	}
 	sameTree(t, before, filesUnder(t, root))
+
+	// Without an agent hataori run refuses to start, so the check does not pass it.
+	bare := filepath.Join(t.TempDir(), "bare")
+	if err := os.MkdirAll(filepath.Join(bare, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, instance.ConfigFile), []byte(`{"owner":"ada","trigger":"!hataori","idle":"30m","people":[{"name":"ada","ids":["discord:1"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := runInit(t, d, nil, "--check", "--root", bare); code != exitError || !strings.Contains(out, "FIX  adapters: no coding agent is named.") {
+		t.Errorf("no agent: exit %d\n%s", code, out)
+	}
 
 	// All of it broken at once: each is said, each on one line.
 	initAgentsOn(t, "out", "")
