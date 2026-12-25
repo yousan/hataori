@@ -10,6 +10,8 @@
 - **Agents ask in the thread.** Answer with a button or a message, from any device that runs Discord.
 - **Nothing in between.** Orders go from Discord to your machine. There is no hataori account and no hataori server.
 
+An order runs commands on your machine as your user, and by default agents do not ask first. Keep the channel private, and read [what to know before you give it your machine](https://yousan.github.io/hataori/#safe).
+
 hataori is built by giving orders to hataori: of the 1,426 pull requests merged in its first six weeks, at least 949 came out of its own threads ([how that is counted](https://yousan.github.io/hataori/#cloth)).
 
 ## Status
