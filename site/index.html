@@ -87,7 +87,16 @@
           <div><h3>Choose Orca</h3><ul><li>You want a desktop app with diffs, an editor and a mobile companion.</li><li>You use agents beyond Claude Code and Codex.</li><li>You want Slack, Linear or GitHub to start work today.</li></ul></div>
           <div><h3>Choose hataori</h3><ul><li>Your day, or your team’s, already happens in Discord.</li><li>You want Discord to reach your machine without another service’s account.</li><li>You want one Go program that runs on a server, with no desktop app.</li></ul></div>
         </div>
-        <p class="fine">From Orca’s site, docs and source as read on 23 December 2026. <a href="https://orca.dev/">orca.dev</a></p>
+        <h3 class="sub">Close relatives</h3>
+        <dl class="kin">
+          <div><dt><a href="https://github.com/remorses/kimaki">Kimaki</a></dt><dd>The nearest one: a Discord channel is a project and a thread is a session, driven by OpenCode. Pick it if you use OpenCode, or want a setup of about a minute.</dd></div><div><dt><a href="https://github.com/chenhg5/cc-connect">cc-connect</a></dt><dd>Connects many agents to more than ten chat services. Pick it if your chat is Feishu, Telegram, LINE or another that hataori does not speak.</dd></div><div><dt><a href="https://code.claude.com/docs/en/channels">Claude Code channels</a></dt><dd>Built into Claude Code: chat messages reach the session you already have open. Pick it if one session is enough.</dd></div>
+        </dl>
+        <p class="fine">From Orca’s site, docs and source as read on 23 December 2026, and the others’ own documentation as read on 25 December 2026. <a href="https://orca.dev/">orca.dev</a></p>
+      </section>
+
+      <section id="safe">
+        <h2>Before you give it your machine</h2>
+        <ul class="limits safe"><li>An order runs commands on your machine as your user. By default, agents use their tools without asking first.</li><li>A clone keeps agents out of each other’s files. It is not a sandbox. Use a separate user or a virtual machine if you want a wall.</li><li>Use a private channel. Messages from people you have not listed never reach an agent.</li><li>What is written in a thread stays in Discord. Do not use it for code you could not show Discord.</li><li>Whether a subscription may be used this way is for Anthropic’s and OpenAI’s terms to say, and their policies have changed this year. hataori starts their unmodified CLIs with your own login; an API key is the plainer choice.</li></ul>
       </section>
 
       <section id="start">

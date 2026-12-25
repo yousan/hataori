@@ -85,9 +85,18 @@
         <p class="intro">どちらも、複数のエージェントを別々の作業コピーで動かせます。機能は Orca のほうがずっと多く、良い道具です。どこで仕事をしたいかで選んでください。</p>
         <div class="choose">
           <div><h3>Orca が向いている人</h3><ul><li>差分やエディタ、スマホ版のあるデスクトップアプリがほしい</li><li>Claude Code と Codex 以外のエージェントも使う</li><li>Slack・Linear・GitHub から今すぐ頼みたい</li></ul></div>
-          <div><h3>hataori が向いている人</h3><ul><li>自分やチームの毎日が、もう Discord の中にある</li><li>別のサービスのアカウントを挟まずに、Discord から自分のマシンへ頼みたい</li><li>サーバーに置ける、Go のプログラム1つで済ませたい</li></ul></div>
+          <div><h3>hataori が向いている人</h3><ul><li>ふだんのやり取りを、もう Discord でしている</li><li>別のサービスのアカウントを挟まずに、Discord から自分のマシンへ頼みたい</li><li>サーバーに置ける、Go のプログラム1つで済ませたい</li></ul></div>
         </div>
-        <p class="fine">Orca のサイト・資料・ソースを2026年12月23日に読んだ内容です。 <a href="https://orca.dev/">orca.dev</a></p>
+        <h3 class="sub">ほかの似たツール</h3>
+        <dl class="kin">
+          <div><dt><a href="https://github.com/remorses/kimaki">Kimaki</a></dt><dd>いちばん近いツールです。Discord のチャンネルがプロジェクト、スレッドがセッションになり、中で OpenCode が動きます。OpenCode を使う人、1分ほどで設定を終えたい人はこちらを。</dd></div><div><dt><a href="https://github.com/chenhg5/cc-connect">cc-connect</a></dt><dd>多くのエージェントを、10を超えるチャットにつなぎます。LINE や Telegram、Feishu など、hataori が対応していないチャットを使う人はこちらを。</dd></div><div><dt><a href="https://code.claude.com/docs/en/channels">Claude Code の channels</a></dt><dd>Claude Code に付いている機能です。いま開いているセッションに、チャットの発言が届きます。セッションが1つで足りる人はこちらを。</dd></div>
+        </dl>
+        <p class="fine">Orca はサイト・資料・ソースを2026年12月23日に、ほかの3つはそれぞれの公式の説明を12月25日に読んだ内容です。 <a href="https://orca.dev/">orca.dev</a></p>
+      </section>
+
+      <section id="safe">
+        <h2>マシンを任せる前に</h2>
+        <ul class="limits safe"><li>頼んだ内容は、自分のマシンの上で、自分のユーザー権限で実行されます。初期設定では、エージェントは確認を求めずにコマンドを動かします。</li><li>clone を分けるのは、作業がぶつからないようにするためです。隔離ではありません。隔離したいときは、専用のユーザーか仮想マシンで動かしてください。</li><li>チャンネルは非公開に。登録していない人の発言は、エージェントに届きません。</li><li>スレッドに書いたことは Discord に残ります。Discord に見せられないコードには使わないでください。</li><li>定額プランをこの形で使ってよいかを決めるのは、Anthropic と OpenAI の規約です。扱いは今年も変わっています。hataori は、改造していない公式の CLI を本人のログインで起動します。迷うときは、API キーで使うほうがはっきりしています。</li></ul>
       </section>
 
       <section id="start">
