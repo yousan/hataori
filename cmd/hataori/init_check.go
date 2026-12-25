@@ -52,6 +52,9 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 		return false, nil
 	}
 	r.ok("%s can be read.", path)
+	if err := instance.CheckDirs(root); err != nil {
+		r.fix("%s. Move it away; hataori makes its own directory there.", clean(err.Error()))
+	}
 
 	if settings, ok := cfg.Drivers[discord.Name]; ok {
 		s.checkDiscord(ctx, r, root, cfg, settings)
@@ -291,6 +294,8 @@ func (s *setup) checkDiscord(ctx context.Context, r *checkup, root string, cfg *
 		switch {
 		case i < 0:
 			r.fix("The bot sees no channel with the id %s. Correct the id, or give the bot View Channel there.", clean(scope.Key))
+		case !all[i].channel.Text:
+			r.fix("%s is not a text channel. Name the id of a text channel in its place.", clean(all[i].channel.Name))
 		case len(all[i].channel.Missing) > 0:
 			r.fix("%s %s", permissionFix(all[i].channel), permissionHow)
 		default:

@@ -679,6 +679,27 @@ func TestInitCheck(t *testing.T) {
 		t.Errorf("no agent: exit %d\n%s", code, out)
 	}
 
+	// A file where hataori run wants a directory, and a channel with no threads.
+	if err := os.WriteFile(filepath.Join(root, "workspaces"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.set(func(path string, body any) any {
+		list, _ := body.([]any)
+		for _, v := range list {
+			if m := v.(map[string]any); m["id"] == initTestChannel {
+				m["type"] = 2 // voice
+			}
+		}
+		return body
+	})
+	code, out = runInit(t, d, nil, "--check", "--root", root)
+	if code != exitError || !strings.Contains(out, "workspaces: exists and is not a directory") || !strings.Contains(out, "is not a text channel") || strings.Count(out, "FIX  ") != 2 {
+		t.Errorf("a file and a voice channel: exit %d\n%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(root, "workspaces")); err != nil {
+		t.Fatal(err)
+	}
+
 	// What init does not write, and hataori run refuses to start with.
 	initAgentsOn(t, "in", "in")
 	for name, c := range map[string]struct {

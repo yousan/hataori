@@ -49,10 +49,7 @@ func (in *Instance) open() error {
 	for _, d := range dirs {
 		err := in.Root.Mkdir(d, 0o700)
 		if errors.Is(err, fs.ErrExist) {
-			var st fs.FileInfo
-			if st, err = in.Root.Stat(d); err == nil && !st.IsDir() {
-				err = errors.New("exists and is not a directory")
-			}
+			err = checkDir(in.Root, d)
 		}
 		if err != nil {
 			return fmt.Errorf("instance: create %s: %w", d, err)
@@ -70,6 +67,33 @@ func (in *Instance) open() error {
 		return fmt.Errorf("instance: lock %s: %w", filepath.Join(in.Path, LockFile), err)
 	}
 	in.lock = f
+	return nil
+}
+
+func checkDir(r *os.Root, name string) error {
+	st, err := r.Stat(name)
+	if err == nil && !st.IsDir() {
+		err = errors.New("exists and is not a directory")
+	}
+	return err
+}
+
+// CheckDirs is what Open would say of the directories under root that are
+// there already. It makes none.
+func CheckDirs(root string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, d := range dirs {
+		if _, err := r.Lstat(d); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := checkDir(r, d); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Join(root, d), err)
+		}
+	}
 	return nil
 }
 
