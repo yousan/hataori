@@ -52,8 +52,8 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 		return false, nil
 	}
 	r.ok("%s can be read.", path)
-	if err := instance.CheckDirs(root); err != nil {
-		r.fix("%s. Move it away; hataori makes its own directory there.", clean(err.Error()))
+	if err := instance.CheckExisting(root); err != nil {
+		r.fix("%s. Move it away; hataori makes its own there.", clean(err.Error()))
 	}
 
 	if settings, ok := cfg.Drivers[discord.Name]; ok {

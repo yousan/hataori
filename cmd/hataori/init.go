@@ -270,6 +270,9 @@ func (s *setup) refuseExisting(root string) error {
 		}
 		return fmt.Errorf("%s exists, and is not overwritten; move it away, or name another directory with --root", path)
 	}
+	if err := instance.CheckExisting(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w; move it away, or name another directory with --root", err)
+	}
 	return nil
 }
 

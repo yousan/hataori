@@ -700,6 +700,16 @@ func TestInitCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The same of the lock file, and before init asks for anything.
+	taken := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(taken, instance.LockFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out = runInit(t, d, map[string]string{initTokenEnv: initTestToken}, "--root", taken, "--channel", initTestChannel, "--repo", repo)
+	if _, err := os.Lstat(filepath.Join(taken, "config")); code != exitError || !strings.Contains(out, "cannot be opened") || err == nil {
+		t.Errorf("a directory for the lock file: exit %d\n%s", code, out)
+	}
+
 	// What init does not write, and hataori run refuses to start with.
 	initAgentsOn(t, "in", "in")
 	for name, c := range map[string]struct {

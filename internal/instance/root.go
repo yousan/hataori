@@ -78,9 +78,9 @@ func checkDir(r *os.Root, name string) error {
 	return err
 }
 
-// CheckDirs is what Open would say of the directories under root that are
-// there already. It makes none.
-func CheckDirs(root string) error {
+// CheckExisting is what Open would say of the directories and the lock file
+// that are under root already. It makes nothing, and does not take the lock.
+func CheckExisting(root string) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -94,7 +94,14 @@ func CheckDirs(root string) error {
 			return fmt.Errorf("%s: %w", filepath.Join(root, d), err)
 		}
 	}
-	return nil
+	f, err := r.OpenFile(LockFile, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s cannot be opened: %w", filepath.Join(root, LockFile), err)
+	}
+	return f.Close()
 }
 
 func readConfig(r *os.Root) (*Config, error) {
