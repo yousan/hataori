@@ -19,3 +19,9 @@ body:
     attributes:
       label: Which agent did you want to run?
       options: [Claude Code, Codex, Both, Another one]
+  - type: textarea
+    id: check
+    attributes:
+      label: What does hataori init --check say?
+      description: Optional. Run `hataori init --check --root ~/hataori-instance`, or the directory you chose, and paste the lines. It does not print the bot token, but it does name your bot, channel, repository and home directory. Change those if they are private.
+      render: text
