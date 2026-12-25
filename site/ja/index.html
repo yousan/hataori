@@ -3,20 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>hataori — いつものチャットから、コーディングエージェントに指示を。</title>
-  <meta name="description" content="Discord のスレッドから Claude Code と Codex に指示。1スレッドに1セッション、1作業ディレクトリ。複数のタスクを並行して進める、オープンソースのツールです。">
-  <meta name="color-scheme" content="light dark">
+  <title>hataori — ひとつのチャットで、3つのエージェント。</title>
+  <meta name="description" content="Discord から Claude Code と Codex を並べて動かす。スレッドごとに専用のエージェントと専用の clone。自分のマシンで動くオープンソース。">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e1a30">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ja_JP">
-  <meta property="og:title" content="hataori — いつものチャットから、コーディングエージェントに指示を。">
-  <meta property="og:description" content="Discord のスレッドごとにエージェントと作業場所を用意。依頼も進捗も結果も、同じ会話に残ります。">
+  <meta property="og:title" content="hataori — ひとつのチャットで、3つのエージェント。">
+  <meta property="og:description" content="Discord から Claude Code と Codex を並べて動かす。スレッドごとに専用のエージェントと専用の clone。自分のマシンで動くオープンソース。">
   <meta property="og:url" content="https://yousan.github.io/hataori/ja/">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="hataori — チャットからエージェントを動かす">
-  <meta name="twitter:description" content="1スレッド = 1セッション = 1作業ディレクトリ。Discord から Claude Code と Codex に仕事を任せられます。">
+  <meta property="og:image" content="https://yousan.github.io/hataori/media/card-ja.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://yousan.github.io/hataori/ja/">
   <link rel="alternate" hreflang="en" href="https://yousan.github.io/hataori/">
   <link rel="alternate" hreflang="ja" href="https://yousan.github.io/hataori/ja/">
+  <link rel="preload" href="/hataori/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/hataori/style.css">
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-35B04HK273"></script>
   <script>
@@ -25,83 +28,84 @@
     gtag('js', new Date());
     gtag('config', 'G-35B04HK273');
   </script>
+  <script src="/hataori/page.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#main">本文へ移動</a>
+  <a class="skip" href="#main">本文へ</a>
   <div class="wrap">
     <header>
-      <a class="brand" href="/hataori/ja/" aria-label="hataori ホーム"><span class="mark" aria-hidden="true"></span>hataori</a>
-      <nav aria-label="メインナビゲーション">
-        <a class="wide" href="#features">できること</a>
-        <a class="wide" href="#compare">他のツールとの違い</a>
-        <a href="https://github.com/yousan/hataori">GitHub ↗</a>
-        <a class="language" href="/hataori/" lang="en" hreflang="en">English</a>
+      <a class="brand" href="/hataori/ja/"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</a>
+      <nav>
+        <a class="wide" href="#run">実際の記録</a>
+        <a class="wide" href="#cloth">作り方</a>
+        <a class="wide" href="#start">導入</a>
+        <a href="https://github.com/yousan/hataori">GitHub</a>
+        <a href="/hataori/" lang="en" hreflang="en">English</a>
       </nav>
     </header>
     <main id="main">
-      <section class="hero" aria-labelledby="headline" style="border-top: 0">
-        <p class="eyebrow">Open source · Agents in your chat</p>
-        <h1 id="headline"><span class="phrase">いつものチャットを、</span><br><span class="phrase">エージェントの</span><em class="phrase">司令室に。</em></h1>
-        <p class="lede">Discord で依頼すると、エージェントが専用の作業場所で仕事を始め、同じスレッドに報告します。複数のタスクを並行して進め、外出先ではスマホから続きを。</p>
-        <div class="actions">
-          <a class="button primary" href="https://github.com/yousan/hataori#getting-started">はじめる <span aria-hidden="true">↗</span></a>
-          <a class="button" href="https://github.com/yousan/hataori">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-        <p class="hero-note">Claude Code + Codex · 自分のマシンで、ログイン済みの CLI をそのまま</p>
-      </section>
-
-      <figure class="demo" aria-labelledby="demo-heading">
-        <figcaption>
-          <p class="section-label">依頼する場所は、いつものチャット</p>
-          <h2 id="demo-heading">依頼から結果まで、<br>ひとつのスレッドに。</h2>
-          <p>許可したメンバーなら誰でも依頼できます。やりとりはスレッドに残るので、後から参加した人も経緯を追えます。</p>
-          <div class="equation" aria-label="1スレッドに1セッションと1作業場所"><span>1スレッド</span> = <span>1セッション</span> = <span>1作業場所</span></div>
-          <p class="small">架空の会話例です。以下の PR は説明用のサンプルです。</p>
-        </figcaption>
-        <div class="thread">
-          <div class="thread-top">スレッド · 空の入力に対応する</div>
-          <ol aria-label="会話のサンプル">
-            <li><span class="speaker">あなた</span><p>空の入力に対応して、回帰テストも追加して。</p></li>
-            <li><span class="speaker">エージェント · 進捗</span><p>空の入力をチェックしていない箇所が見つかりました。</p></li>
-            <li><span class="speaker">エージェント · 進捗</span><p>失敗するテストを追加してから、バリデーションを修正しました。</p></li>
-            <li><span class="speaker">エージェント · 完了</span><p>テストが通りました。レビュー用の PR を用意しました。</p><p><a class="pr-link" href="#example-pr">サンプルの PR を見る <span aria-hidden="true">↗</span></a></p></li>
-          </ol>
-          <div class="example-pr" id="example-pr"><h3>サンプル PR：空の入力に対応</h3><p>空の入力のチェックと回帰テストを追加。説明用の例で、実際の PR ではありません。</p></div>
-        </div>
+      <div class="hero">
+        <h1><span>ひとつのチャットで、</span><span>3つのスレッド。</span><span>3つのエージェント。</span></h1>
+        <p class="lede">Discord に1行書いて頼むと、hataori がスレッドを開き、エージェントごとに専用の clone を用意します。できあがった PR は同じスレッドに届きます。</p>
+        <div class="get"><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="コピーした">コピー</button></div><a class="button" href="#start">導入する</a></div>
+        <p class="fine" style="margin-top:0">Linux と macOS で動きます。使うのは自分のマシンと、いま使っている Claude Code・Codex のログインだけです。</p>
+      </div>
+      <figure class="film">
+        <video src="/hataori/media/hataori-ja.mp4" poster="/hataori/media/poster-ja.jpg" width="1920" height="1080" autoplay muted loop playsinline controls preload="metadata"></video>
       </figure>
 
-      <section id="features" aria-labelledby="features-heading">
-        <div class="section-heading"><p class="section-label">並行して進めても、会話は混ざらない</p><h2 id="features-heading">仕事ごとに、エージェントの居場所を。</h2></div>
-        <div class="features">
-          <article><span class="feature-number" aria-hidden="true">01 / WORKSPACE</span><h3>スレッドごとに作業場所を</h3><p>ひとつのスレッドが、ひとつのセッションと専用のクローンを持ちます。別の仕事は別のスレッドへ。それぞれの会話を追いながら、並行して進められます。</p></article>
-          <article><span class="feature-number" aria-hidden="true">02 / YOUR AGENTS</span><h3>使っているエージェントを、そのまま</h3><p>インストール済みの Claude Code と Codex を、今のサブスクリプションや API のログインで動かします。認証は CLI に任せ、hataori はあなたのユーザーでエージェントを起動します。</p></article>
-          <article><span class="feature-number" aria-hidden="true">03 / SUPERVISOR</span><h3>チャンネルを見守る supervisor</h3><p>任意で有効にする Claude Code の supervisor が、各ターンの結果を見て、メモやリマインダーを残し、次の仕事を提案・開始します。権限、自律性、予算は設定で制限できます。Codex の supervisor は未対応です。</p></article>
+      <section id="run">
+        <h2><span class="nb">3つ頼んで、</span><span class="nb">PR が3本。85秒。</span></h2>
+        <p class="intro">動画に映っている記録です。練習用のリポジトリに、小さな仕事を2秒足らずで3つ頼みました。時刻は最初の依頼からの秒数です。会話は英語で行いました。 動画はこの記録の早送りです。チャット画面は記録をもとに描き直したもの、端末は実際の画面です。</p>
+        <ol class="run">
+        <li style="--c:#ee6b4d"><h3>クーポンの追加</h3><p>Claude Code</p><dl><dt>0s</dt><dd>「クーポンを追加して。書く前に、端数の丸め方を聞いて」</dd><dt>36s</dt><dd>質問が2つ届く。端数は切り捨てか、四捨五入か、偶数丸めか。知らないコードが来たらどうするか。</dd><dt>57s</dt><dd>スレッドで答える。「1. 切り捨て 2. ValueError」</dd><dt>85s</dt><dd><span class="pr">PR が届く。</span>テストは6件とも通過。</dd></dl></li>
+        <li style="--c:#eab04a"><h3>push のたびにテスト</h3><p>Codex</p><dl><dt>1s</dt><dd>「GitHub Actions で、push のたびにテストを回して」</dd><dt>15s</dt><dd>「テストの構成を見て、ワークフローを足し、PR を開きます」</dd><dt>70s</dt><dd><span class="pr">PR が届く。</span>手元のテストは通過、Actions は順番待ち。</dd></dl></li>
+        <li style="--c:#7fb4e0"><h3>レシートを出すコマンド</h3><p>Claude Code</p><dl><dt>1s</dt><dd>「<code>python -m shop cart.json</code> でレシートを出して。テストも」</dd><dt>53s</dt><dd><span class="pr">PR が届く。</span>テストは6件とも通過。代わりに決めたことも書いてある。</dd></dl></li>
+        </ol>
+      </section>
+
+      <section id="cloth">
+        <h2><span class="nb">hataori は、</span><span class="nb">hataori で織られている</span></h2>
+        <p class="intro">hataori の開発は、hataori に頼んで進めています。下の布の1段は、マージした PR 1本です。下から順に織ってあります。段を選ぶと、その PR が開きます。</p>
+        <div class="cloth" data-agents="スレッドまで追えないもの|Claude Code のスレッド|Codex のスレッド"><canvas role="img" aria-label="6週間でマージされた1,426本の PR を、6反の布として描いた図"></canvas><div class="tip" hidden></div></div>
+        <div class="weeks" aria-hidden="true"><span>11/12<i>〜18</i></span><span>11/19<i>〜25</i></span><span>11/26<i>〜12/2</i></span><span>12/3<i>〜9</i></span><span>12/10<i>〜16</i></span><span>12/17<i>〜23</i></span></div>
+        <ul class="key"><li><i style="--c:#ee6b4d"></i>Claude Code のスレッド 457本</li><li><i style="--c:#eab04a"></i>Codex のスレッド 492本</li><li><i style="--c:#8a93a5"></i>スレッドまで追えないもの 477本</li></ul>
+        <p class="fine">2026年12月23日までにマージした1,426本。PR を開いてから30分以内に、その URL が hataori のスレッドに出たものを「追えた」と数えています。hataori 自身で開発を回し始めたのは11月19日なので、最初の布はほとんどが追えないものです。</p>
+      </section>
+
+      <section id="facts">
+        <h2>スレッドごとに手に入るもの</h2>
+        <div class="facts">
+          <div><h3>専用の clone</h3><p>スレッドが10本なら、作業ディレクトリも10個。エージェント同士がファイルを取り合いません。</p></div><div><h3>質問もスレッドに届く</h3><p>判断が要るときは、その場で聞いてきます。ボタンか返信で答えるだけ。Discord を開ける端末なら、どれからでも答えられます。</p></div><div><h3>再起動しても続く</h3><p>デーモンを止めても、動いているエージェントは止まりません。止まっている間の投稿も、あとで順番に1回ずつ実行します。</p></div><div><h3>間に何も挟まない</h3><p>依頼は Discord から自分のマシンへ直接届きます。hataori のアカウントもサーバーもありません。</p></div><div><h3>じっくり見るためのダッシュボード</h3><p>全スレッドの経過と動いている端末を、ブラウザで見られます。離れたマシンなら SSH 越しに。</p></div><div><h3>ログインは自分のもの</h3><p>インストール済みの CLI をそのまま起動します。個人の定額プランのログインなら、頼めるのは自分と、自分が設定した自動化だけです。</p></div>
         </div>
       </section>
 
-      <section id="compare" aria-labelledby="compare-heading">
-        <div class="section-heading"><p class="section-label">他のツールとの違い</p><h2 id="compare-heading">どこから仕事を進めたいか。</h2><p>Orca と cmux は、自分のマシン上の専用アプリにエージェントを並べます。hataori はチャットのスレッドを、指示と報告の窓口にします。</p></div>
-        <div class="comparisons">
-          <article class="comparison"><h3>Orca</h3><p>複数の worktree とエージェントをまとめて扱う開発環境。リモート実行やモバイルアプリに加え、Slack などから仕事を受ける bot も提供しています。</p><div class="sources"><a href="https://onorca.dev/">公式サイト ↗</a><a href="https://github.com/stablyai/orca">ソース ↗</a></div></article>
-          <article class="comparison"><h3>cmux</h3><p>縦タブ、分割ペイン、エージェントの通知を備える macOS ネイティブのターミナル。SSH での作業に対応し、iOS アプリもベータ提供されています。</p><div class="sources"><a href="https://cmux.com/">公式サイト ↗</a><a href="https://github.com/manaflow-ai/cmux">ソース ↗</a></div></article>
-          <article class="comparison ours"><h3>hataori</h3><p>主な操作場所は Discord のスレッド。スレッドごとにセッションと作業ディレクトリを持ち、必要に応じてチャンネルの supervisor や Web ダッシュボードを使えます。</p><div class="sources"><a href="https://github.com/yousan/hataori">ソース ↗</a></div></article>
+      <section id="choose">
+        <h2>hataori と Orca、どちらを選ぶか</h2>
+        <p class="intro">どちらも、複数のエージェントを別々の作業コピーで動かせます。機能は Orca のほうがずっと多く、良い道具です。どこで仕事をしたいかで選んでください。</p>
+        <div class="choose">
+          <div><h3>Orca が向いている人</h3><ul><li>差分やエディタ、スマホ版のあるデスクトップアプリがほしい</li><li>Claude Code と Codex 以外のエージェントも使う</li><li>Slack・Linear・GitHub から今すぐ頼みたい</li></ul></div>
+          <div><h3>hataori が向いている人</h3><ul><li>自分やチームの毎日が、もう Discord の中にある</li><li>別のサービスのアカウントを挟まずに、Discord から自分のマシンへ頼みたい</li><li>サーバーに置ける、Go のプログラム1つで済ませたい</li></ul></div>
         </div>
-        <p class="source-date">各ツールの公式サイトと公開リポジトリを <time datetime="2026-11-27">2026年11月27日</time>に確認。Orca の onorca.dev は <a href="https://orca.dev/">orca.dev</a> に転送されます。どちらもデスクトップ以外からの利用に対応しています。違いは、日々の仕事をどこで進めるかです。</p>
+        <p class="fine">Orca のサイト・資料・ソースを2026年12月23日に読んだ内容です。 <a href="https://orca.dev/">orca.dev</a></p>
       </section>
 
-      <section id="status" aria-labelledby="status-heading">
-        <div class="section-heading"><span class="status-badge">開発中</span><h2 id="status-heading">今、できること。</h2></div>
-        <div class="status-grid">
-          <div><h3>実装済み</h3><ul><li>Discord のスレッドで Claude Code と Codex を実行。</li><li>進捗と最終回答の投稿、質問への回答、ファイルの受け渡し、停止操作。</li><li>デーモンの再起動をまたぐセッションの維持と、スリープ後の再開。</li><li>Web ダッシュボードと、任意で有効にする Claude Code の supervisor。</li><li>Linux と macOS を CI でテスト。Windows は現在未対応。</li></ul></div>
-          <div><h3>これから</h3><ul><li>次は Slack。Microsoft Teams も対応を予定。</li><li>インストーラーとリリースバイナリはまだありません。ソースからビルドしてください。macOS 向けには CI のビルド成果物もあります。</li><li>導入には、ログイン済みのエージェント CLI と Discord bot の準備が必要です。</li></ul></div>
-        </div>
-      </section>
+      <section id="start">
+        <h2>導入する</h2>
+        <ol class="steps">
+        <li><div><h3>本体を入れる</h3><p>チェックサムを確かめてから <code>~/.local/bin</code> に置きます。</p><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="コピーした">コピー</button></div></div></li>
+        <li><div><h3>Discord の bot をつなぐ</h3><p>bot を作り、トークンをファイルに置き、チャンネルとリポジトリを <code>hataori.json</code> に書きます。必要な権限の一覧と設定例は README にあります（英語）。いちばん手間がかかるのはここです。</p></div></li>
+        <li><div><h3>動かして、頼む</h3><pre>hataori run
 
-      <section class="start" id="get-started" aria-labelledby="start-heading">
-        <p class="section-label">Get started</p><h2 id="start-heading">次の仕事を、スレッドから。</h2><p>必要なもの、ビルド方法、最初の Discord チャンネルの設定は README にまとめています。</p><div class="actions"><a class="button primary" href="https://github.com/yousan/hataori#getting-started">README の導入手順へ <span aria-hidden="true">↗</span></a></div>
+# チャンネルで:
+@hataori README を読んで、何をするプロジェクトか教えて</pre></div></li>
+        </ol>
+        <p style="margin-top:34px"><a class="button" href="https://github.com/yousan/hataori#getting-started">導入の手順を開く</a></p>
+        <h3 style="margin-top:64px">先に知っておいてほしいこと</h3>
+        <ul class="limits"><li>生まれて6週間で、毎日変わっています。</li><li>使えるチャットは今のところ Discord だけ。次は Slack です。</li><li>Linux と macOS だけで動きます。</li><li>Claude Code か Codex を入れて、ログインしておく必要があります。</li></ul>
       </section>
     </main>
-    <footer><a class="brand" href="/hataori/ja/"><span class="mark" aria-hidden="true"></span>hataori</a><div><a href="https://github.com/yousan/hataori/blob/main/LICENSE">MIT ライセンス</a><a href="https://github.com/yousan/hataori">GitHub ↗</a></div></footer>
+    <footer><span class="brand"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</span><div><a href="https://github.com/yousan/hataori/blob/main/LICENSE">MIT ライセンス</a><a href="https://github.com/yousan/hataori">GitHub</a></div></footer>
   </div>
 </body>
 </html>

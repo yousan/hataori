@@ -1,11 +1,16 @@
 # hataori
 
-Run coding agents in parallel from chat.
+**Three threads. Three agents. One chat.** Post an order in Discord, and hataori opens a thread, gives Claude Code or Codex its own clone of your repository, and brings the pull request back to the same thread. It runs on your machine, with the logins you already have.
 
-One chat thread is one agent session, and one agent session owns one working directory.
-Start a thread, and an agent gets its own clone to work in. Start ten threads, and ten agents work side by side without stepping on each other.
+[![Three threads in one Discord channel: two Claude Code agents and one Codex agent work at once, one asks how to round, and each opens a pull request](docs/images/run.webp)](https://yousan.github.io/hataori/)
 
-Chat surfaces (Discord, Slack, Microsoft Teams) and coding agents (Claude Code, Codex) plug into that core.
+<sub>A recorded run, sped up: three orders, one question, three pull requests in 85 seconds. The chat is redrawn from the log. [Watch the film](https://yousan.github.io/hataori/) · [日本語](https://yousan.github.io/hataori/ja/) · [Set it up](#getting-started)</sub>
+
+- **One thread, one agent, one clone.** Ten threads are ten working directories. Agents never edit each other's files.
+- **Agents ask in the thread.** Answer with a button or a message, from any device that runs Discord.
+- **Nothing in between.** Orders go from Discord to your machine. There is no hataori account and no hataori server.
+
+hataori is built by giving orders to hataori: of the 1,426 pull requests merged in its first six weeks, at least 949 came out of its own threads ([how that is counted](https://yousan.github.io/hataori/#cloth)).
 
 ## Status
 
