@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -676,12 +677,21 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	feCtx, feCancel := context.WithCancel(ctx)
 	var feDone sync.WaitGroup
 	defer func() { feCancel(); feDone.Wait() }()
+	var running atomic.Int32
+	running.Store(int32(len(fronts)))
 	for _, fe := range fronts {
 		feDone.Add(1)
 		go func() {
 			defer feDone.Done()
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
-				end(daemonServiceError{err}) // it returns only for what will not pass
+				// It returns only for what will not pass. A chat service that
+				// does not take its settings ends only its own front end while
+				// another one goes on.
+				if left := running.Add(-1); left > 0 && errors.Is(err, surface.ErrMisconfigured) {
+					lg.Error("this chat service is not used until it is fixed; the others go on", "client", fe.Name, "err", err)
+					return
+				}
+				end(daemonServiceError{err})
 			}
 		}()
 	}
@@ -1168,12 +1178,21 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			return nil, err
 		}
 		drivers[name] = d
+		if w, ok := d.(surface.Warner); ok {
+			for _, line := range w.Warnings() {
+				lg.Warn(line, "client", name)
+			}
+		}
 		scopes := map[string]chat.Scope{}
-		for _, s := range cfg.Scopes {
+		for i, s := range cfg.Scopes {
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
+			setting := ""
+			if !s.Unlisted {
+				setting = scopeKey(i)
+			}
+			scopes[s.Key] = chat.Scope{Setting: setting, Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.
@@ -1249,6 +1268,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 		}
 		c.Owners[name] = fe
 		fronts = append(fronts, fe)
+	}
+	if err := checkChatIDs(cfg, drivers, lg); err != nil {
+		return nil, err
 	}
 	if len(fronts) > 0 {
 		// The owner's direct messages: every front end hears the relay.

@@ -82,9 +82,10 @@ func (f *FrontEnd) checkIdentity(ctx context.Context) error {
 }
 
 // runDriver runs the driver until ctx ends, or until its credential is
-// known to be for another identity. When its Run returns before, as when
-// its first request fails because the network is not up yet, or when a
-// dropped connection cannot be made again, it is run again (again).
+// known to be for another identity or the service does not take its
+// settings. When its Run returns before, as when its first request fails
+// because the network is not up yet, or when a dropped connection cannot be
+// made again, it is run again (again).
 func (f *FrontEnd) runDriver(ctx context.Context) error {
 	return f.again(ctx, "the driver stopped", func() (bool, error) {
 		err := f.Driver.Run(ctx, f)
@@ -96,11 +97,12 @@ func (f *FrontEnd) runDriver(ctx context.Context) error {
 }
 
 // again calls try until it says it is done, ctx ends, or its error is
-// surface.ErrOtherIdentity, which is returned. After any other error it is
-// called again, after a delay that starts at RetryFirst and doubles at each
-// failure up to RetryMax; it starts at RetryFirst again after a try that
-// stayed connected for RetryMax. While it keeps failing, it logs at most
-// one line per LogEvery, which says what happened.
+// surface.ErrOtherIdentity or surface.ErrMisconfigured, which is returned.
+// After any other error it is called again, after a delay that starts at
+// RetryFirst and doubles at each failure up to RetryMax; it starts at
+// RetryFirst again after a try that stayed connected for RetryMax. While it
+// keeps failing, it logs at most one line per LogEvery, which says what
+// happened.
 func (f *FrontEnd) again(ctx context.Context, what string, try func() (done bool, err error)) error {
 	first, most, every := f.RetryFirst, f.RetryMax, f.LogEvery
 	if first <= 0 {
@@ -120,7 +122,7 @@ func (f *FrontEnd) again(ctx context.Context, what string, try func() (done bool
 			return nil
 		}
 		now := f.now()
-		if errors.Is(err, surface.ErrOtherIdentity) {
+		if errors.Is(err, surface.ErrOtherIdentity) || errors.Is(err, surface.ErrMisconfigured) {
 			f.conn.down(now)
 			return err
 		}

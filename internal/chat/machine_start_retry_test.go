@@ -149,6 +149,26 @@ func TestMachineStartServiceRefusalIsHandledOnce(t *testing.T) {
 	}
 }
 
+// So is a refusal of a start that names no machine, as when the driver's
+// account may not open a thread: the channel shows it, and the log (#3053).
+func TestStartServiceRefusalIsAnswered(t *testing.T) {
+	f := newFront(t, workspaces{})
+	f.driver.Fail(fake.OpOpenThread, 1, surface.ErrRefused)
+	in := f.deliver(chanConv, fake.Person(owner), "!go repo:https://example.com/r.git do it")
+	f.fe.catchUp(context.Background(), chanConv)
+	if f.fe.inboundState().isBehind(chanConv) || f.storedCursor(chanConv) != in.Cursor {
+		t.Fatal("the refusal was left unhandled")
+	}
+	f.settled(t, chanConv)
+	posts := postsIn(f.driver, chanConv)
+	if len(posts) != 2 || !strings.HasPrefix(posts[0], "Nothing was started: ") || posts[1] != "marker" {
+		t.Fatalf("posts %q, want one refusal and marker", posts)
+	}
+	if n := strings.Count(strings.Join(f.log.lines(), "\n"), "the chat service refused the start"); n != 1 {
+		t.Fatalf("the refusal was logged %d times:\n%s", n, strings.Join(f.log.lines(), "\n"))
+	}
+}
+
 // A start on an agent that local's machines[].agents forbids is still
 // answered in the channel when it names a machine (#2195).
 func TestMachineStartOnLocallyForbiddenAgentIsAnswered(t *testing.T) {

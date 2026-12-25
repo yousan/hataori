@@ -19,12 +19,14 @@ import (
 // client, so that no call can go around it.
 type identity struct {
 	base http.RoundTripper
-	// ask asks the service which bot the token is for.
-	ask func(ctx context.Context) (snowflake.ID, error)
-	bot snowflake.ID // the configured bot
+	// ask asks the service which bot the token is for, and its name.
+	ask       func(ctx context.Context) (snowflake.ID, string, error)
+	bot       snowflake.ID // the configured bot
+	tokenFile string       // where the token was read from, for a person; "" when unknown
 
 	checking chan struct{} // holds a value while one check is made
 	passed   atomic.Bool
+	name     atomic.Pointer[string]       // the bot's name, once it is known
 	other    atomic.Pointer[snowflake.ID] // the other bot the token is for, for good
 }
 
@@ -38,12 +40,13 @@ func newClient(bot snowflake.ID, token string, opts ...rest.ClientConfigOpt) (re
 	i := &identity{base: http.DefaultTransport, bot: bot, checking: make(chan struct{}, 1)}
 	// The library's own timeout (rest.defaultClientConfig).
 	c := rest.NewClient(token, append(opts, rest.WithHTTPClient(&http.Client{Transport: i, Timeout: 20 * time.Second}))...)
-	i.ask = func(ctx context.Context) (snowflake.ID, error) {
+	i.ask = func(ctx context.Context) (snowflake.ID, string, error) {
 		var me struct {
-			ID snowflake.ID `json:"id"`
+			ID       snowflake.ID `json:"id"`
+			Username string       `json:"username"`
 		}
 		err := c.Do(rest.GetCurrentUser.Compile(nil), nil, &me, rest.WithCtx(context.WithValue(ctx, asking{}, true)))
-		return me.ID, err
+		return me.ID, me.Username, err
 	}
 	return c, i
 }
@@ -78,10 +81,13 @@ func (i *identity) check(ctx context.Context) error {
 	if err := i.refused(); err != nil || i.passed.Load() {
 		return err
 	}
-	id, err := i.ask(ctx)
+	id, name, err := i.ask(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if tokenRefused(err) {
+			return badToken(i.tokenFile)
 		}
 		// Not wrapped: an answer to the check is none to the request that
 		// waits for it.
@@ -94,6 +100,7 @@ func (i *identity) check(ctx context.Context) error {
 		i.refuse(id)
 		return i.refused()
 	}
+	i.name.Store(&name)
 	i.passed.Store(true)
 	return nil
 }
@@ -109,6 +116,14 @@ func (i *identity) refused() error {
 		return fmt.Errorf("the token is for bot %s, but the config names bot %s: %w", *id, i.bot, surface.ErrOtherIdentity)
 	}
 	return nil
+}
+
+// AccountName is the bot's user name (surface.Account).
+func (d *Driver) AccountName() string {
+	if name := d.identity.name.Load(); name != nil {
+		return *name
+	}
+	return ""
 }
 
 // CheckIdentity checks that the token is the configured bot's

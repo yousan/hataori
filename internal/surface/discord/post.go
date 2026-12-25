@@ -49,13 +49,19 @@ type Error struct {
 	Delay time.Duration
 	Local bool
 	Err   error
+	// Hint says what a person can do about it; empty for none.
+	Hint string
 }
 
 func (e *Error) Error() string {
-	if e.Status == 0 {
-		return fmt.Sprintf("discord: %s: %v", e.Op, e.Err)
+	hint := ""
+	if e.Hint != "" {
+		hint = "; " + e.Hint
 	}
-	return fmt.Sprintf("discord: %s: %d %s (code %d)", e.Op, e.Status, e.Message, e.Code)
+	if e.Status == 0 {
+		return fmt.Sprintf("discord: %s: %v%s", e.Op, e.Err, hint)
+	}
+	return fmt.Sprintf("discord: %s: %d %s (code %d)%s", e.Op, e.Status, e.Message, e.Code, hint)
 }
 
 func (e *Error) Unwrap() error { return e.Err }
@@ -178,7 +184,7 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 		body := map[string]any{"name": name, "auto_archive_duration": archiveAfter}
 		err = d.client.Do(rest.CreateThreadWithMessage.Compile(nil, ch, msg), body, &c, rest.WithCtx(ctx))
 		if err != nil {
-			err = wrap("open a thread", err)
+			err = hinted(wrap("open a thread", err))
 			var e *Error
 			if !errors.As(err, &e) || e.Code != codeThreadExists {
 				return surface.Conversation{}, false, err
@@ -197,7 +203,7 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 	} else {
 		body := map[string]any{"name": name, "type": 11, "auto_archive_duration": archiveAfter}
 		if err := d.client.Do(rest.CreateThread.Compile(nil, ch), body, &c, rest.WithCtx(ctx)); err != nil {
-			return surface.Conversation{}, false, wrap("open a thread", err)
+			return surface.Conversation{}, false, hinted(wrap("open a thread", err))
 		}
 	}
 	d.setParent(c)
@@ -566,7 +572,11 @@ func (d *Driver) Name(ctx context.Context, conv surface.Conversation) (string, e
 	}
 	var c wireChannel
 	if err := d.client.Do(rest.GetChannel.Compile(nil, ch), nil, &c, rest.WithCtx(ctx)); err != nil {
-		return "", wrap("look up the conversation's name", err)
+		err = wrap("look up the conversation's name", err)
+		if conv.Thread == "" {
+			err = hinted(err)
+		}
+		return "", err
 	}
 	switch {
 	case c.Type == 1 || c.Type == 3: // a direct or group direct conversation

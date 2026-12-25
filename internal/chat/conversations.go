@@ -155,7 +155,8 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	// A failed launch is recorded in the thread and shown by the event reader.
 	// It was handled: catch-up must not try to start it with the same call.
 	if errors.Is(err, surface.ErrRefused) {
-		return f.refuseCall(in, "the chat service cannot open a conversation")
+		f.refuseCall(in, "the chat service cannot open a conversation: "+err.Error())
+		return f.refusedNotice(ctx, in, f.commandLine(conv.Channel, "command.new.refused", map[string]string{"reason": err.Error()}, "Nothing was started: "+err.Error()))
 	}
 	if err != nil && id != 0 {
 		var state control.State

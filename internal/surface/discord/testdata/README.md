@@ -63,6 +63,10 @@ The run fetches each of these messages through REST as soon as it arrives, so th
 | Lamps as reactions: added, read, replaced, refused; posts with a mention, `@everyone` and a role, and a quiet post | `lamps/rest-lamp-*.json`, `rest-post-notify.json`, `rest-post-everyone.json`, `rest-post-quiet.json` | |
 | Who the bot is | `bot/rest-users-me.json` | `bot/gw-01-READY.json` |
 
+## A token the service does not take (taken for #3053)
+
+`v10/refused/rest-users-me-bad-token.json`, taken on 2026-12-25 with API v10: one `GET /users/@me` with the made-up header `Authorization: Bot invalid`. It holds no id, and only two of its headers were kept.
+
 ## A thread opened again from its message (taken for #165)
 
 `v10/rethread/`, taken on 2026-11-17 with API v10 by the hataori bot in a test server's channel. It was a REST-only run, with no gateway connection: `capture.py rethread /tmp/raw/rethread`, then `capture.py cleanup /tmp/raw/rethread` and `scrub.py <new dir> /tmp/raw/rethread`. Its ids are numbered on their own, from `1000000000000000001`, so they do not continue the other captures.

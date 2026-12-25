@@ -181,6 +181,27 @@ func TestAnotherIdentityEndsRun(t *testing.T) {
 	}
 }
 
+// Settings the service does not take end Run with the driver's error,
+// whether the check says so or the connection does (#3053).
+func TestRefusedSettingsEndRun(t *testing.T) {
+	for _, op := range []fake.Op{fake.OpIdentity, fake.OpRun} {
+		fe, d, _ := identityFront(t)
+		d.Fail(op, 1<<30, fmt.Errorf("change this: %w", surface.ErrMisconfigured))
+		done := make(chan error, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { done <- fe.Run(ctx) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, surface.ErrMisconfigured) {
+				t.Errorf("%v: Run: %v", op, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%v: Run goes on", op)
+		}
+		cancel()
+	}
+}
+
 // identityFront is a front end that is not running, its outbox neither,
 // its driver, and the number of its pending rows.
 func identityFront(t *testing.T) (*FrontEnd, *fake.Driver, func() int) {

@@ -32,6 +32,9 @@ const ConfigFile = "config/hataori.json"
 
 // Config is an instance's config, parsed once at start-up.
 type Config struct {
+	// ChatIDs are the ids of people that the config names, each with its
+	// key, so that a driver that knows its service's ids can check them.
+	ChatIDs  []ChatID
 	Owner    string // the name of the person who owns the instance
 	Language string // "language": chat message language, en when absent
 	// People resolves ids to people and says who may act in a scope
@@ -431,6 +434,13 @@ type fileSupervisor struct {
 	Workers json.RawMessage `json:"workers"`
 
 	QuietHoursShare *float64 `json:"quiet_hours_share"`
+}
+
+// ChatID is one person's id as the config names it.
+type ChatID struct {
+	Key    string // the config key that holds it, such as "people[0].ids[1]"
+	Client string // the chat service; the old form's owner has an entry for each
+	ID     string // the id on that service
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -1180,7 +1190,7 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 			if id = strings.TrimSpace(id); id == "" {
 				continue
 			}
-			client, _, ok := people.Split(id)
+			client, raw, ok := people.Split(id)
 			if !ok {
 				return fmt.Errorf("config: key %q: %q is not an id of the form <client>:<id>", idKey, id)
 			}
@@ -1192,6 +1202,7 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 			}
 			owners[id] = p.Name
 			p.IDs = append(p.IDs, id)
+			c.ChatIDs = append(c.ChatIDs, ChatID{Key: idKey, Client: client, ID: raw})
 		}
 		ps = append(ps, p)
 	}
@@ -1247,6 +1258,7 @@ func (c *Config) oldForm(scopes []fileScope) error {
 	for _, d := range drivers {
 		id := people.Join(d, raw)
 		owner.IDs = append(owner.IDs, id)
+		c.ChatIDs = append(c.ChatIDs, ChatID{Key: "owner", Client: d, ID: raw})
 		isOwner[id] = true
 	}
 	ps := []people.Person{owner}
@@ -1258,7 +1270,7 @@ func (c *Config) oldForm(scopes []fileScope) error {
 			return fmt.Errorf("config: key %q: names people, but the config has no \"people\"", key+".people")
 		}
 		sc := &c.Scopes[i]
-		for _, p := range s.Posters {
+		for j, p := range s.Posters {
 			if p = strings.TrimSpace(p); p == "" {
 				continue
 			}
@@ -1266,6 +1278,7 @@ func (c *Config) oldForm(scopes []fileScope) error {
 			if isOwner[id] {
 				continue // the owner may act everywhere already
 			}
+			c.ChatIDs = append(c.ChatIDs, ChatID{Key: fmt.Sprintf("%s.posters[%d]", key, j), Client: sc.Client, ID: p})
 			name := people.OldPoster(sc.Client, p)
 			if !listed[id] {
 				listed[id] = true

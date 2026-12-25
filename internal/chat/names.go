@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,17 +14,36 @@ import (
 // nameScopes tells the core the name the chat service shows for the
 // channel of each of this front end's scopes, when its driver can tell
 // (surface.Namer). Connected calls it after each connect, so a channel
-// renamed while hataori runs shows its new name after the next one.
+// renamed while hataori runs shows its new name after the next one. It
+// then logs which channels are served (logServing).
 func (f *FrontEnd) nameScopes(ctx context.Context) {
 	namer, ok := f.Driver.(surface.Namer)
 	if !ok {
 		return
 	}
+	var serving []string
 	for _, ch := range f.scopeList() {
 		if ctx.Err() != nil {
 			return
 		}
+		sc := f.Scopes[ch]
+		served := sc.Enabled && !sc.Unlisted
 		name, err := namer.Name(ctx, surface.Conversation{Channel: ch})
+		if ctx.Err() != nil {
+			return
+		}
+		if served && errors.Is(err, surface.ErrRefused) {
+			// It does not pass by itself: a person has to change something.
+			f.Log.Error("a channel of the config is not served; fix "+sc.setting()+" or what err says", "channel", ch, "err", err)
+			continue
+		}
+		if served {
+			shown := name
+			if shown == "" {
+				shown = ch // no name, or not known now
+			}
+			serving = append(serving, shown)
+		}
 		if err != nil {
 			f.Log.Warn("chat: a channel's name could not be read", "channel", ch, "err", err)
 			continue
@@ -32,6 +53,42 @@ func (f *FrontEnd) nameScopes(ctx context.Context) {
 			f.Log.Warn("chat: a channel's name could not be recorded", "channel", ch, "err", err)
 		}
 	}
+	f.logServing(serving)
+}
+
+func (s Scope) setting() string {
+	if s.Setting == "" {
+		return "the scope's key"
+	}
+	return s.Setting
+}
+
+// logServing logs one line that says as whom the front end is connected
+// and which channels it serves: at the first connect, and again only when
+// that has changed.
+func (f *FrontEnd) logServing(channels []string) {
+	line := "connected"
+	if a, ok := f.Driver.(surface.Account); ok && a.AccountName() != "" {
+		line += " as " + a.AccountName()
+	}
+	if len(channels) == 0 {
+		line += ", serving no channel; check key and enabled of each entry of scopes in the config"
+	} else {
+		line += ", serving " + strings.Join(channels, ", ")
+	}
+	f.serving.mu.Lock()
+	changed := f.serving.line != line
+	f.serving.line = line
+	f.serving.mu.Unlock()
+	if changed {
+		f.Log.Info(line)
+	}
+}
+
+// serving is the last line logServing logged.
+type serving struct {
+	mu   sync.Mutex
+	line string
 }
 
 // renameRetry is how long Renamed waits before it records a thread's name

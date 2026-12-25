@@ -28,7 +28,7 @@ func TestDiscordDriverInTheBinary(t *testing.T) {
 
 	root := t.TempDir()
 	cfg := map[string]any{
-		"owner": "owner", "trigger": "!go", "idle": "1h",
+		"owner": "1000000000000000003", "trigger": "!go", "idle": "1h",
 		"scopes": []map[string]any{
 			{"key": "1000000000000000002", "client": discord.Name, "enabled": true, "repo": "https://example.com/r.git"},
 			{"key": "other", "client": "chat", "enabled": true},

@@ -31,6 +31,14 @@ var ErrRefused = errors.New("the chat service refuses it")
 // not pass: the driver makes no request with that credential again.
 var ErrOtherIdentity = errors.New("the credential is not for the configured identity")
 
+// ErrMisconfigured is what a driver's error wraps when the service refused
+// the connection for something that a person has to put right first, such as
+// a credential it does not take. The error's text says what to change, for
+// someone who sets hataori up for the first time, and holds no credential.
+// It does not pass by itself. A driver that has been connected since it was
+// made does not return it: what worked before is tried again.
+var ErrMisconfigured = errors.New("the chat service does not take the settings")
+
 // Driver is one chat service. A driver whose settings name the identity its
 // credential is for makes no request with it, in any call, before it has
 // checked that (Identified).
@@ -38,7 +46,7 @@ type Driver interface {
 	// Run connects and delivers inbound events to sink until ctx ends.
 	// It reconnects by itself and calls sink in order per conversation.
 	// A Run that returned before may be called again, unless its error
-	// wraps ErrOtherIdentity.
+	// wraps ErrOtherIdentity or ErrMisconfigured.
 	Run(ctx context.Context, sink Sink) error
 
 	// Since returns the messages in a conversation after cursor,
@@ -84,11 +92,33 @@ type Driver interface {
 
 // Identified is implemented by a Driver whose settings name the identity its
 // credential is for. CheckIdentity asks the service which one it is for, and
-// returns an error that wraps ErrOtherIdentity when it is another one. Any
-// other error may pass, and it may be called again. Once it has returned
+// returns an error that wraps ErrOtherIdentity when it is another one, and
+// one that wraps ErrMisconfigured when the service does not take the
+// credential. Any other error may pass, and it may be called again. Once it has returned
 // nil, it costs the service nothing.
 type Identified interface {
 	CheckIdentity(ctx context.Context) error
+}
+
+// Account is implemented by a Driver that knows the name the service shows
+// people for its own account. AccountName is "" until the driver connected.
+type Account interface {
+	AccountName() string
+}
+
+// IDChecker is implemented by a Driver that can tell, without asking the
+// service, a text that cannot be one of its ids. The error quotes the text
+// and says where a person finds the id; nil does not say that a channel or a
+// person with the id exists.
+type IDChecker interface {
+	CheckChannelID(id string) error
+	CheckPersonID(id string) error
+}
+
+// Warner is implemented by a Driver that may find something in its settings
+// that works but should be changed. Each warning is one line that says how.
+type Warner interface {
+	Warnings() []string
 }
 
 // DecorationDriver returns rate limits to the durable sender instead of
