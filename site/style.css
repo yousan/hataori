@@ -75,6 +75,17 @@ code { font-family: var(--mono); font-size: .9em; }
 .kin { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; margin: 20px 0 0; }
 .kin dt { font-weight: 700; font-size: 19px; }
 .kin dd { margin: 8px 0 0; color: var(--mute); }
+/* the Japanese setup guide */
+.guide { max-width: 780px; padding-top: 34px; }
+.guide h1 { font-size: clamp(30px, 5vw, 46px); }
+.guide > .lede { margin-top: 20px; }
+.guide .step { padding-top: 58px; }
+.guide h2 { font-size: clamp(24px, 3vw, 30px); }
+.guide .step > * + * { margin-top: 18px; }
+.guide .step p, .guide .todo { color: var(--mute); }
+.guide .todo { padding-left: 24px; }
+.guide .todo li { padding: 7px 0; }
+.guide b, .guide strong { color: var(--kinari); }
 .safe { max-width: 820px; margin-top: 30px; }
 .safe li { padding: 7px 0; }
 .steps { list-style: none; counter-reset: s; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
@@ -82,7 +93,9 @@ code { font-family: var(--mono); font-size: .9em; }
 .steps li::before { content: counter(s); font: 700 30px/1.1 var(--display); color: var(--ki); }
 .steps .cmd { margin-top: 14px; width: fit-content; max-width: 100%; }
 .steps p { color: var(--mute); margin-top: 4px; }
-.steps pre { margin: 14px 0 0; padding: 16px 18px; background: #0a1324; border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; font: 15px/1.6 var(--mono); }
+.steps pre, .guide pre { margin: 14px 0 0; padding: 16px 18px; background: #0a1324; border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; font: 15px/1.6 var(--mono); }
+.steps pre, .guide pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps pre.say, .guide pre.say { font-family: inherit; background: #313338; color: #dbdee1; border-color: transparent; }
 footer { margin-top: 110px; border-top: 1px solid var(--line); padding: 30px 0 48px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; font-size: 16px; color: var(--mute); }
 footer div { display: flex; gap: 24px; }
 @media (max-width: 860px) {

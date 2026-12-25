@@ -103,13 +103,12 @@
         <h2>導入する</h2>
         <ol class="steps">
         <li><div><h3>本体を入れる</h3><p>チェックサムを確かめてから <code>~/.local/bin</code> に置きます。</p><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="コピーした">コピー</button></div></div></li>
-        <li><div><h3>Discord の bot をつなぐ</h3><p>bot を作り、トークンをファイルに置き、チャンネルとリポジトリを <code>hataori.json</code> に書きます。必要な権限の一覧と設定例は README にあります（英語）。いちばん手間がかかるのはここです。</p></div></li>
-        <li><div><h3>動かして、頼む</h3><pre>hataori run
-
-# チャンネルで:
-@hataori README を読んで、何をするプロジェクトか教えて</pre></div></li>
+        <li><div><h3>Discord の bot を作る</h3><p><a href="https://discord.com/developers/applications">Discord の開発者ページ</a>で作り、トークンをコピーします。押す場所は<a href="/hataori/ja/start/">日本語の手順</a>にあります。</p></div></li>
+        <li><div><h3>4つの質問に答える</h3><p>聞かれるのは、bot のトークン・チャンネル・リポジトリ・使うエージェントの4つ。ほかの設定は hataori が調べて埋めます。Discord 側の設定が足りないときは、どこを直すかを表示して待ちます。画面の案内は英語です。</p><pre>hataori init</pre></div></li>
+        <li><div><h3>動かしたままにする</h3><pre>hataori run --root ~/hataori-instance</pre></div></li>
+        <li><div><h3>チャンネルで頼む</h3><p><code>@</code> を打つと出る候補から、bot を選びます。</p><pre class="say">@hataori README を読んで、何をするプロジェクトか教えて</pre></div></li>
         </ol>
-        <p style="margin-top:34px"><a class="button" href="https://github.com/yousan/hataori#getting-started">導入の手順を開く</a></p>
+        <p style="margin-top:34px"><a class="button" href="/hataori/ja/start/">導入の手順を開く</a></p>
         <h3 style="margin-top:64px">先に知っておいてほしいこと</h3>
         <ul class="limits"><li>生まれて6週間です。粗い所がまだあります。</li><li>使えるチャットは今のところ Discord だけ。次は Slack です。</li><li>Linux と macOS だけで動きます。</li><li>Claude Code か Codex を入れて、ログインしておく必要があります。</li></ul>
       </section>

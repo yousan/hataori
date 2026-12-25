@@ -103,11 +103,10 @@
         <h2>Set it up</h2>
         <ol class="steps">
         <li><div><h3>Install the binary</h3><p>It goes to <code>~/.local/bin</code>, after its checksum is verified.</p><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="Copied">Copy</button></div></div></li>
-        <li><div><h3>Connect a Discord bot</h3><p>Create a bot, put its token in a file, and name the channel and repository in <code>hataori.json</code>. The README has the exact permissions and a config to copy. This is the longest step.</p></div></li>
-        <li><div><h3>Run it and give an order</h3><pre>hataori run
-
-# then, in the channel:
-@hataori Read the README and summarise what this project does.</pre></div></li>
+        <li><div><h3>Make a Discord bot</h3><p>In the <a href="https://discord.com/developers/applications">Discord Developer Portal</a>, press New Application. On its Bot page, switch on Message Content Intent and copy the token that Reset Token gives you.</p></div></li>
+        <li><div><h3>Answer four questions</h3><p>It asks for the bot token, a channel, a repository and an agent, and finds out the rest. When Discord needs a switch or a permission, it says which one and waits for you.</p><pre>hataori init</pre></div></li>
+        <li><div><h3>Start it, and leave it running</h3><pre>hataori run --root ~/hataori-instance</pre></div></li>
+        <li><div><h3>Give an order in the channel</h3><p>Pick the bot from the list that <code>@</code> opens.</p><pre class="say">@hataori Read the README and summarise what this project does.</pre></div></li>
         </ol>
         <p style="margin-top:34px"><a class="button" href="https://github.com/yousan/hataori#getting-started">Open the setup guide</a></p>
         <h3 style="margin-top:64px">Good to know first</h3>
