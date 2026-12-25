@@ -37,6 +37,17 @@ names, the `exit status` forms, other repository shapes and every rejected tail
 in `clone_exit_test.go` are generated invariants and adversarial controls, not
 additional real captures.
 
+`clone-refusals.txt` holds what `internal/workspace` really returned on
+2026-12-25 (git 2.43.0) for five repositories that cannot be reached, as the core
+reports a failed start: a server that asks for credentials, one that refuses
+them, one without the repository, a missing local repository, and an ssh address
+without ssh. The server is on loopback and nothing left the machine; only the
+random directory and the server's address were normalized. Reproduce it with:
+
+```sh
+go run internal/report/testdata/capture_clone.go > internal/report/testdata/clone-refusals.txt
+```
+
 The synthetic adversarial strings in `scrub_test.go` supplement these real
 captures; they are not presented as captured agent or service output.
 
