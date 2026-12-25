@@ -129,25 +129,15 @@ type Runner struct {
 // file holds too, is an error naming the key, and starts nothing. Wait
 // waits for every plugin to have stopped.
 func (r *Runner) Start(ctx context.Context) error {
-	seen := map[string]string{} // token: the key of the file that holds it
-	for i, g := range r.Grants {
+	tokens, err := ExternalTokens(r.Grants, r.ReadToken)
+	if err != nil {
+		return err
+	}
+	for _, g := range r.Grants {
 		if !g.External {
 			continue
 		}
-		b, err := r.ReadToken(g.TokenFile)
-		if err != nil {
-			return fmt.Errorf("config: key %q: plugin %q: %w", fmt.Sprintf("plugins[%d].token_file", i), g.ID, err)
-		}
-		token := strings.TrimSpace(string(b))
-		key := fmt.Sprintf("plugins[%d].token_file", i)
-		if token == "" {
-			return fmt.Errorf("config: key %q: plugin %q: the token file is empty", key, g.ID)
-		}
-		if other, ok := seen[token]; ok {
-			return fmt.Errorf("config: keys %q and %q: two plugins' token files hold the same token", other, key)
-		}
-		seen[token] = key
-		if err := r.Tokens.Restore(token, r.As(g.Caller())); err != nil {
+		if err := r.Tokens.Restore(tokens[g.ID], r.As(g.Caller())); err != nil {
 			return fmt.Errorf("plugin %q: %w", g.ID, err)
 		}
 		r.Log.Info("plugin: an external plugin may connect", "plugin", g.ID)
@@ -179,6 +169,33 @@ func (r *Runner) Start(ctx context.Context) error {
 		}()
 	}
 	return nil
+}
+
+// ExternalTokens reads the token of each external plugin, by the plugin's id.
+// It is an error when one cannot be read, is empty, or is another's too.
+func ExternalTokens(grants []Grant, read func(file string) ([]byte, error)) (map[string]string, error) {
+	tokens := map[string]string{}
+	seen := map[string]string{} // token: the key of the file that holds it
+	for i, g := range grants {
+		if !g.External {
+			continue
+		}
+		key := fmt.Sprintf("plugins[%d].token_file", i)
+		b, err := read(g.TokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("config: key %q: plugin %q: %w", key, g.ID, err)
+		}
+		token := strings.TrimSpace(string(b))
+		if token == "" {
+			return nil, fmt.Errorf("config: key %q: plugin %q: the token file is empty", key, g.ID)
+		}
+		if other, ok := seen[token]; ok {
+			return nil, fmt.Errorf("config: keys %q and %q: two plugins' token files hold the same token", other, key)
+		}
+		seen[token] = key
+		tokens[g.ID] = token
+	}
+	return tokens, nil
 }
 
 // Wait returns once every plugin Start started has stopped.

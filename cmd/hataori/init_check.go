@@ -156,7 +156,9 @@ func checkRest(r *checkup, root string, cfg *instance.Config) {
 			}
 		}
 	}
-	if _, err := plugin.Load(cfg.Plugins, scopes); err != nil {
+	if grants, err := plugin.Load(cfg.Plugins, scopes); err != nil {
+		fix(err)
+	} else if _, err := plugin.ExternalTokens(grants, config.ReadFile); err != nil {
 		fix(err)
 	}
 	if _, err := report.NewTracker(cfg.ReportDSN); err != nil {

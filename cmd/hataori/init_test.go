@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -481,6 +483,53 @@ func TestHiddenBeforeThePrompt(t *testing.T) {
 	}
 }
 
+// A setup ended by a signal, with a token pasted and Enter not pressed yet,
+// leaves nothing of it for the shell that has the terminal next.
+func TestStoppedHiddenInputIsDropped(t *testing.T) {
+	if os.Getenv("HATAORI_TEST_HIDDEN_READ") != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+		s := &setup{in: os.Stdin, out: os.Stdout, interactive: true}
+		s.read(ctx, "Token: ", true)
+		os.Exit(0)
+	}
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStoppedHiddenInputIsDropped$")
+	cmd.Env = append(os.Environ(), "HATAORI_TEST_HIDDEN_READ=1")
+	cmd.Stdin, cmd.Stdout = tty, tty
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	var screen []byte
+	for b := make([]byte, 256); !bytes.Contains(screen, []byte("Token: ")); {
+		n, err := ptmx.Read(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		screen = append(screen, b[:n]...)
+	}
+	ptmx.Write([]byte("placeholder"))
+	time.Sleep(100 * time.Millisecond) // until the terminal has it
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	ptmx.Write([]byte("next\n"))
+	b := make([]byte, 256)
+	n, err := tty.Read(b)
+	if err != nil || string(b[:n]) != "next\n" {
+		t.Errorf("the shell reads %q, %v", b[:n], err)
+	}
+}
+
 // Claude Code can be logged in and still wait at its first-run setup, where
 // no thread gets past it.
 func TestInitWaitsForTheFirstOpening(t *testing.T) {
@@ -712,6 +761,7 @@ func TestInitCheck(t *testing.T) {
 
 	// What init does not write, and hataori run refuses to start with.
 	initAgentsOn(t, "in", "in")
+	external, _ := writePlugin(t, "ext", "exit 1")
 	for name, c := range map[string]struct {
 		add, want string
 		fixes     int
@@ -723,6 +773,7 @@ func TestInitCheck(t *testing.T) {
 		"supervisor": {`"scopes":[{"key":"1","client":"discord","supervisor":{"agent":"other"}}]`, `"other" is not under adapters`, 1},
 		"fallback":   {`"scopes":[{"key":"1","client":"discord","supervisor":{"agent":"claude-code","fallback":{"agent":"codex","effort":"no-such-effort"}}}]`, "supervisor.fallback", 1},
 		"dashboard":  {`"dashboard":{"web":{"listen":"127.0.0.1:0","url":"https://example.com","tls_cert":"gone.pem","tls_key":"gone.key"}}`, "tls_cert", 1},
+		"token":      {`"scopes":[{"key":"1","client":"discord"}],"plugins":[{"id":"ext","path":"` + external + `","external":true,"token_file":"gone","scopes":["1"]}]`, "plugins[0].token_file", 1},
 		"plugin":     {`"plugins":[{"id":"p","path":"relative"}]`, "is not an absolute path", 1},
 	} {
 		if err := os.WriteFile(filepath.Join(bare, instance.ConfigFile), []byte(`{"owner":"ada","trigger":"!hataori","idle":"30m","people":[{"name":"ada","ids":["discord:1"]}],"agent":"claude-code","adapters":{"claude-code":{},"codex":{}},`+c.add+`}`), 0o600); err != nil {

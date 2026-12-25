@@ -310,17 +310,14 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 		return "", errStopped
 	}
 	fd := int(s.in.Fd())
-	before, err := term.GetState(fd)
-	if err != nil {
-		return "", err
-	}
+	restore := func(uint) {}
 	if hidden {
 		// Before the prompt, so that nothing typed or pasted after it shows,
 		// and undone here, where the read below cannot come in between.
-		if err := hideInput(fd); err != nil {
+		var err error
+		if restore, err = hideInput(fd); err != nil {
 			return "", err
 		}
-		defer term.Restore(fd, before)
 	}
 	fmt.Fprint(s.out, prompt)
 	type answer struct {
@@ -335,6 +332,7 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 	}()
 	select {
 	case a := <-got:
+		restore(setTermios)
 		if hidden {
 			s.say("") // the person's Enter did not show either
 		}
@@ -346,22 +344,29 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 		}
 		return strings.TrimSpace(a.line), nil
 	case <-ctx.Done():
-		// The read above goes on until the process ends, which is now.
+		// The read above goes on until the process ends, which is now. What
+		// was typed of a hidden line must not reach the shell after it.
+		restore(dropTermios)
 		s.say("")
 		return "", errStopped
 	}
 }
 
-// hideInput has the terminal read whole lines without showing them.
-func hideInput(fd int) error {
-	t, err := unix.IoctlGetTermios(fd, getTermios)
+// hideInput has the terminal read whole lines without showing them. restore
+// undoes it, with setTermios or dropTermios.
+func hideInput(fd int) (restore func(how uint), err error) {
+	before, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	t := *before
 	t.Lflag &^= unix.ECHO
 	t.Lflag |= unix.ICANON | unix.ISIG
 	t.Iflag |= unix.ICRNL
-	return unix.IoctlSetTermios(fd, setTermios, t)
+	if err := unix.IoctlSetTermios(fd, setTermios, &t); err != nil {
+		return nil, err
+	}
+	return func(how uint) { unix.IoctlSetTermios(fd, how, before) }, nil
 }
 
 // readLine reads one line and nothing after it, so that the next question,
