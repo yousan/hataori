@@ -82,6 +82,13 @@ func TestOwnerNoticesDoNotBuryWhatToChange(t *testing.T) {
 			if got := strings.Contains(out.String(), "the owner could not be told"); got != tc.warns {
 				t.Errorf("the version notice warns: %v, want %v\n%s", got, tc.warns, out.String())
 			}
+			// Cut off because hataori ends, which has its own line.
+			out.Reset()
+			ending, cancel := context.WithCancel(ctx)
+			cancel()
+			if err := fronts[0].TellOwner(ending, "key", "text"); err == nil || out.Len() > 0 {
+				t.Errorf("while hataori ends: error %v, logged %q", err, out.String())
+			}
 		})
 	}
 }

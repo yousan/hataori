@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -55,8 +56,10 @@ func (f *FrontEnd) TellOwner(ctx context.Context, key, text string) error {
 	conv, err := f.ownerConv(ctx)
 	if err != nil {
 		level := slog.LevelWarn
-		if surface.Unusable(err) {
-			level = slog.LevelDebug // the line that says what to change stands alone
+		// The line that says what to change stands alone: also when hataori
+		// is ending for it and cut this off.
+		if surface.Unusable(err) || errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
 		}
 		f.Log.Log(ctx, level, "chat: the owner could not be told", "key", key, "err", err)
 		return err
