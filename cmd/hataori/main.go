@@ -2,6 +2,8 @@
 //
 // Usage:
 //
+//	hataori init [--root DIR] [--check]         set up a new instance by answering questions; with
+//	                                            --check, check the one that is there and change nothing
 //	hataori run [--root DIR] [--native]         run the daemon; optionally serve its private owner dashboard
 //	hataori threads [--root DIR]                one line per thread
 //	hataori thread [--root DIR] NUMBER          the thread with NUMBER (or #NUMBER), or exit 3
@@ -32,8 +34,9 @@
 //	hataori worker main-id|init|run --root DIR --main ID [--installation ID]
 //
 // The root is --root, or $HATAORI_ROOT. Output is one JSON object per line,
-// except for attach, whose output is the agent's terminal, plugin, which
-// prints commands for a person to run, and report, which prints Markdown and a URL.
+// except for init, which talks to a person, attach, whose output is the
+// agent's terminal, plugin, which prints commands for a person to run, and
+// report, which prints Markdown and a URL.
 //
 // Exit codes: 0 success; 1 an error, such as no daemon running for the
 // root; 2 a usage error; 3 (thread, stop) no thread of this instance has
@@ -109,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runCtx(context.Background(), args, stdout, stderr)
 }
 
-const usage = "usage: hataori run|threads|thread NUMBER|report NUMBER|events [--after N] [--follow]|stop NUMBER|attach NUMBER|close NUMBER|remove NUMBER|reopen NUMBER|signin [--web]|take WINDOW --scope SCOPE [--key KEY]|release NUMBER|trusts|untrust ID [--root DIR] | hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N] | hataori mcp --scope SCOPE [--root DIR] [--output-max BYTES] | hataori plugin [--root DIR] | hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori worker install|upgrade|run-selected|service-template --prefix DIR ... | hataori version | hataori host <state-dir> | hataori hook [--wait] [--timeout DURATION] | hataori hook --window --root DIR | hataori statusline --last FILE [--run COMMAND]"
+const usage = "usage: hataori init [--root DIR] [--check] | hataori run|threads|thread NUMBER|report NUMBER|events [--after N] [--follow]|stop NUMBER|attach NUMBER|close NUMBER|remove NUMBER|reopen NUMBER|signin [--web]|take WINDOW --scope SCOPE [--key KEY]|release NUMBER|trusts|untrust ID [--root DIR] | hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N] | hataori mcp --scope SCOPE [--root DIR] [--output-max BYTES] | hataori plugin [--root DIR] | hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori worker install|upgrade|run-selected|service-template --prefix DIR ... | hataori version | hataori host <state-dir> | hataori hook [--wait] [--timeout DURATION] | hataori hook --window --root DIR | hataori statusline --last FILE [--run COMMAND]"
 
 func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -117,6 +120,8 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch args[0] {
+	case "init":
+		return initMain(ctx, args[1:], os.Stdin, stdout, stderr, os.Getenv)
 	case "desktop":
 		return desktopMain(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "version":

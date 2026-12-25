@@ -113,6 +113,19 @@ What the service reported:
 - A forward is `type` 0 with flag 16384 (it has a snapshot), and has no content and no mentions of its own. Its `message_reference` is of `type` 1 and names the other channel. The snapshot's message holds the text, with no author.
 - A webhook's message has the webhook's id as its author's, with `bot: true`.
 
+## What `hataori init` reads (taken for #3052)
+
+`v10/init/`, taken on 2026-12-25 with API v10 by a test bot that was in two servers. It made GET requests only and wrote nothing to Discord, so there is nothing to clean up:
+
+```sh
+HATAORI_DISCORD_TOKEN_FILE=<token file> python3 capture.py init /tmp/raw/init
+python3 scrub.py v10/init /tmp/raw/init
+```
+
+Its ids are numbered on their own, from `1000000000000000001`. Each response is trimmed to the fields `inspect.go` reads. `rest-channels-N` and `rest-member-N` are the channels of the Nth server in `rest-guilds` and the bot's own membership in it. `rest-unauthorized` is the answer to a token that Discord does not know.
+
+Not captured, because no such bot was at hand: an application that a team owns, one without the Message Content intent, and a bot in no server. The tests change these captures for them, in the shape Discord documents.
+
 ## Observed, and worth knowing
 
 - Messages read through REST have no `guild_id`, in a channel as in a direct conversation; only gateway messages say which they are.

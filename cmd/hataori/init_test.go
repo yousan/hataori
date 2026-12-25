@@ -1,0 +1,550 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+
+	"github.com/yousan/hataori/internal/instance"
+	"github.com/yousan/hataori/internal/surface/discord"
+)
+
+const (
+	initTestToken = "a-token-nobody-may-see"
+	// From the captures: the bot, its owner, and the channels used here.
+	initTestBot, initTestOwner = "1000000000000000010", "1000000000000000001"
+	initTestChannel            = "1000000000000000020"
+)
+
+// initDiscord answers with the responses captured for the discord package. A
+// test changes them through edit, which it may set while a setup runs.
+type initDiscord struct {
+	mu     sync.Mutex
+	edit   func(path string, body any) any
+	others int // requests that were not a GET
+	url    string
+}
+
+func (d *initDiscord) set(edit func(path string, body any) any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.edit = edit
+}
+
+func newInitDiscord(t *testing.T) *initDiscord {
+	t.Helper()
+	type capture struct {
+		Request struct{ Path string }
+		Status  int
+		Body    json.RawMessage
+	}
+	files, err := filepath.Glob("../../internal/surface/discord/testdata/v10/init/*.json")
+	if err != nil || len(files) == 0 {
+		t.Fatal("no captures", err)
+	}
+	byPath, refused := map[string]capture{}, capture{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c capture
+		if err := json.Unmarshal(b, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Status == http.StatusUnauthorized {
+			refused = c
+		} else {
+			byPath[c.Request.Path] = c
+		}
+	}
+	d := &initDiscord{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if r.Method != http.MethodGet {
+			d.others++
+		}
+		c, ok := byPath[r.URL.RequestURI()]
+		if r.Header.Get("Authorization") != "Bot "+initTestToken {
+			c, ok = refused, true
+		}
+		if !ok {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		var body any
+		json.Unmarshal(c.Body, &body)
+		if d.edit != nil {
+			body = d.edit(r.URL.Path, body)
+		}
+		w.WriteHeader(c.Status)
+		json.NewEncoder(w).Encode(body)
+	}))
+	t.Cleanup(func() {
+		srv.Close()
+		if d.others != 0 {
+			t.Errorf("%d requests to Discord were not reads", d.others)
+		}
+	})
+	d.url = srv.URL
+	return d
+}
+
+// initAgentsOn puts command line tools on a PATH of their own that answer as
+// the captured ones did: "in" is logged in, "out" is not, "" is not there.
+func initAgentsOn(t *testing.T, claude, codexState string) {
+	t.Helper()
+	bin := t.TempDir()
+	write := func(name, script string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captures, err := filepath.Abs("../../internal/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claude != "" {
+		status := "2.1.322/probe/auth-status-logged-in.json"
+		exit := "0"
+		if claude == "out" {
+			status, exit = "2.1.322/login/status-before.json", "1"
+		}
+		write("claude", `if [ "$1" = --version ]; then echo "2.1.322 (Claude Code)"; exit 0; fi
+cat '`+filepath.Join(captures, "claudecode/testdata", status)+`'; exit `+exit+"\n")
+	}
+	if codexState != "" {
+		answer := `cat '` + filepath.Join(captures, "codex/testdata/0.163.0/login-status/subscription.txt") + `' >&2; exit 0`
+		if codexState == "out" {
+			answer = `echo "Not logged in" >&2; exit 1`
+		}
+		write("codex", `if [ "$1" = --version ]; then echo "codex-cli 0.163.0"; exit 0; fi`+"\n"+answer+"\n")
+	}
+	for _, tool := range []string{"git", "sh", "cat"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+}
+
+// person is somebody at a terminal who runs `hataori init`.
+type person struct {
+	t      *testing.T
+	pty    *os.File
+	mu     sync.Mutex
+	screen bytes.Buffer
+	seen   int
+	cancel context.CancelFunc
+	exit   chan int
+}
+
+func startInit(t *testing.T, d *initDiscord, args ...string) *person {
+	t.Helper()
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &person{t: t, pty: ptmx, cancel: cancel, exit: make(chan int, 1)}
+	t.Cleanup(func() { cancel(); ptmx.Close(); tty.Close() })
+	go func() {
+		b := make([]byte, 4096)
+		for {
+			n, err := ptmx.Read(b)
+			p.mu.Lock()
+			p.screen.Write(b[:n])
+			p.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	s := &setup{in: tty, out: tty, interactive: true, getenv: func(string) string { return "" }, discordURL: d.url}
+	go func() { p.exit <- s.main(ctx, args, tty) }()
+	return p
+}
+
+func (p *person) text() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.screen.String()
+}
+
+// sees waits for text after what was seen before.
+func (p *person) sees(text string) {
+	p.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		all := p.text()
+		if i := strings.Index(all[p.seen:], text); i >= 0 {
+			p.seen += i + len(text)
+			return
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("never saw %q; the terminal shows:\n%s", text, all)
+		}
+	}
+}
+
+func (p *person) types(line string) {
+	p.t.Helper()
+	if _, err := p.pty.Write([]byte(line + "\n")); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *person) answers(prompt, line string) {
+	p.t.Helper()
+	p.sees(prompt)
+	p.types(line)
+}
+
+func (p *person) exits(want int) {
+	p.t.Helper()
+	select {
+	case got := <-p.exit:
+		if got != want {
+			p.t.Fatalf("exit %d, want %d; the terminal shows:\n%s", got, want, p.text())
+		}
+	case <-time.After(30 * time.Second):
+		p.t.Fatalf("does not end; the terminal shows:\n%s", p.text())
+	}
+}
+
+// filesUnder is every file below dir, with its mode and content.
+func filesUnder(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		st, err := e.Info()
+		if err != nil {
+			return err
+		}
+		var b []byte
+		if !e.IsDir() {
+			if b, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+		rel, _ := filepath.Rel(dir, path)
+		out[rel] = st.Mode().String() + " " + string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func editObject(path string, change func(m map[string]any)) func(string, any) any {
+	return func(p string, body any) any {
+		if p == path {
+			change(body.(map[string]any))
+		}
+		return body
+	}
+}
+
+// The whole of it, with every hurdle Discord can put in the way, and then
+// what `hataori run` makes of the result.
+func TestInitFromNothing(t *testing.T) {
+	d := newInitDiscord(t)
+	initAgentsOn(t, "in", "in")
+	repo := bareRepo(t)
+	t.Chdir(t.TempDir())
+	if out, err := exec.Command("sh", "-c", "git init -q && git remote add origin '"+repo+"'").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(t.TempDir(), "my instance")
+
+	const app = "/applications/@me"
+	d.set(editObject(app, func(m map[string]any) { m["flags"] = 0 }))
+	p := startInit(t, d, "--root", root)
+	p.answers("it does not show): ", "not-the-token")
+	p.sees("Discord does not accept")
+	p.answers("it does not show): ", initTestToken)
+	p.sees("The bot is name-1.")
+	p.sees("https://discord.com/developers/applications/" + initTestBot + "/bot")
+	p.sees("Message Content Intent")
+	d.set(func(path string, body any) any {
+		if path == "/users/@me/guilds" {
+			return []any{}
+		}
+		return body
+	})
+	p.types("")
+	p.sees("not in a server")
+	p.sees("https://discord.com/oauth2/authorize?client_id=" + initTestBot)
+	// Joined, but the bot may not open threads in the second channel.
+	d.set(func(path string, body any) any {
+		list, _ := body.([]any)
+		for _, v := range list {
+			if m := v.(map[string]any); m["id"] == initTestChannel {
+				m["permission_overwrites"] = []any{map[string]any{"id": initTestBot, "type": 1, "allow": "0", "deny": "34359738368"}}
+			}
+		}
+		return body
+	})
+	p.types("")
+	p.sees("2) name-11")
+	p.answers("Number (1-2", "2")
+	p.sees("2) #name-9")
+	p.answers("Number (1-5", "2")
+	p.sees("In #name-9 the bot lacks: Create Public Threads.")
+	d.set(nil)
+	p.types("")
+	p.sees("has all the permissions")
+	p.answers("Address (Enter for "+repo+"): ", "https://me:hunter2@example.com/o/r.git")
+	p.sees("password in it")
+	p.answers("Address (Enter for "+repo+"): ", "")
+	p.sees("Git can read it.")
+	p.sees("2) Codex")
+	if _, err := os.Lstat(root); err == nil {
+		t.Error("something was written before the last answer")
+	}
+	p.answers("Number (1-2): ", "1")
+	p.sees("hataori run --root '" + root + "'")
+	p.sees("in #name-9 on Discord, as name-2:")
+	p.sees("@name-1 Read the README and summarise what this project does.")
+	p.exits(0)
+	if strings.Contains(p.text(), initTestToken) {
+		t.Error("the terminal shows the token")
+	}
+
+	cfg, drivers, err := loadSetup(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Scopes) != 1 || cfg.Scopes[0].Key != initTestChannel || cfg.Scopes[0].Repo != repo || !cfg.Scopes[0].Enabled {
+		t.Errorf("scopes %+v", cfg.Scopes)
+	}
+	if name, ok := cfg.People.Resolve("discord:" + initTestOwner); !ok || name != cfg.Owner {
+		t.Errorf("the person who set it up is %q, %v; want the owner", name, ok)
+	}
+	if _, bot, ok := discord.InspectDriver(drivers[discord.Name]); !ok || bot != initTestBot {
+		t.Errorf("the driver runs as %q, %v", bot, ok)
+	}
+	files := filesUnder(t, root)
+	if len(files) != 4 || !strings.HasPrefix(files["."], "drwx------") || !strings.HasPrefix(files["config"], "drwx------") ||
+		!strings.HasPrefix(files[instance.ConfigFile], "-rw-------") || files["config/discord-token"] != "-rw------- "+initTestToken+"\n" {
+		t.Errorf("files: %q", files)
+	}
+	// `hataori run` opens the instance this way.
+	in, err := instance.Open(root)
+	if err != nil {
+		t.Fatalf("hataori run would refuse this: %v", err)
+	}
+	in.Close()
+
+	// Once more: nothing is asked, and nothing changes.
+	before := filesUnder(t, root)
+	p = startInit(t, d, "--root", root)
+	p.sees("set up already")
+	p.exits(exitError)
+	sameTree(t, before, filesUnder(t, root))
+}
+
+func sameTree(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for name, v := range before {
+		if after[name] != v {
+			t.Errorf("%s changed", name)
+		}
+	}
+	if len(before) != len(after) {
+		t.Errorf("%d files before, %d after", len(before), len(after))
+	}
+}
+
+// Ctrl-C reaches the command as the end of its context, also while it hides
+// what is typed; an end of input is somebody pressing Ctrl-D.
+func TestInitStoppedLeavesNothing(t *testing.T) {
+	initAgentsOn(t, "in", "")
+	d := newInitDiscord(t)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "instance")
+
+	p := startInit(t, d, "--root", root)
+	p.sees("it does not show): ")
+	time.Sleep(50 * time.Millisecond) // until the terminal hides
+	p.cancel()
+	p.sees("nothing was written")
+	p.exits(exitError)
+	p.types("shown again")
+	p.sees("shown again")
+
+	p = startInit(t, d, "--root", root)
+	p.answers("it does not show): ", initTestToken)
+	p.sees("Number (1-2")
+	p.pty.Write([]byte{4})
+	p.sees("nothing was written")
+	p.exits(exitError)
+	if files := filesUnder(t, parent); len(files) != 1 {
+		t.Errorf("left behind: %q", files)
+	}
+}
+
+// runInit is `hataori init` where nobody can be asked.
+func runInit(t *testing.T, d *initDiscord, env map[string]string, args ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	s := &setup{out: &out, getenv: func(k string) string { return env[k] }, discordURL: d.url}
+	code := s.main(context.Background(), args, &out)
+	if strings.Contains(out.String(), initTestToken) {
+		t.Errorf("the output shows the token:\n%s", out.String())
+	}
+	return code, out.String()
+}
+
+func TestInitWithoutTerminal(t *testing.T) {
+	d := newInitDiscord(t)
+	initAgentsOn(t, "out", "in")
+	repo := bareRepo(t)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "instance")
+	env := map[string]string{initTokenEnv: initTestToken}
+
+	code, out := runInit(t, d, nil, "--root", root)
+	for _, want := range []string{initTokenEnv, "--channel", "--repo", "not a terminal"} {
+		if code != exitError || !strings.Contains(out, want) {
+			t.Errorf("exit %d, and no %q in:\n%s", code, want, out)
+		}
+	}
+	// A token given as an argument is not repeated.
+	if code, _ := runInit(t, d, env, initTestToken); code != exitUsage {
+		t.Errorf("an argument: exit %d", code)
+	}
+	code, out = runInit(t, d, env, "--root", root, "--channel", initTestChannel, "--repo", repo, "--agent", "claude-code")
+	if code != exitError || !strings.Contains(out, "claude auth login") {
+		t.Errorf("an agent without a login: exit %d\n%s", code, out)
+	}
+	code, out = runInit(t, d, env, "--root", root, "--channel", initTestChannel, "--repo", repo+".none")
+	if code != exitError || !strings.Contains(out, "Git cannot read") {
+		t.Errorf("a repository that is not there: exit %d\n%s", code, out)
+	}
+	if files := filesUnder(t, parent); len(files) != 1 {
+		t.Errorf("left behind: %q", files)
+	}
+
+	code, out = runInit(t, d, env, "--root", root, "--channel", initTestChannel, "--repo", repo)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	cfg, _, err := loadSetup(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Adapters["codex"]; !ok || len(cfg.Adapters) != 1 || cfg.Scopes[0].Agent != "codex" {
+		t.Errorf("adapters %v, scope %+v; want Codex, the one that is logged in", cfg.Adapters, cfg.Scopes[0])
+	}
+}
+
+func TestInitKeepsAnotherToken(t *testing.T) {
+	d := newInitDiscord(t)
+	initAgentsOn(t, "in", "")
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, "config"), 0o700)
+	os.WriteFile(filepath.Join(root, "config", initTokenFile), []byte("another"), 0o600)
+	before := filesUnder(t, root)
+	code, out := runInit(t, d, map[string]string{initTokenEnv: initTestToken}, "--root", root, "--channel", initTestChannel, "--repo", bareRepo(t))
+	if code != exitError || !strings.Contains(out, "not overwritten") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	sameTree(t, before, filesUnder(t, root))
+}
+
+// An error halfway takes away what was made, and nothing that was there.
+func TestWriteInitialTakesItsFilesBack(t *testing.T) {
+	root := t.TempDir()
+	config, err := initConfig(initTestOwner, initTestBot, initTestChannel, "https://example.com/o/r.git", initAgents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeInitial(root, bytes.Replace(config, []byte(`"claude-code"`), []byte(`"no-such-agent"`), 1), "t"); err == nil {
+		t.Fatal("a config that hataori run refuses was kept")
+	}
+	if files := filesUnder(t, root); len(files) != 1 {
+		t.Errorf("left behind: %q", files)
+	}
+}
+
+func TestInitCheck(t *testing.T) {
+	d := newInitDiscord(t)
+	initAgentsOn(t, "in", "")
+	root := filepath.Join(t.TempDir(), "instance")
+	code, out := runInit(t, d, nil, "--check", "--root", root)
+	if code != exitError || !strings.Contains(out, "FIX  There is no setup") {
+		t.Errorf("no setup: exit %d\n%s", code, out)
+	}
+	if _, err := os.Lstat(root); err == nil {
+		t.Error("the check made the directory")
+	}
+
+	repo := bareRepo(t)
+	if code, out := runInit(t, d, map[string]string{initTokenEnv: initTestToken}, "--root", root, "--channel", initTestChannel, "--repo", repo); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	before := filesUnder(t, root)
+	code, out = runInit(t, d, nil, "--check", "--root", root)
+	if code != 0 || strings.Contains(out, "FIX") || !strings.Contains(out, "Everything is in order") {
+		t.Errorf("a new setup: exit %d\n%s", code, out)
+	}
+	sameTree(t, before, filesUnder(t, root))
+
+	// All of it broken at once: each is said, each on one line.
+	initAgentsOn(t, "out", "")
+	if err := os.Rename(strings.TrimPrefix(repo, "file://"), strings.TrimPrefix(repo, "file://")+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "config", initTokenFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.set(func(path string, body any) any {
+		if path == "/applications/@me" {
+			body.(map[string]any)["flags"] = 0
+		}
+		list, _ := body.([]any)
+		for _, v := range list {
+			if m := v.(map[string]any); m["id"] == initTestChannel {
+				m["permission_overwrites"] = []any{map[string]any{"id": initTestBot, "type": 1, "allow": "0", "deny": "64"}}
+			}
+		}
+		return body
+	})
+	before = filesUnder(t, root)
+	code, out = runInit(t, d, nil, "--check", "--root", root)
+	for _, want := range []string{"chmod 600", "Message Content Intent", "In #name-9 the bot lacks: Add Reactions.", "Git cannot read", "claude auth login", "5 things to fix."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if code != exitError || strings.Count(out, "FIX  ") != 5 {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.HasPrefix(line, "ok ") && !strings.HasPrefix(line, "FIX ") && line != "5 things to fix." {
+			t.Errorf("not a line of its own: %q", line)
+		}
+	}
+	sameTree(t, before, filesUnder(t, root))
+}

@@ -1,0 +1,165 @@
+{
+ "body": [
+  {
+   "flags": 0,
+   "id": "1000000000000000013",
+   "name": "name-3",
+   "parent_id": null,
+   "permission_overwrites": [],
+   "position": 0,
+   "type": 4
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000014",
+   "name": "name-4",
+   "parent_id": null,
+   "permission_overwrites": [],
+   "position": 0,
+   "type": 4
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000015",
+   "name": "name-5",
+   "parent_id": "1000000000000000013",
+   "permission_overwrites": [],
+   "position": 0,
+   "type": 0
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000016",
+   "name": "name-5",
+   "parent_id": "1000000000000000014",
+   "permission_overwrites": [],
+   "position": 0,
+   "type": 2
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000017",
+   "name": "name-7",
+   "parent_id": "1000000000000000013",
+   "permission_overwrites": [],
+   "position": 2,
+   "type": 0
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000019",
+   "name": "name-8",
+   "parent_id": null,
+   "permission_overwrites": [
+    {
+     "allow": "309237746752",
+     "deny": "0",
+     "id": "1000000000000000001",
+     "type": 1
+    },
+    {
+     "allow": "309237746752",
+     "deny": "0",
+     "id": "1000000000000000010",
+     "type": 1
+    },
+    {
+     "allow": "309774617664",
+     "deny": "0",
+     "id": "1000000000000000003",
+     "type": 1
+    },
+    {
+     "allow": "0",
+     "deny": "1024",
+     "id": "1000000000000000012",
+     "type": 0
+    }
+   ],
+   "position": 3,
+   "type": 0
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000020",
+   "name": "name-9",
+   "parent_id": null,
+   "permission_overwrites": [
+    {
+     "allow": "309237746752",
+     "deny": "0",
+     "id": "1000000000000000001",
+     "type": 1
+    },
+    {
+     "allow": "1024",
+     "deny": "0",
+     "id": "1000000000000000002",
+     "type": 1
+    },
+    {
+     "allow": "1024",
+     "deny": "0",
+     "id": "1000000000000000010",
+     "type": 1
+    },
+    {
+     "allow": "309774617664",
+     "deny": "0",
+     "id": "1000000000000000003",
+     "type": 1
+    },
+    {
+     "allow": "0",
+     "deny": "1024",
+     "id": "1000000000000000012",
+     "type": 0
+    }
+   ],
+   "position": 4,
+   "type": 0
+  },
+  {
+   "flags": 0,
+   "id": "1000000000000000021",
+   "name": "hataori-test-history",
+   "parent_id": null,
+   "permission_overwrites": [
+    {
+     "allow": "274877973504",
+     "deny": "0",
+     "id": "1000000000000000010",
+     "type": 1
+    },
+    {
+     "allow": "0",
+     "deny": "1024",
+     "id": "1000000000000000012",
+     "type": 0
+    }
+   ],
+   "position": 5,
+   "type": 0
+  }
+ ],
+ "date": "2026-12-25T03:01:37Z",
+ "request": {
+  "method": "GET",
+  "path": "/guilds/1000000000000000012/channels"
+ },
+ "source": "rest",
+ "status": 200,
+ "trimmed": [
+  "id",
+  "type",
+  "name",
+  "flags",
+  "position",
+  "parent_id",
+  "permission_overwrites",
+  "permission_overwrites.id",
+  "permission_overwrites.type",
+  "permission_overwrites.allow",
+  "permission_overwrites.deny"
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "body": {
+  "code": 0,
+  "message": "401: Unauthorized"
+ },
+ "date": "2026-12-25T03:01:38Z",
+ "request": {
+  "method": "GET",
+  "path": "/users/@me"
+ },
+ "source": "rest",
+ "status": 401
+}

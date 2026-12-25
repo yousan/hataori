@@ -35,6 +35,30 @@ Not built yet:
 
 ## Getting started
 
+You need a Discord server you may add a bot to, a git repository, and Claude Code or Codex installed and logged in. On Linux (WSL included) or macOS:
+
+1. Install hataori. [Install](#install) has the other ways.
+
+   ```sh
+   curl -fsSL https://yousan.github.io/hataori/install.sh | sh
+   ```
+
+2. Set it up. In your repository's directory it suggests that repository.
+
+   ```sh
+   hataori init
+   ```
+
+   It asks for the bot token, the channel, the repository and the coding agent, and looks up the rest. When something is missing, such as a permission of the bot, it says what to do and goes on when you have done it. It only reads from Discord, and writes two files at the very end: `config/hataori.json` and `config/discord-token` in `~/hataori-instance`, or in the directory you name with `--root`.
+
+3. Run the command it prints, `hataori run --root ...`, and leave it running.
+
+4. Write the message it prints in the channel. hataori opens a thread on it, and the agent answers there.
+
+If something does not work, `hataori init --check --root ...` looks at the same things again, says what to fix, one line each, and changes nothing.
+
+Without a terminal, `hataori init` asks nothing: put the bot token in `$HATAORI_DISCORD_TOKEN` or in a file named with `--token-file`, and give `--channel` and `--repo`.
+
 ### Install
 
 On Linux (WSL included) or macOS, on amd64 or arm64:
@@ -71,9 +95,11 @@ Then move `hataori` to a directory on your `PATH`, or write `./hataori` in the s
 - On WSL: `command -v codex` must print a Linux executable, not a path under `/mnt/` (such as `/mnt/c/...`). A Windows install can come first on `PATH` there and fails when hataori starts it, for example with `node: not found`. Install the Linux Codex CLI inside WSL, or set `adapters.codex.command` to the absolute path of the Linux one.
 - A Discord application with a bot user:
   - the **Message Content** privileged intent switched on in the Developer Portal (hataori also uses the Guilds, Guild Messages and Direct Messages intents, which need no switch);
-  - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files.
+  - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files, Add Reactions.
 
-### From the install to one channel taking orders
+### Setting it up by hand
+
+This makes what `hataori init` makes.
 
 1. Make an instance root. This example uses `$HOME/hataori-instance`; any directory works.
 

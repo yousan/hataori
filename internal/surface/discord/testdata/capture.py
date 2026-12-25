@@ -18,6 +18,8 @@ usage:
   capture.py calls RAW_DIR MIN   what is a call and what is not: say one step after another on the terminal,
                                  wait up to MIN minutes for the person to do them all (README)
   capture.py history RAW_DIR     read prepared test threads and messages (README)
+  capture.py init RAW_DIR        what `hataori init` reads: the bot, its application, its servers, their
+                                 channels and the bot's roles in them, and a refused token (GET only)
   capture.py cleanup RAW_DIR     delete what the bot posted in the runs above
 
 Environment:
@@ -834,6 +836,54 @@ def history_run(raw):
         raise RuntimeError("prepared forward did not contain service-listed snapshot attachments")
 
 
+def init_run(raw):
+    """What `hataori init` reads, each response cut down to the fields it reads. GET only."""
+    def pick(v, keys):
+        return {k: v[k] for k in keys if k in v} if isinstance(v, dict) else v
+
+    def get(name, path, keys, inner=None):
+        st, data = rest(None, None, "GET", path)
+        if st != 200:
+            raise RuntimeError(f"{name}: status {st}")
+        inner = inner or {}
+
+        def cut(v):
+            v = pick(v, keys)
+            for k, sub in inner.items():
+                if isinstance(v.get(k), list):
+                    v[k] = [pick(x, sub) for x in v[k]]
+                else:
+                    v[k] = pick(v.get(k), sub)
+            return v
+        body = [cut(v) for v in data] if isinstance(data, list) else cut(data)
+        raw.save("rest-" + name, {"source": "rest", "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                  "request": {"method": "GET", "path": path}, "status": st, "body": body,
+                                  "trimmed": keys + [f"{k}.{x}" for k, sub in inner.items() for x in sub]})
+        return body
+
+    me = get("me", "/users/@me", ["id", "username", "bot"])
+    # A team is not among the fields: the run stops, as its members' names need a look first.
+    app = get("application", "/applications/@me",
+              ["id", "name", "flags", "bot_public", "bot_require_code_grant", "owner", "team"],
+              {"owner": ["id", "username"]})
+    if app["team"] is not None:
+        raise RuntimeError("the application belongs to a team; trim its members before saving them")
+    guilds = get("guilds", "/users/@me/guilds", ["id", "name", "permissions"])
+    for i, g in enumerate(guilds, 1):
+        get(f"channels-{i}", f"/guilds/{g['id']}/channels",
+            ["id", "type", "name", "flags", "position", "parent_id", "permission_overwrites"],
+            {"permission_overwrites": ["id", "type", "allow", "deny"]})
+        get(f"member-{i}", f"/guilds/{g['id']}/members/{me['id']}", ["roles"])
+    req = urllib.request.Request(API + "/users/@me", headers={"Authorization": "Bot not-a-token", "User-Agent": UA})
+    try:
+        urllib.request.urlopen(req)
+        raise RuntimeError("a token that is none was accepted")
+    except urllib.error.HTTPError as e:
+        raw.save("rest-unauthorized", {"source": "rest", "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                       "request": {"method": "GET", "path": "/users/@me"}, "status": e.code,
+                                       "body": json.loads(e.read())})
+
+
 def cleanup(raw):
     for conv, mid in raw.created["messages"]:
         st, _ = rest(None, None, "DELETE", f"/channels/{conv}/messages/{mid}")
@@ -853,4 +903,4 @@ if __name__ == "__main__":
      "second": lambda: second_run(raw), "lookups": lambda: lookups(raw), "pages": lambda: pages_run(raw), "rethread": lambda: rethread_run(raw),
      "commands": lambda: commands_run(raw, float(sys.argv[3])),
      "choices": lambda: choices_run(raw, float(sys.argv[3])), "lamps": lambda: lamps_run(raw),
-     "history": lambda: history_run(raw), "calls": lambda: calls_run(raw, float(sys.argv[3])), "cleanup": lambda: cleanup(raw)}[cmd]()
+     "history": lambda: history_run(raw), "init": lambda: init_run(raw), "calls": lambda: calls_run(raw, float(sys.argv[3])), "cleanup": lambda: cleanup(raw)}[cmd]()
