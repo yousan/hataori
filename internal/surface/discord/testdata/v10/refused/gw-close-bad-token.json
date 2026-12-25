@@ -1,0 +1,8 @@
+{
+ "source": "gateway",
+ "date": "2026-12-25T06:19:33Z",
+ "close": {
+  "code": 4004,
+  "reason": "Authentication failed."
+ }
+}

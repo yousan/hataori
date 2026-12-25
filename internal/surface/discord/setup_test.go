@@ -39,6 +39,15 @@ func TestATokenDiscordDoesNotTake(t *testing.T) {
 	d.identity.tokenFile = "config/discord-token"
 	saysHow(t, d.CheckIdentity(context.Background()), "drivers.discord.token_file", "config/discord-token", "Reset Token")
 
+	// The token file of the desktop app's saved connection is bound to what
+	// it holds: nobody is told to put another token there.
+	d.identity.tokenFile = "config/desktop-integration-0123.token"
+	err := d.CheckIdentity(context.Background())
+	saysHow(t, err, "desktop app", "leave config/desktop-integration-0123.token as it is")
+	if strings.Contains(err.Error(), "put the bot's current token") {
+		t.Errorf("%q says to change a bound token file", err)
+	}
+
 	// A 401 that is not Discord's own, as of a proxy, may pass.
 	r.serveJSON(t, whoami, http.StatusUnauthorized, map[string]any{})
 	if err := d.CheckIdentity(context.Background()); err == nil || errors.Is(err, surface.ErrMisconfigured) {
@@ -48,8 +57,10 @@ func TestATokenDiscordDoesNotTake(t *testing.T) {
 
 // The gateway's close codes for the settings end Run with what to change;
 // any other one, and one that comes after a session began, does not say
-// that the settings are wrong for good (#3053).
+// that the settings are wrong for good (#3053). The refusal of a token is
+// the captured one; the other codes come with no reason.
 func TestGatewayRefusesTheSettings(t *testing.T) {
+	refused := capture(t, "refused/gw-close-bad-token.json")["close"].(map[string]any)
 	run := func(code int, before bool) error {
 		t.Helper()
 		r := newFakeREST(t)
@@ -59,6 +70,9 @@ func TestGatewayRefusesTheSettings(t *testing.T) {
 		r.serve(t, "PUT "+commandsKey(t), "commands/rest-commands-set.json")
 		g := newFakeGateway(t, payload(t, "bot/gw-01-READY.json"))
 		g.closeWith = code
+		if code == int(refused["code"].(float64)) {
+			g.closeReason = refused["reason"].(string)
+		}
 		d := testDriver(t, botID(t), r, g)
 		if before {
 			d.session = time.Now()
@@ -71,7 +85,7 @@ func TestGatewayRefusesTheSettings(t *testing.T) {
 		}
 		return err
 	}
-	saysHow(t, run(4004, false), "drivers.discord.token_file", "Reset Token")
+	saysHow(t, run(int(refused["code"].(float64)), false), "drivers.discord.token_file", "Reset Token")
 	saysHow(t, run(4014, false), "Message Content Intent", "Developer Portal")
 	for _, code := range []int{4004, 4014} {
 		if err := run(code, true); errors.Is(err, surface.ErrMisconfigured) {

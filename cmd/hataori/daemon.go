@@ -686,9 +686,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
 				// It returns only for what will not pass. A chat service that
 				// does not take its settings ends only its own front end while
-				// another one goes on.
-				if left := running.Add(-1); left > 0 && errors.Is(err, surface.ErrMisconfigured) {
-					lg.Error("this chat service is not used until it is fixed; the others go on", "client", fe.Name, "err", err)
+				// something else goes on: another one, or the desktop app's
+				// local work, which needs none.
+				if left := running.Add(-1); errors.Is(err, surface.ErrMisconfigured) && (left > 0 || desktopLocal) {
+					lg.Error("this chat service is not used until it is fixed; the rest goes on", "client", fe.Name, "err", err)
 					return
 				}
 				end(daemonServiceError{err})

@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/gorilla/websocket"
 
+	"github.com/yousan/hataori/internal/desktopstate/tokenfile"
 	"github.com/yousan/hataori/internal/surface"
 )
 
@@ -27,6 +29,11 @@ func tokenPath(name string) string { return "config/" + name }
 // badToken is the error for a token Discord does not take. file is where it
 // was read from; the token itself is never in the text.
 func badToken(file string) error {
+	if tokenfile.Is(path.Base(file)) {
+		return misconfigured("Discord does not take the bot token that was saved when the desktop app was connected to Discord, " +
+			"and that connection cannot be given a new one yet: Discord stays off; leave " + file +
+			" as it is, as hataori does not start with a changed one")
+	}
 	where := "the file that drivers.discord.token_file names"
 	if file != "" {
 		where = file + " (drivers.discord.token_file)"

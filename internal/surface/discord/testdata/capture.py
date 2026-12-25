@@ -18,6 +18,7 @@ usage:
   capture.py calls RAW_DIR MIN   what is a call and what is not: say one step after another on the terminal,
                                  wait up to MIN minutes for the person to do them all (README)
   capture.py history RAW_DIR     read prepared test threads and messages (README)
+  capture.py refused RAW_DIR     how the gateway closes on a made-up token (no environment needed)
   capture.py cleanup RAW_DIR     delete what the bot posted in the runs above
 
 Environment:
@@ -111,12 +112,14 @@ class Gateway:
     def __init__(self, raw, on_dispatch=None, keep=True):
         self.raw, self.on_dispatch, self.keep = raw, on_dispatch, keep
         self.seq, self.n, self.ready = None, 0, threading.Event()
+        self.refusal, self.client = None, "hataori-capture"
         self.closed = threading.Event()
         self.send_lock = threading.Lock()
 
-    def connect(self):
-        _, gw = rest(None, None, "GET", "/gateway/bot")
-        host = gw["url"].split("://", 1)[1].rstrip("/")
+    def connect(self, url=None):
+        if url is None:
+            url = rest(None, None, "GET", "/gateway/bot")[1]["url"]
+        host = url.split("://", 1)[1].rstrip("/")
         ctx = ssl.create_default_context()
         s = ctx.wrap_socket(socket.create_connection((host, 443)), server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode()
@@ -189,6 +192,7 @@ class Gateway:
                 op, data = self.read_frame()
                 if op == 8:
                     code = struct.unpack(">H", data[:2])[0] if len(data) >= 2 else None
+                    self.refusal = (code, data[2:].decode("utf-8", "replace"))
                     print(f"gateway closed by the service: {code}", file=sys.stderr)
                     break
                 ev = json.loads(data)
@@ -198,8 +202,8 @@ class Gateway:
                     threading.Thread(target=self.heartbeat, args=(ev["d"]["heartbeat_interval"] / 1000,),
                                      daemon=True).start()
                     self.send({"op": 2, "d": {"token": token(), "intents": INTENTS,
-                                              "properties": {"os": "linux", "browser": "hataori-capture",
-                                                             "device": "hataori-capture"}}})
+                                              "properties": {"os": "linux", "browser": self.client,
+                                                             "device": self.client}}})
                 elif ev["op"] == 0:
                     self.n += 1
                     if self.keep:
@@ -834,6 +838,21 @@ def history_run(raw):
         raise RuntimeError("prepared forward did not contain service-listed snapshot attachments")
 
 
+def refused_run(raw):
+    """A made-up token, never one from the environment, and nothing that says who asks."""
+    global token, UA
+    token, UA = (lambda: "invalid"), "DiscordBot (capture, 0.1)"
+    gw = Gateway(raw)
+    gw.client = "capture"
+    gw.connect(url="wss://gateway.discord.gg")
+    gw.closed.wait(30)
+    if not gw.refusal:
+        sys.exit("the gateway did not close the connection")
+    raw.save("gw-close-bad-token", {"source": "gateway", "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                    "close": {"code": gw.refusal[0], "reason": gw.refusal[1]}})
+    gw.sock.close()
+
+
 def cleanup(raw):
     for conv, mid in raw.created["messages"]:
         st, _ = rest(None, None, "DELETE", f"/channels/{conv}/messages/{mid}")
@@ -853,4 +872,5 @@ if __name__ == "__main__":
      "second": lambda: second_run(raw), "lookups": lambda: lookups(raw), "pages": lambda: pages_run(raw), "rethread": lambda: rethread_run(raw),
      "commands": lambda: commands_run(raw, float(sys.argv[3])),
      "choices": lambda: choices_run(raw, float(sys.argv[3])), "lamps": lambda: lamps_run(raw),
-     "history": lambda: history_run(raw), "calls": lambda: calls_run(raw, float(sys.argv[3])), "cleanup": lambda: cleanup(raw)}[cmd]()
+     "history": lambda: history_run(raw), "calls": lambda: calls_run(raw, float(sys.argv[3])), "cleanup": lambda: cleanup(raw),
+     "refused": lambda: refused_run(raw)}[cmd]()

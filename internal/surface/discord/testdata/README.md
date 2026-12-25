@@ -67,6 +67,8 @@ The run fetches each of these messages through REST as soon as it arrives, so th
 
 `v10/refused/rest-users-me-bad-token.json`, taken on 2026-12-25 with API v10: one `GET /users/@me` with the made-up header `Authorization: Bot invalid`. It holds no id, and only two of its headers were kept.
 
+`v10/refused/gw-close-bad-token.json`, the same day: `capture.py refused /tmp/raw/refused`, one gateway connection that sends IDENTIFY with the made-up token `invalid`. It is the close frame's code and reason; it holds no id. There is no capture of close code 4014, which takes a real bot with the intent off; the driver reads only the code.
+
 ## A thread opened again from its message (taken for #165)
 
 `v10/rethread/`, taken on 2026-11-17 with API v10 by the hataori bot in a test server's channel. It was a REST-only run, with no gateway connection: `capture.py rethread /tmp/raw/rethread`, then `capture.py cleanup /tmp/raw/rethread` and `scrub.py <new dir> /tmp/raw/rethread`. Its ids are numbered on their own, from `1000000000000000001`, so they do not continue the other captures.
