@@ -35,6 +35,25 @@ jobs:
       - name: Check evidence policy regressions
         run: python3 -m unittest discover -s .github/ci -p 'test_evidence.py'
 
+  # site/install.sh is what people pipe into sh. It is not behind the paths
+  # filter, which skips the other jobs when only site/ changes.
+  installer:
+    name: installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck site/install.sh .github/ci/release-build.sh .github/ci/try-install.sh
+      - name: install from a local file server
+        run: python3 -m unittest discover -v -s .github/ci -p 'test_install.py'
+
   changes:
     runs-on: ubuntu-latest
     permissions:

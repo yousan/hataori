@@ -1,0 +1,96 @@
+# A pushed v* tag builds hataori for each platform and puts the archives on a
+# draft release. A person publishes it: site/install.sh installs the newest
+# published release. A manual run, or a pull request that changes what is
+# built here, builds and tries the same archives and creates no release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/ci/release-build.sh'
+      - '.github/ci/try-install.sh'
+      - 'site/install.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-dev.{0}', github.sha) }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          # What people download is built from the source alone.
+          cache: false
+      - run: bash .github/ci/release-build.sh "$VERSION" "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  # The archives install with site/install.sh, and each binary runs on its
+  # own platform and says its version.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - run: bash .github/ci/try-install.sh "$VERSION" "$RUNNER_TEMP/release"
+
+  draft:
+    needs: [build, try]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: release
+      - name: Put the archives on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS)
+          # Never add to or replace a release that is already there.
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::error::A release for $VERSION already exists. Delete it if it is an unwanted draft, then rerun this job."
+            exit 1
+          fi
+          flags=()
+          # v1.2.3-rc.1 is a prerelease: the installer's "latest" skips it.
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$VERSION" --draft --verify-tag --target "$GITHUB_SHA" \
+            --title "hataori $VERSION" "${flags[@]}" \
+            --notes 'Install: `curl -fsSL https://yousan.github.io/hataori/install.sh | sh`' \
+            release/hataori_*.tar.gz release/SHA256SUMS

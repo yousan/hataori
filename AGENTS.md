@@ -22,6 +22,8 @@ English for code, comments, commit messages, issues, pull requests and docs.
 - Opted-in integration owners use the explicit [coordinator caller contract](docs/design/ci-owner-adapter.md); existing main owners keep their full final-head and actual-main Done gates.
 - Before every merge, the pull request's diff against the current `main` lists only the pull request's own changes.
 
+Releases: [docs/development/releasing.md](docs/development/releasing.md). Only the maintainer creates a tag or publishes a release.
+
 ## Claiming an issue
 
 Several people and agents pick issues, and some agents share one GitHub account, so claim an issue before you work on it.

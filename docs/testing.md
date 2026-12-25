@@ -28,6 +28,8 @@ merged when all of these hold for its exact current head:
 1. **Cheap hosted checks.** `changes`, `check` (format, vet, build, test
    compilation and the source-only core/adapter architecture test), `web` and
    `build-macos` succeeded, or were skipped by the docs-only filters below.
+   `installer`, which tests `site/install.sh` on Linux and macOS and is never
+   skipped, succeeded.
 2. **A local run of the merge result.** Run the full Linux suite on `main`
    with the PR head merged on top. Several ready PRs may be stacked into one
    merge train and tested together; merge them all only if the run passes.
