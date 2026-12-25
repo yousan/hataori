@@ -26,7 +26,7 @@ import (
 // HATAORI_TEST_MCP_DELAY later. A turn has the tools that were there when
 // its prompt was submitted, as the CLI's has, and answers with their number.
 func claudeStandin(args []string) int {
-	if len(args) > 0 && args[0] == "auth" {
+	if slices.Contains(args, "auth") {
 		fmt.Println(`{"loggedIn": true}`)
 		return 0
 	}

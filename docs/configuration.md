@@ -29,7 +29,7 @@ One instance is one directory, its root. hataori reads and writes only under it.
   trash/              created by hataori: removed workspaces, kept for the retention
 ```
 
-- The root is given by `--root DIR`, or by the environment variable `HATAORI_ROOT` when `--root` is not given. Every command except `version`, `host` and `hook` needs one.
+- The root is given by `--root DIR`, or by the environment variable `HATAORI_ROOT` when `--root` is not given. Every command except `help`, `version`, `host` and `hook` needs one, and says so when neither gives it. `hataori help` lists the commands.
 - `hataori run` creates `state/`, `workspaces/` and `mirrors/` (mode 0700) if they are missing, and holds a lock in `state/`. A second daemon on the same root refuses to start.
 
 - A supervisor's thread (`scopes[].supervisor`) has no clone: its working directory is its scope's directory in `confined/`, outside `workspaces/`, which every supervisor thread of the scope works in, one after another. A scope's first supervisor thread gets a new, empty one, named from the scope's key: `scope-<key>` for a key of lowercase letters, digits, `-` and `_`, `scopex-<the key in hex>` for any other, and `scopeh-<its SHA-256 in hex>` for a key over 100 bytes. A scope whose supervisor thread existed before hataori kept a directory per scope keeps that thread's directory, `confined/<number>/`, with everything in it. hataori makes the directory empty only when it makes it; one that is there is used as it is, never emptied, moved or written to by hataori. Nothing in hataori removes it, `hataori remove` of any of the scope's supervisor threads included: the removal is refused.
@@ -580,6 +580,8 @@ Author write-access verification also reads `GET /repos/{owner}/{repo}/collabora
 
 hataori takes these two keys out before the adapter reads its section.
 
+While `hataori run` starts, it asks each configured agent's command whether it is installed and logged in on this machine. When one is not, the log gets one ERROR line that names the agent and says what to do, and the start goes on: other agents and other machines may still work. An agent that gives no clear answer gets no such line.
+
 ### `adapters.claude-code`
 
 The section may be empty (`{}`). The common `model` and `effort` keys are also allowed.
@@ -593,6 +595,8 @@ The section may be empty (`{}`). The common `model` and `effort` keys are also a
 | `pass_env` | array of strings | empty | Names of variables in the daemon's environment to pass to Claude Code besides the fixed list below, for example an API key it logs in with. |
 
 Unknown keys are refused; `model` and `effort` are hataori's (see [Keys of every adapter section](#keys-of-every-adapter-section)).
+
+Open `claude` once in a terminal, as the user that runs hataori, and finish its first-run setup (theme and login) before the first thread. hataori does not answer that setup: a thread that meets it does not start, and its message says so.
 
 ### `adapters.codex`
 
@@ -913,11 +917,12 @@ hataori version
 | `remove NUMBER` | Moves the workspace of a closed thread into `<root>/trash/`, only when nothing in it would be lost (see `cleanup` above), and the thread becomes `removed`. Otherwise it changes nothing, prints the reason on standard error and exits with 1. Prints `{"thread", "scope", "state": "removed"}`. |
 | `signin` | Prints `{"link": ...}`: a link that signs the owner in to the dashboard's loopback listener, or with `--web` its web listener, once, within five minutes. Fails when the config has no `dashboard`, or when it has no such listener. |
 | `connect` | Runs on your own machine, not on the host: the dashboard of the instance on `host`, over SSH, until stopped (see "On another machine, over SSH, with `hataori connect`" above). Without a host, the one it connected to last. |
+| `help` | Lists the commands, on standard output. |
 | `version` | Prints the version, and the commit the binary was built from as its build info records it, with `modified` when the source had changes not in that commit, or that it records none (a binary built without version control information). |
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--root DIR` | `$HATAORI_ROOT` | The instance root. Required by every command above except `version`. |
+| `--root DIR` | `$HATAORI_ROOT` | The instance root. Required by every command above except `help` and `version`. |
 | `--after N` | `0` | `events` only: print the events after position `N`. |
 | `--follow` | off | `events` only: keep printing new events as they happen. |
 | `--web` | off | `signin` only: a link for the dashboard's web listener instead of its loopback listener. |

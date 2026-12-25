@@ -114,14 +114,15 @@ func TestAStartFailuresOutputIsShownVerbatim(t *testing.T) {
 }
 
 // A detail that is terminal output, such as the screen of a start that
-// timed out, stays out of the chat; the reason is posted alone.
-func TestAStartFailureWithTheScreenPostsTheReasonOnly(t *testing.T) {
+// timed out, stays out of the chat: the reason is posted, and what a person
+// can do about a start that waits at the terminal (#3054).
+func TestAStartFailureWithTheScreenPostsTheReasonAndWhatToDo(t *testing.T) {
 	f := newFront(t, workspaces{})
 	id, _ := f.started(t)
 	f.showing(t)
 	f.event(t, id, "state", map[string]any{"from": "creating", "to": "failed", "reason": "blocked at start",
 		"detail": "\x1b[2J\x1b[HAccessing workspace:\r\n/w\r\n\x1b[1mQuick safety check\x1b[0m"})
-	want := couldNotStart + "\n" + f.driver.Verbatim("blocked at start")
+	want := couldNotStart + "\n" + f.driver.Verbatim("blocked at start") + "\n" + silentStart
 	if got := texts(f.postedUntil(t, id, want)); got != "the prompt|"+want {
 		t.Fatalf("thread shows %q", got)
 	}
