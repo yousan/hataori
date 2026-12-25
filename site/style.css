@@ -44,7 +44,10 @@ h1 span { display: block; }
 .button:hover { background: #ff8063; }
 .film { margin: 0; }
 .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: var(--night); }
+@media (max-width: 600px) { .film video { aspect-ratio: 9 / 16; } }
 .film figcaption, .fine { margin-top: 14px; font-size: 15px; color: var(--mute); }
+.hero .fine b { color: var(--kinari); font-weight: 600; margin-right: .3em; }
+.hero .fine { line-height: 1.9; }
 section { padding: 104px 0 0; }
 .intro { max-width: 720px; margin-top: 20px; color: var(--mute); }
 /* the run: three threads with what really happened, on one clock */

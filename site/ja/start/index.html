@@ -35,7 +35,7 @@
       <a class="brand" href="/hataori/ja/"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</a>
       <nav>
         <a class="wide" href="/hataori/ja/#run">実際の記録</a>
-        <a class="wide" href="/hataori/ja/#cloth">作り方</a>
+        <a class="wide" href="/hataori/ja/#cloth">開発も hataori で</a>
         <a class="wide" href="/hataori/ja/#start">導入</a>
         <a href="https://github.com/yousan/hataori">GitHub</a>
         <a href="/hataori/" lang="en" hreflang="en">English</a>
@@ -45,21 +45,21 @@
 <section class="step"><h2>用意するもの</h2><ul class="limits"><li>Linux（WSL でもよい）か macOS のマシン。<code>git</code> が入っていること</li>
 <li>Claude Code か Codex のうち、使う方。入れて、ログインまで済ませておきます。<strong>Claude Code を使うなら、先に一度 <code>claude</code> を起動して、初回に出る設定（配色など）を終えておいてください。</strong>入れただけだと、最初の頼みごとが始まりません</li>
 <li>自分が管理できる Discord サーバー。試すだけなら、自分しかいないサーバーを新しく作るのが安全です</li>
-<li>頼みたいリポジトリ。非公開のリポジトリなら、<code>git clone</code> がパスワードを聞かれずに通ること（SSH 鍵など）</li></ul></section>
+<li>頼みたいリポジトリ。非公開のリポジトリなら、<code>git clone</code> がパスワードを聞かれずに通ること（SSH 鍵など）</li>
+<li>PR まで作ってもらうなら、<code>gh auth login</code> を済ませた GitHub の CLI。PR はエージェントが <code>gh</code> で開きます</li></ul></section>
 <section class="step"><h2>本体を入れる</h2><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="コピーした">コピー</button></div><p>置き場所は <code>~/.local/bin</code> です。そこに <code>PATH</code> が通っていないときは、シェルの設定に書き足す1行が画面に出ます。書き足すのは自分です。hataori は設定を書き換えません。</p></section>
 <section class="step"><h2>Discord の bot を作る</h2><ol class="todo"><li><a href="https://discord.com/developers/applications">Discord の開発者ページ</a>を開き、<b>New Application</b> で名前を付けて作ります。この名前が、チャンネルでの呼び名になります</li>
 <li><b>Bot</b> のページを開き、<b>Message Content Intent</b> をオンにして <b>Save Changes</b>。これがオフだと、bot は発言の中身を読めません</li>
 <li>同じ画面の <b>Reset Token</b> を押し、出てきたトークンをコピーします。トークンは bot の鍵です。人に見せたり、チャットに貼ったりしないでください</li></ol>
 <p>サーバーへの招待は次の手順で行います。招待の URL は <code>hataori init</code> が作ります。</p></section>
-<section class="step"><h2>hataori init で設定する</h2><pre>hataori init</pre><p>頼みたいリポジトリのフォルダーで動かすと、そのリポジトリを候補に出します。質問は4つで、合間に bot をサーバーへ招待します。</p>
-<ol class="todo"><li><b>Paste the bot token</b><br>コピーしたトークンを貼って Enter。画面には何も出ませんが、入っています</li>
-<li><b>The bot is not in a server yet.</b><br>これは質問ではなく、招待の合図です。一緒に出る URL を開いて、bot を自分のサーバーに入れます。必要な権限は選んであります</li>
+<section class="step"><h2>hataori init で設定する</h2><pre>hataori init</pre><p>頼みたいリポジトリのフォルダーで動かすと、そのリポジトリを候補に出します。聞かれるのは次の4つです。</p>
+<ol class="todo"><li><b>Paste the bot token</b><br>コピーしたトークンを貼って Enter。画面には何も出ませんが、入っています。<br>続けて <b>The bot is not in a server yet.</b> と出たら、一緒に出る URL を開いて、bot を自分のサーバーに招待します。必要な権限は選んであります</li>
 <li><b>Which channel … should it work in?</b><br>チャンネルの一覧が番号付きで出るので、使うチャンネルの番号を入れます。一覧に無いチャンネルは、bot から見えていません。権限が足りないときは、足りない権限の名前が出ます。チャンネルの設定で bot に許可すると、続きへ進めます</li>
 <li><b>Which repository should it work on?</b><br>リポジトリの URL を <code>https://github.com/OWNER/REPO.git</code> の形で入れます</li>
 <li><b>The coding agent</b><br>Claude Code と Codex の両方にログインしていれば、どちらを使うか選びます</li></ol>
 <p>設定ファイルを書くのは、最後の答えのあとです。途中で Ctrl-C を押せば、何も残りません。</p></section>
 <section class="step"><h2>動かして、頼む</h2><pre>hataori run --root ~/hataori-instance</pre><p>この画面は開いたままにします。次に、選んだチャンネルで頼みます。</p><pre class="say">@botの名前 README を読んで、何をするプロジェクトか教えて</pre>
-<p><code>@</code> を打つと出る候補から、bot を選んでください。文字で <code>@名前</code> と打っただけでは届きません。発言にスレッドが付き、答えはその中に返ってきます。続きはスレッドに書くだけです。</p></section>
+<p><code>@</code> を打つと出る候補から、bot を選んでください。文字で <code>@名前</code> と打っただけでは届きません。発言にスレッドが付き、答えはその中に返ってきます。続きはスレッドに書くだけです。日本語で頼めば、日本語で返ってきます。</p><p>返事が来たら、次は小さな直しを頼んでみてください。</p><pre class="say">@botの名前 README の誤字を探して、直した PR を開いて</pre></section>
 <section class="step"><h2>うまくいかないとき</h2><pre>hataori init --check --root ~/hataori-instance</pre><p>設定を順に調べて、直す所に <b>FIX</b> と出します。何も書き換えません。それでも動かないときは、<a href="https://github.com/yousan/hataori/issues/new?template=first-hour.yml">どこで止まったか</a>を教えてください。日本語で構いません。</p></section>
 <section class="step"><h2>使う前に知っておくこと</h2><ul class="limits"><li>頼んだ内容は、自分のユーザー権限で実行されます。初期設定では、エージェントは確認を求めずにコマンドを動かします</li><li>チャンネルは非公開に。個人の定額プランのログインでは、頼めるのは自分だけです</li><li>くわしくは「<a href="/hataori/ja/#safe">マシンを任せる前に</a>」を読んでください</li></ul></section>
 </main>

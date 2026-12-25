@@ -1,18 +1,18 @@
 # hataori
 
-**Three threads. Three agents. One chat.** Post an order in Discord, and hataori opens a thread, gives Claude Code or Codex its own clone of your repository, and brings the pull request back to the same thread. It runs on your machine, with the logins you already have.
+**Three threads. Three agents. One chat.** Post a task in Discord, and hataori opens a thread, gives Claude Code or Codex its own clone of your repository, and brings the pull request back to the same thread. It runs on your machine, with the logins you already have.
 
 [![Three threads in one Discord channel: two Claude Code agents and one Codex agent work at once, one asks how to round, and each opens a pull request](docs/images/run.webp)](https://yousan.github.io/hataori/)
 
-<sub>A recorded run, sped up: three orders, one question, three pull requests in 85 seconds. The chat is redrawn from the log. [Watch the film](https://yousan.github.io/hataori/) · [日本語](https://yousan.github.io/hataori/ja/) · [Set it up](#getting-started)</sub>
+<sub>A recorded run, sped up: three tasks, one question, three pull requests in 85 seconds. The chat is redrawn from the log. [Watch the film](https://yousan.github.io/hataori/) · [日本語](https://yousan.github.io/hataori/ja/) · [Set it up](#getting-started)</sub>
 
-- **One thread, one agent, one clone.** Ten threads are ten working directories. Agents never edit each other's files.
+- **One thread, one agent, one clone.** Ten threads are ten working directories, so agents working in parallel do not collide.
 - **Agents ask in the thread.** Answer with a button or a message, from any device that runs Discord.
-- **Nothing in between.** Orders go from Discord to your machine. There is no hataori account and no hataori server.
+- **Nothing in between.** Tasks go from Discord to your machine. There is no hataori account and no hataori server.
 
-An order runs commands on your machine as your user, and by default agents do not ask first. Keep the channel private, and read [what to know before you give it your machine](https://yousan.github.io/hataori/#safe).
+A task runs commands on your machine as your user, and by default agents do not ask first. Keep the channel private, and read [what to know before you give it your machine](https://yousan.github.io/hataori/#safe).
 
-hataori is built by giving orders to hataori: of the 1,426 pull requests merged in its first six weeks, at least 949 came out of its own threads ([how that is counted](https://yousan.github.io/hataori/#cloth)).
+The work on hataori is posted to hataori: of the 1,426 pull requests merged in its first six weeks, at least 949 came out of its own threads ([how that is counted](https://yousan.github.io/hataori/#cloth)).
 
 ## Status
 

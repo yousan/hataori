@@ -37,7 +37,7 @@
       <a class="brand" href="/hataori/ja/"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</a>
       <nav>
         <a class="wide" href="#run">実際の記録</a>
-        <a class="wide" href="#cloth">作り方</a>
+        <a class="wide" href="#cloth">開発も hataori で</a>
         <a class="wide" href="#start">導入</a>
         <a href="https://github.com/yousan/hataori">GitHub</a>
         <a href="/hataori/" lang="en" hreflang="en">English</a>
@@ -48,10 +48,14 @@
         <h1><span>ひとつのチャットで、</span><span>3つのスレッド。</span><span>3つのエージェント。</span></h1>
         <p class="lede">Discord に1行書いて頼むと、hataori がスレッドを開き、エージェントごとに専用の clone を用意します。できあがった PR は同じスレッドに届きます。</p>
         <div class="get"><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="コピーした">コピー</button></div><a class="button" href="#start">導入する</a></div>
-        <p class="fine" style="margin-top:0">Linux と macOS で動きます。使うのは自分のマシンと、いま使っている Claude Code・Codex のログインだけです。</p>
+        <p class="fine" style="margin-top:0"><b>要るもの</b> Linux か macOS、ログイン済みの Claude Code か Codex、自分が管理する Discord サーバー<br><b>先に知っておくこと</b> エージェントは確認なしに、自分の権限でコマンドを動かします。<a href="#safe">くわしく</a> · <a href="https://github.com/yousan/hataori/blob/main/site/install.sh">スクリプトの中身</a></p>
       </div>
       <figure class="film">
         <video src="/hataori/media/hataori-ja.mp4" poster="/hataori/media/poster-ja.jpg" width="1920" height="1080" autoplay muted loop playsinline controls preload="metadata"></video>
+        <script>
+          // Phones get the tall film: the chat in the wide one is too small to read there.
+          if (matchMedia('(max-width: 600px)').matches) { const v = document.querySelector('.film video'); v.poster = '/hataori/media/poster-tall-ja.jpg'; v.src = '/hataori/media/tall-ja.mp4'; v.width = 1080; v.height = 1920; }
+        </script>
       </figure>
 
       <section id="run">
@@ -65,8 +69,8 @@
       </section>
 
       <section id="cloth">
-        <h2><span class="nb">hataori は、</span><span class="nb">hataori で織られている</span></h2>
-        <p class="intro">hataori の開発は、hataori に頼んで進めています。下の布の1段は、マージした PR 1本です。下から順に織ってあります。段を選ぶと、その PR が開きます。</p>
+        <h2><span class="nb">1,426本の PR のうち、</span><span class="nb">少なくとも949本は</span><span class="nb">hataori に頼んで作った</span></h2>
+        <p class="intro">hataori の開発は、hataori に頼んで進めています。名前は「機織り」から付けたので、PR も布にしました。1段が、マージした PR 1本です。下から順に織ってあります。段を選ぶと、その PR が開きます。</p>
         <div class="cloth" data-agents="スレッドまで追えないもの|Claude Code のスレッド|Codex のスレッド"><canvas role="img" aria-label="6週間でマージされた1,426本の PR を、6反の布として描いた図"></canvas><div class="tip" hidden></div></div>
         <div class="weeks" aria-hidden="true"><span>11/12<i>〜18</i></span><span>11/19<i>〜25</i></span><span>11/26<i>〜12/2</i></span><span>12/3<i>〜9</i></span><span>12/10<i>〜16</i></span><span>12/17<i>〜23</i></span></div>
         <ul class="key"><li><i style="--c:#ee6b4d"></i>Claude Code のスレッド 457本</li><li><i style="--c:#eab04a"></i>Codex のスレッド 492本</li><li><i style="--c:#8a93a5"></i>スレッドまで追えないもの 477本</li></ul>
@@ -76,7 +80,7 @@
       <section id="facts">
         <h2>スレッドごとに手に入るもの</h2>
         <div class="facts">
-          <div><h3>専用の clone</h3><p>スレッドが10本なら、作業ディレクトリも10個。エージェント同士がファイルを取り合いません。</p></div><div><h3>質問もスレッドに届く</h3><p>判断が要るときは、その場で聞いてきます。ボタンか返信で答えるだけ。Discord を開ける端末なら、どれからでも答えられます。</p></div><div><h3>再起動しても続く</h3><p>デーモンを止めても、動いているエージェントは止まりません。止まっている間の投稿も、あとで順番に1回ずつ実行します。</p></div><div><h3>間に何も挟まない</h3><p>依頼は Discord から自分のマシンへ直接届きます。hataori のアカウントもサーバーもありません。</p></div><div><h3>じっくり見るためのダッシュボード</h3><p>全スレッドの経過と動いている端末を、ブラウザで見られます。離れたマシンなら SSH 越しに。</p></div><div><h3>ログインは自分のもの</h3><p>インストール済みの CLI をそのまま起動します。個人の定額プランのログインなら、頼めるのは自分と、自分が設定した自動化だけです。</p></div>
+          <div><h3>専用の clone</h3><p>スレッドが10本なら、作業ディレクトリも10個。エージェント同士がファイルを取り合いません。</p></div><div><h3>質問もスレッドに届く</h3><p>判断が要るときは、その場で聞いてきます。ボタンか返信で答えるだけ。Discord を開ける端末なら、どれからでも答えられます。</p></div><div><h3>再起動しても続く</h3><p>hataori を更新したり再起動したりしても、動いているエージェントは止まりません。その間の投稿も、あとで順番に1回ずつ実行します。</p></div><div><h3>間に何も挟まない</h3><p>依頼は Discord から自分のマシンへ直接届きます。hataori のアカウントもサーバーもありません。</p></div><div><h3>じっくり見るためのダッシュボード</h3><p>全スレッドの経過を、ブラウザで見られます。Claude Code のスレッドなら、動いている端末もそのまま。離れたマシンなら SSH 越しに。</p></div><div><h3>ログインは自分のもの</h3><p>インストール済みの CLI をそのまま起動します。個人の定額プランのログインなら、頼めるのは自分と、自分が設定した自動化だけです。</p></div>
         </div>
       </section>
 
@@ -89,7 +93,7 @@
         </div>
         <h3 class="sub">ほかの似たツール</h3>
         <dl class="kin">
-          <div><dt><a href="https://github.com/remorses/kimaki">Kimaki</a></dt><dd>いちばん近いツールです。Discord のチャンネルがプロジェクト、スレッドがセッションになり、中で OpenCode が動きます。OpenCode を使う人、1分ほどで設定を終えたい人はこちらを。</dd></div><div><dt><a href="https://github.com/chenhg5/cc-connect">cc-connect</a></dt><dd>多くのエージェントを、10を超えるチャットにつなぎます。LINE や Telegram、Feishu など、hataori が対応していないチャットを使う人はこちらを。</dd></div><div><dt><a href="https://code.claude.com/docs/en/channels">Claude Code の channels</a></dt><dd>Claude Code に付いている機能です。いま開いているセッションに、チャットの発言が届きます。セッションが1つで足りる人はこちらを。</dd></div>
+          <div><dt><a href="https://github.com/remorses/kimaki">Kimaki</a></dt><dd>いちばん近いツールです。Discord のチャンネルがプロジェクト、スレッドがセッションになり、中で OpenCode が動きます。OpenCode を使う人、1分ほどで設定を終えたい人はこちらを。Claude Code と Codex の公式 CLI を、そのまま自分のログインで使いたい人は hataori を。</dd></div><div><dt><a href="https://github.com/chenhg5/cc-connect">cc-connect</a></dt><dd>多くのエージェントを、10を超えるチャットにつなぎます。LINE や Telegram、Feishu など、hataori が対応していないチャットを使う人はこちらを。</dd></div><div><dt><a href="https://code.claude.com/docs/en/channels">Claude Code の channels</a></dt><dd>Claude Code に付いている機能です。いま開いているセッションに、チャットの発言が届きます。セッションが1つで足りる人はこちらを。</dd></div><div><dt><a href="https://github.com/tmux/tmux/wiki">tmux と git worktree</a></dt><dd>自分の手で並べる、昔からのやり方です。いつもその端末の前にいるなら、これで足ります。hataori を使うと、仕事ごとにスレッドが分かれ、質問にスマホから答えられ、休んだセッションもあとから続けられます。</dd></div>
         </dl>
         <p class="fine">Orca はサイト・資料・ソースを2026年12月23日に、ほかの3つはそれぞれの公式の説明を12月25日に読んだ内容です。 <a href="https://orca.dev/">orca.dev</a></p>
       </section>
@@ -110,7 +114,7 @@
         </ol>
         <p style="margin-top:34px"><a class="button" href="/hataori/ja/start/">導入の手順を開く</a></p>
         <h3 style="margin-top:64px">先に知っておいてほしいこと</h3>
-        <ul class="limits"><li>生まれて6週間です。粗い所がまだあります。</li><li>使えるチャットは今のところ Discord だけ。次は Slack です。</li><li>Linux と macOS だけで動きます。</li><li>Claude Code か Codex を入れて、ログインしておく必要があります。</li></ul>
+        <ul class="limits"><li>生まれて6週間です。粗い所がまだあります。</li><li>使えるチャットは今のところ Discord だけ。次は Slack です。</li><li>Linux と macOS だけで動きます。</li><li>3つ同時に動かせば、定額プランの上限や API の料金も、そのぶん早く減ります。</li><li>PR を開くのは hataori ではなく、エージェントです。GitHub なら、<code>gh</code> にログインしておいてください。</li><li>clone に入るのは git にあるものだけです。<code>.env</code> のようなファイルは入りません。</li></ul>
       </section>
     </main>
     <footer><span class="brand"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</span><div><a href="https://github.com/yousan/hataori/blob/main/LICENSE">MIT ライセンス</a><a href="https://github.com/yousan/hataori">GitHub</a></div></footer>
