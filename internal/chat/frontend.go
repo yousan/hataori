@@ -672,8 +672,9 @@ func (f *FrontEnd) failedRow(sf startFailed, conv surface.Conversation, first ui
 // event's detail when that is text for a person, after the reason on its
 // line, or below it when it has several lines. A detail of no dialog with
 // control characters other than line breaks is terminal output, such as the
-// screen of a start that timed out: the dashboard shows it, not the chat. A
-// detail that is too long is shown up to a bound, and the message says so.
+// screen of a start that timed out: the dashboard shows it, not the chat,
+// which gets silentStart instead. A detail that is too long is shown up to a
+// bound, and the message says so.
 //
 // A reason may hold remote git output or an agent's refusal (#788), so it
 // is shown verbatim on its own lines.
@@ -684,6 +685,9 @@ func (f *FrontEnd) failedText(sf startFailed) string {
 	t := couldNotStart + "\n" + f.verbatim(sf.reason)
 	d, cut := readableDetail(sf.detail, len(sf.trust) > 0)
 	if d == "" {
+		if sf.reason == blockedAtStart && strings.TrimSpace(sf.detail) != "" {
+			return t + "\n" + silentStart
+		}
 		return t
 	}
 	note := ""
@@ -717,6 +721,16 @@ func (f *FrontEnd) failedText(sf startFailed) string {
 	end()
 	return t + "\n" + strings.Join(out, "\n") + note
 }
+
+// blockedAtStart is the reason of a start that waited at the agent's
+// terminal, as its state event records it (agent.BlockedAtStart).
+const blockedAtStart = "blocked at start"
+
+// silentStart is the line below the reason of a start that ended with only
+// the agent's terminal to show: it waited there for something hataori does
+// not know, most often on a machine where nobody has opened the agent yet.
+const silentStart = "The agent did not get ready and showed something hataori cannot read. " +
+	"Open the agent once in a terminal on the machine that runs hataori, as the same user, and finish whatever it asks, such as its first-run setup or its login."
 
 // quoteMark begins a line of a detail that quotes what the agent showed.
 const quoteMark = "> "

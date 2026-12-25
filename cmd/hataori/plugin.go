@@ -23,9 +23,12 @@ func pluginMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plugin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", os.Getenv("HATAORI_ROOT"), "the instance root")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *root == "" {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
+	}
+	if *root == "" {
+		return noRoot(stderr, "plugin")
 	}
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "hataori plugin:", err)

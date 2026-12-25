@@ -118,6 +118,15 @@ type Health struct {
 	Detail  string // why not, when either is false
 }
 
+// Advisor is implemented by an adapter that can say how a person corrects
+// what Probe found.
+type Advisor interface {
+	// Advice returns, for a Health that is not Unknown and says that the
+	// agent is not installed or not logged in, what is wrong and what to do
+	// about it, in a sentence that names the command and the setting.
+	Advice(Health) string
+}
+
 // Launch is everything the session host needs to start an agent.
 type Launch struct {
 	Argv     []string

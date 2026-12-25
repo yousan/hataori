@@ -30,6 +30,7 @@
 //	hataori plugin [--root DIR]                 write the instance's Claude Code plugin under the
 //	                                            root, and print the two commands that install it
 //	hataori version
+//	hataori help                                one line per command
 //	hataori report THREAD [--root DIR]           print a private failure draft and a prefilled issue link
 //	hataori worker main-id|init|run --root DIR --main ID [--installation ID]
 //
@@ -112,8 +113,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runCtx(context.Background(), args, stdout, stderr)
 }
 
-const usage = "usage: hataori init [--root DIR] [--check] | hataori run|threads|thread NUMBER|report NUMBER|events [--after N] [--follow]|stop NUMBER|attach NUMBER|close NUMBER|remove NUMBER|reopen NUMBER|signin [--web]|take WINDOW --scope SCOPE [--key KEY]|release NUMBER|trusts|untrust ID [--root DIR] | hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N] | hataori mcp --scope SCOPE [--root DIR] [--output-max BYTES] | hataori plugin [--root DIR] | hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori worker install|upgrade|run-selected|service-template --prefix DIR ... | hataori version | hataori host <state-dir> | hataori hook [--wait] [--timeout DURATION] | hataori hook --window --root DIR | hataori statusline --last FILE [--run COMMAND]"
-
 func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
@@ -122,6 +121,9 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "init":
 		return initMain(ctx, args[1:], os.Stdin, stdout, stderr, os.Getenv)
+	case "help", "-h", "-help", "--help":
+		fmt.Fprintln(stdout, usage)
+		return 0
 	case "desktop":
 		return desktopMain(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "version":
@@ -194,6 +196,9 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return claudecode.StatusLineMain(args[1:], os.Stdin, stdout, stderr, os.Getenv)
 	case "run", "threads", "thread", "events", "stop", "attach", "close", "remove", "reopen", "signin", "take", "release", "trusts", "untrust":
 		return command(ctx, args[0], args[1:], stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "hataori: there is no command %q; hataori help lists them\n", args[0])
+		return exitUsage
 	}
 	fmt.Fprintln(stderr, usage)
 	return exitUsage
@@ -259,9 +264,12 @@ func command(ctx context.Context, name string, args []string, stdout, stderr io.
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
 	}
-	if len(pos) != want || *root == "" || (name != "events" && (*after != 0 || *follow)) || (name != "signin" && *web) || (name != "run" && *native) {
+	if len(pos) != want || (name != "events" && (*after != 0 || *follow)) || (name != "signin" && *web) || (name != "run" && *native) {
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
+	}
+	if *root == "" {
+		return noRoot(stderr, name)
 	}
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "hataori:", err)

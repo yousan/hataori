@@ -29,7 +29,7 @@ One instance is one directory, its root. hataori reads and writes only under it.
   trash/              created by hataori: removed workspaces, kept for the retention
 ```
 
-- The root is given by `--root DIR`, or by the environment variable `HATAORI_ROOT` when `--root` is not given. Every command except `version`, `host`, `hook` and `init` needs one.
+- The root is given by `--root DIR`, or by the environment variable `HATAORI_ROOT` when `--root` is not given. Every command except `init`, `help`, `version`, `host` and `hook` needs one, and says so when neither gives it. `hataori help` lists the commands.
 - `hataori init` makes a first config by asking, in `~/hataori-instance` when no root is given. It never overwrites a config or a token file. `hataori init --check` checks the config, the token, the bot's permissions, the repositories and the agents (installed, opened once, logged in), and changes nothing; its exit status is 1 when there is something to fix. `hataori init -h` lists the flags that answer a question beforehand. The bot token has no flag: it is typed, or read from `HATAORI_DISCORD_TOKEN` or from the file `--token-file` names. Only `init` reads that variable.
 - `hataori run` creates `state/`, `workspaces/` and `mirrors/` (mode 0700) if they are missing, and holds a lock in `state/`. A second daemon on the same root refuses to start.
 
@@ -581,6 +581,8 @@ Author write-access verification also reads `GET /repos/{owner}/{repo}/collabora
 
 hataori takes these two keys out before the adapter reads its section.
 
+While `hataori run` starts, it asks each configured agent's command whether it is installed and logged in on this machine. When one is not, the log gets one ERROR line that names the agent and says what to do, and the start goes on: other agents and other machines may still work. An agent that gives no clear answer gets no such line.
+
 ### `adapters.claude-code`
 
 The section may be empty (`{}`). The common `model` and `effort` keys are also allowed.
@@ -594,6 +596,8 @@ The section may be empty (`{}`). The common `model` and `effort` keys are also a
 | `pass_env` | array of strings | empty | Names of variables in the daemon's environment to pass to Claude Code besides the fixed list below, for example an API key it logs in with. |
 
 Unknown keys are refused; `model` and `effort` are hataori's (see [Keys of every adapter section](#keys-of-every-adapter-section)).
+
+Open `claude` once in a terminal, as the user that runs hataori, and finish its first-run setup (theme and login) before the first thread. hataori does not answer that setup: a thread that meets it does not start, and its message says so.
 
 ### `adapters.codex`
 
@@ -886,6 +890,7 @@ Sessions placed on another machine **do not receive** `repositories[].env`. Thei
 ## Commands and flags
 
 ```
+hataori init    [--root DIR] [--check]
 hataori run     [--root DIR]
 hataori threads [--root DIR]
 hataori thread  [--root DIR] NUMBER
@@ -902,6 +907,7 @@ hataori version
 
 | Command | Meaning |
 |---|---|
+| `init` | Makes a first config by asking, or with `--check` checks the one that is there and changes nothing (see "The instance root" above). |
 | `run` | Runs the daemon in the foreground until SIGINT or SIGTERM. Logs go to standard error. Agent sessions keep running when the daemon stops, and the daemon picks them up when it starts again. |
 | `threads` | Prints every thread, one JSON object per line: its number (`thread`), its scope, its links (the chat conversations it is shown in), its state, title and repository. For each chat client that is not connected to its chat service, it also prints one line on standard error, with the time since when: no message from that client reaches hataori meanwhile, and the daemon keeps trying to connect it. |
 | `thread NUMBER` | Prints one thread and its state, by its number, with or without `#` (`7` or `#7`), and, once it has had a turn, `last_turn`: what its last turn did, while it runs and after it ends, as `tools`, the tool calls the agent reported, its subagents' included, and its tokens split as the agent's report with the turn's highest total gave them, `input`, `cache_read`, `cache_write` and `output`. For a supervisor's wake it shows what the wake read: many tool calls and cache reads mean it read many notes. Exits with 3 when no thread has that number, and with 2 when the argument is not a number. |
@@ -914,11 +920,12 @@ hataori version
 | `remove NUMBER` | Moves the workspace of a closed thread into `<root>/trash/`, only when nothing in it would be lost (see `cleanup` above), and the thread becomes `removed`. Otherwise it changes nothing, prints the reason on standard error and exits with 1. Prints `{"thread", "scope", "state": "removed"}`. |
 | `signin` | Prints `{"link": ...}`: a link that signs the owner in to the dashboard's loopback listener, or with `--web` its web listener, once, within five minutes. Fails when the config has no `dashboard`, or when it has no such listener. |
 | `connect` | Runs on your own machine, not on the host: the dashboard of the instance on `host`, over SSH, until stopped (see "On another machine, over SSH, with `hataori connect`" above). Without a host, the one it connected to last. |
+| `help` | Lists the commands, on standard output. |
 | `version` | Prints the version, and the commit the binary was built from as its build info records it, with `modified` when the source had changes not in that commit, or that it records none (a binary built without version control information). |
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--root DIR` | `$HATAORI_ROOT` | The instance root. Required by every command above except `version`. |
+| `--root DIR` | `$HATAORI_ROOT` | The instance root. Required by every command above except `init`, which takes `~/hataori-instance` without it, `help` and `version`. |
 | `--after N` | `0` | `events` only: print the events after position `N`. |
 | `--follow` | off | `events` only: keep printing new events as they happen. |
 | `--web` | off | `signin` only: a link for the dashboard's web listener instead of its loopback listener. |

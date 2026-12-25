@@ -50,6 +50,36 @@ func TestLiveTrustFiles(t *testing.T) {
 	}
 }
 
+// TestLiveFirstRun records what the CLI draws when nobody has opened it on
+// the machine before (#3054): as TestLiveTrustFiles, but without the
+// .claude.json that skips the first-run screens. The codec answers the
+// folder-trust dialog, which comes first, sends no key after it and ends
+// the start at the first of those screens.
+func TestLiveFirstRun(t *testing.T) {
+	if os.Getenv("HATAORI_REAL_CLAUDE") != "1" {
+		t.Skip("set HATAORI_REAL_CLAUDE=1 to run the real CLI")
+	}
+	raw := os.Getenv("HATAORI_CAPTURE_DIR")
+	if raw == "" {
+		t.Fatal("set HATAORI_CAPTURE_DIR")
+	}
+	liveTrust(t, raw, "trust_first_run", nil, agent.Spec{}, true, false)
+}
+
+// TestLiveAutoTheme records the folder-trust dialog under the theme "Auto
+// (match terminal)", which the first run offers first: the CLI asks the
+// terminal for its background colour then.
+func TestLiveAutoTheme(t *testing.T) {
+	if os.Getenv("HATAORI_REAL_CLAUDE") != "1" {
+		t.Skip("set HATAORI_REAL_CLAUDE=1 to run the real CLI")
+	}
+	raw := os.Getenv("HATAORI_CAPTURE_DIR")
+	if raw == "" {
+		t.Fatal("set HATAORI_CAPTURE_DIR")
+	}
+	liveTrust(t, raw, "trust_auto_theme", nil, agent.Spec{}, true, false)
+}
+
 // A liveTrustCase is one start of TestLiveTrustFiles: the files of its
 // workspace, by their paths in it, and the spec it is launched with; and
 // whether the codec answers the dialog, or leaves it alone as a screen it
@@ -229,7 +259,14 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(cfg, ".claude.json"), []byte(`{"hasCompletedOnboarding": true, "theme": "dark"}`), 0o600)
+	firstRun := name == "trust_first_run"
+	theme := "dark"
+	if name == "trust_auto_theme" {
+		theme = "auto"
+	}
+	if !firstRun {
+		os.WriteFile(filepath.Join(cfg, ".claude.json"), fmt.Appendf(nil, `{"hasCompletedOnboarding": true, "theme": %q}`, theme), 0o600)
+	}
 	git := exec.Command("git", "init", "-q", dir)
 	git.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work, "GIT_CONFIG_NOSYSTEM=1"}
 	if b, err := git.CombinedOutput(); err != nil {
@@ -343,7 +380,7 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 				t.Fatal(err)
 			}
 			keys = append(keys, fmt.Sprintf("after %s: %q", after, w))
-			if k == keyEnter {
+			if k == keyEnter && !firstRun {
 				done = true
 			}
 			if _, err := tty.Write(w); err != nil {
@@ -385,6 +422,12 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 	os.WriteFile(filepath.Join(out, "events.txt"), []byte(strings.Join(events, "\n")+"\n"), 0o600)
 	if !strings.HasPrefix(string(drawn), notice) {
 		t.Fatal("the CLI did not print the notice: the capture is not of it")
+	}
+	if firstRun {
+		if len(keys) != 2 || len(events) != 1 || started() {
+			t.Fatalf("keys %q events %q, want the trust dialog answered and the start ended", keys, events)
+		}
+		return
 	}
 	if ignored && len(keys) > 0 && terseShown(drawn, dir) {
 		// The dialog of 2.1.353 names no files and draws no warnings, so
