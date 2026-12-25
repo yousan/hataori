@@ -36,6 +36,25 @@ func badToken(file string) error {
 		"Discord Developer Portal > your application > Bot > Reset Token shows a new one")
 }
 
+// badAppToken is the error for a token Discord does not take that the
+// desktop app saved. It names no file: the app refuses to start with one that
+// was edited, and has no way to replace the token.
+func badAppToken() error {
+	return misconfigured("Discord does not take the bot token that was saved in the desktop app, as after the token was reset: " +
+		"this version of the app cannot replace a saved token, so Discord stays off")
+}
+
+// badToken is the error for the token, in the words for where it came from.
+func (i *identity) badToken() error {
+	if i.fromApp {
+		return badAppToken()
+	}
+	return badToken(i.tokenFile)
+}
+
+// ConfiguredByApp implements surface.AppConfigured.
+func (d *Driver) ConfiguredByApp() { d.identity.fromApp = true }
+
 // tokenRefused reports whether err is Discord saying that it does not take
 // the token. An answer without Discord's message is of something in between,
 // and may pass.
@@ -56,7 +75,7 @@ func (d *Driver) gatewayRefused(err error) error {
 	var fix error
 	switch c.Code {
 	case gateway.CloseEventCodeAuthenticationFailed.Code:
-		fix = badToken(d.identity.tokenFile)
+		fix = d.identity.badToken()
 	case gateway.CloseEventCodeDisallowedIntent.Code:
 		fix = misconfigured("Discord refuses the connection because the bot's Message Content Intent is off (close code 4014): " +
 			"turn on Discord Developer Portal > your application > Bot > Privileged Gateway Intents > Message Content Intent, save, and start hataori again")

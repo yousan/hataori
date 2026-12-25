@@ -17,14 +17,18 @@ func scopeKey(i int) string { return fmt.Sprintf("scopes[%d].key", i) }
 // person with such an id is never matched, without another sign of it.
 //
 // It returns an error, which ends the start, only when nothing can come of
-// the chat: the config has one driver and no dashboard, and either all its
-// enabled channels or all its people have such an id. Otherwise it logs one
-// line for each, and what the others do goes on.
+// the instance: the config has one driver, no dashboard and no local work of
+// the desktop app, and either all its enabled channels or all its people
+// have such an id. Otherwise it logs one line for each, and what the others
+// do goes on. The app checks the id of a channel it adds itself.
 func checkChatIDs(cfg *instance.Config, drivers map[string]surface.Driver, lg *slog.Logger) error {
 	only := len(drivers) == 1 && cfg.Dashboard == nil
 	var channels, persons idCheck
 	for i, s := range cfg.Scopes {
-		if c, ok := drivers[s.Client].(surface.IDChecker); ok && s.Enabled && !s.Unlisted {
+		if s.Client == desktopLocalClient {
+			only = false
+		}
+		if c, ok := drivers[s.Client].(surface.IDChecker); ok && s.Enabled && !s.Unlisted && !s.FromApp {
 			channels.add(scopeKey(i), c.CheckChannelID(s.Key))
 		}
 	}

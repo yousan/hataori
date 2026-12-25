@@ -67,6 +67,8 @@ The run fetches each of these messages through REST as soon as it arrives, so th
 
 `v10/refused/rest-users-me-bad-token.json`, taken on 2026-12-25 with API v10: one `GET /users/@me` with the made-up header `Authorization: Bot invalid`. It holds no id, and only two of its headers were kept.
 
+`v10/refused/gw-close-bad-token.json`, taken on 2026-12-25 with gateway v10: one connection that answered the service's HELLO with an `IDENTIFY` with the made-up token `invalid` (written `REDACTED-TOKEN-1`, as every token here). The service sent no other message before the close frame, whose code and reason the file holds. No capture shows close code 4014 (an intent that is switched off): it needs a real bot whose intent is off.
+
 ## A thread opened again from its message (taken for #165)
 
 `v10/rethread/`, taken on 2026-11-17 with API v10 by the hataori bot in a test server's channel. It was a REST-only run, with no gateway connection: `capture.py rethread /tmp/raw/rethread`, then `capture.py cleanup /tmp/raw/rethread` and `scrub.py <new dir> /tmp/raw/rethread`. Its ids are numbered on their own, from `1000000000000000001`, so they do not continue the other captures.

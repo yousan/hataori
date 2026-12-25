@@ -23,6 +23,7 @@ type identity struct {
 	ask       func(ctx context.Context) (snowflake.ID, string, error)
 	bot       snowflake.ID // the configured bot
 	tokenFile string       // where the token was read from, for a person; "" when unknown
+	fromApp   bool         // the desktop app saved the settings; set before the first request
 
 	checking chan struct{} // holds a value while one check is made
 	passed   atomic.Bool
@@ -87,7 +88,7 @@ func (i *identity) check(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if tokenRefused(err) {
-			return badToken(i.tokenFile)
+			return i.badToken()
 		}
 		// Not wrapped: an answer to the check is none to the request that
 		// waits for it.

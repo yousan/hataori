@@ -46,10 +46,36 @@ func TestATokenDiscordDoesNotTake(t *testing.T) {
 	}
 }
 
+// saysNoFile checks the error for a token that the desktop app saved: the
+// person has no key and no file to correct (#3058).
+func saysNoFile(t *testing.T, err error) {
+	t.Helper()
+	saysHow(t, err, "saved in the desktop app", "cannot replace")
+	for _, w := range []string{"token_file", "config/", "put the bot's"} {
+		if strings.Contains(err.Error(), w) {
+			t.Errorf("%q says %q", err, w)
+		}
+	}
+}
+
+func TestATokenOfTheDesktopAppThatDiscordDoesNotTake(t *testing.T) {
+	r := newFakeREST(t)
+	r.serve(t, whoami, "refused/rest-users-me-bad-token.json")
+	d := testDriver(t, botID(t), r, newFakeGateway(t, payload(t, "bot/gw-01-READY.json")))
+	d.identity.tokenFile = "config/discord-token"
+	d.ConfiguredByApp()
+	saysNoFile(t, d.CheckIdentity(context.Background()))
+}
+
 // The gateway's close codes for the settings end Run with what to change;
 // any other one, and one that comes after a session began, does not say
 // that the settings are wrong for good (#3053).
 func TestGatewayRefusesTheSettings(t *testing.T) {
+	close4004 := capture(t, "refused/gw-close-bad-token.json")
+	if close4004["code"] != 4004.0 {
+		t.Fatalf("the capture's close code is %v", close4004["code"])
+	}
+	fromApp := false
 	run := func(code int, before bool) error {
 		t.Helper()
 		r := newFakeREST(t)
@@ -59,7 +85,13 @@ func TestGatewayRefusesTheSettings(t *testing.T) {
 		r.serve(t, "PUT "+commandsKey(t), "commands/rest-commands-set.json")
 		g := newFakeGateway(t, payload(t, "bot/gw-01-READY.json"))
 		g.closeWith = code
+		if code == 4004 {
+			g.closeReason = close4004["reason"].(string)
+		}
 		d := testDriver(t, botID(t), r, g)
+		if fromApp {
+			d.ConfiguredByApp()
+		}
 		if before {
 			d.session = time.Now()
 		}
@@ -81,6 +113,8 @@ func TestGatewayRefusesTheSettings(t *testing.T) {
 	if err := run(4010, false); errors.Is(err, surface.ErrMisconfigured) {
 		t.Errorf("close code 4010: %v", err)
 	}
+	fromApp = true
+	saysNoFile(t, run(4004, false))
 }
 
 // Discord's refusals that a person can lift say how, and stay refusals.
