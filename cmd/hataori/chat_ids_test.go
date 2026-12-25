@@ -51,6 +51,8 @@ func TestChatIDsAreChecked(t *testing.T) {
 			logged: []string{"people[0].ids[1]: 'ada' is no person id"}},
 		"with a dashboard": {cfg: `"owner": "me", "dashboard": {"listen": "127.0.0.1:0"}, "scopes": [{"key": "#general", "client": "num", "enabled": true}]`,
 			logged: []string{"scopes[0].key: '#general' is no channel id", "owner: 'me' is no person id"}},
+		"with the desktop's local work": {cfg: `"owner": "1", "scopes": [{"key": "#general", "client": "num", "enabled": true}, {"key": "desktop.local", "client": "desktop", "enabled": true}]`,
+			logged: []string{"scopes[0].key: '#general' is no channel id"}},
 		"another service's owner": {cfg: `"owner": "me", "scopes": [{"key": "2", "client": "num", "enabled": true}, {"key": "s", "client": "any", "enabled": true}]`},
 	} {
 		t.Run(name, func(t *testing.T) {

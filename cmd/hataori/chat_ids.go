@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/surface"
@@ -17,11 +18,13 @@ func scopeKey(i int) string { return fmt.Sprintf("scopes[%d].key", i) }
 // person with such an id is never matched, without another sign of it.
 //
 // It returns an error, which ends the start, only when nothing can come of
-// the chat: the config has one driver and no dashboard, and either all its
-// enabled channels or all its people have such an id. Otherwise it logs one
-// line for each, and what the others do goes on.
+// the chat: the config has one driver, no dashboard and none of the desktop
+// app's local work, and either all its enabled channels or all its people
+// have such an id. Otherwise it logs one line for each, and what the others
+// do goes on.
 func checkChatIDs(cfg *instance.Config, drivers map[string]surface.Driver, lg *slog.Logger) error {
-	only := len(drivers) == 1 && cfg.Dashboard == nil
+	only := len(drivers) == 1 && cfg.Dashboard == nil &&
+		!slices.ContainsFunc(cfg.Scopes, func(s instance.Scope) bool { return s.Client == desktopLocalClient })
 	var channels, persons idCheck
 	for i, s := range cfg.Scopes {
 		if c, ok := drivers[s.Client].(surface.IDChecker); ok && s.Enabled && !s.Unlisted {

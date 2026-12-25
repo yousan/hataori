@@ -176,7 +176,8 @@ type fakeGateway struct {
 	refuseResume bool
 	// closeWith answers every IDENTIFY and RESUME with this close code
 	// instead, as the service does for a connection it does not take.
-	closeWith int
+	closeWith   int
+	closeReason string
 }
 
 func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
@@ -199,10 +200,10 @@ func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
 				return
 			}
 			g.mu.Lock()
-			code := g.closeWith
+			code, reason := g.closeWith, g.closeReason
 			g.mu.Unlock()
 			if code != 0 && m.Op != 1 {
-				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, "refused"), time.Now().Add(time.Second))
+				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
 				return
 			}
 			switch m.Op {
