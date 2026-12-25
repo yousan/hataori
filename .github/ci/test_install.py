@@ -13,6 +13,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import socketserver
 import subprocess
 import tarfile
 import tempfile
@@ -27,7 +28,11 @@ TOOLS = ("awk", "cat", "chmod", "cp", "curl", "cut", "gzip", "mkdir", "mktemp", 
          "sh", "sha256sum", "shasum", "tar", "uname")
 
 
-class Server(http.server.ThreadingHTTPServer):
+class Server(socketserver.ThreadingTCPServer):
+    # Not an HTTPServer, which looks up this machine's name when it starts:
+    # that can take many seconds on macOS.
+    daemon_threads = True
+
     def __init__(self, root):
         self.requests = requests = []
 
@@ -93,7 +98,7 @@ class InstallTests(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
             env={"HOME": str(self.home), "TMPDIR": str(self.tmp),
                  "PATH": f"{self.tools}:{os.environ['PATH']}",
-                 "HATAORI_RELEASES_URL": f"http://127.0.0.1:{self.server.server_port}", **env})
+                 "HATAORI_RELEASES_URL": f"http://127.0.0.1:{self.server.server_address[1]}", **env})
 
     def files(self):
         """Everything under HOME and TMPDIR, directories included."""

@@ -14,15 +14,28 @@ trap 'if [ -n "$server" ]; then kill "$server"; fi; rm -rf "$work"' EXIT
 mkdir -p "$work/www/latest"
 cp -R "$release" "$work/www/latest/download"
 
-python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$work/www" > "$work/server.log" 2>&1 &
+# Not `python3 -m http.server`, which looks up this machine's name when it
+# starts: that can take many seconds on macOS.
+python3 - "$work/www" "$work/port" > "$work/server.log" 2>&1 <<'PY' &
+import functools, http.server, os, socketserver, sys
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+with socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler) as server:
+    with open(sys.argv[2] + ".new", "w") as f:
+        f.write(str(server.server_address[1]))
+    os.rename(sys.argv[2] + ".new", sys.argv[2])
+    server.serve_forever()
+PY
 server=$!
-port=
 for _ in $(seq 100); do
-  port="$(sed -n 's/^Serving HTTP on .* port \([0-9]*\).*/\1/p' "$work/server.log")"
-  if [ -n "$port" ]; then break; fi
+  if [ -e "$work/port" ]; then break; fi
   sleep 0.1
 done
-if [ -z "$port" ]; then cat "$work/server.log" >&2; exit 1; fi
+if ! [ -e "$work/port" ]; then
+  echo "the file server did not start" >&2
+  cat "$work/server.log" >&2
+  exit 1
+fi
+port="$(cat "$work/port")"
 
 HATAORI_RELEASES_URL="http://127.0.0.1:$port" HATAORI_INSTALL_DIR="$work/bin" sh < "$installer"
 
