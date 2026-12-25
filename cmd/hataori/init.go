@@ -162,7 +162,9 @@ func (s *setup) create(ctx context.Context, root string) error {
 		}
 	}
 	s.say("This sets hataori up in %s.", root)
-	s.say("Press Ctrl-C to stop. Nothing is written before the last step.")
+	if s.interactive {
+		s.say("Press Ctrl-C to stop. Nothing is written before the last step.")
+	}
 
 	s.say("\nThe Discord bot")
 	look, token, bot, err := s.askToken(ctx)
