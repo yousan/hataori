@@ -3,20 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>hataori — Your chat is the control room for coding agents</title>
-  <meta name="description" content="Run Claude Code and Codex side by side from Discord. One thread, one agent session, one working directory. Open source, on your own machine.">
-  <meta name="color-scheme" content="light dark">
+  <title>hataori — Three threads. Three agents. One chat.</title>
+  <meta name="description" content="Run Claude Code and Codex side by side from Discord. Each thread gets its own agent and its own clone, on your own machine. Open source.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e1a30">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="hataori — Your chat is the control room for coding agents">
-  <meta property="og:description" content="Run Claude Code and Codex from Discord, with a separate workspace for every thread. Keep the conversation and the work together.">
+  <meta property="og:title" content="hataori — Three threads. Three agents. One chat.">
+  <meta property="og:description" content="Run Claude Code and Codex side by side from Discord. Each thread gets its own agent and its own clone, on your own machine. Open source.">
   <meta property="og:url" content="https://yousan.github.io/hataori/">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="hataori — Coding agents, run from your chat">
-  <meta name="twitter:description" content="One chat thread = one agent session = one working directory. Run Claude Code and Codex side by side from Discord.">
+  <meta property="og:image" content="https://yousan.github.io/hataori/media/card-en.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://yousan.github.io/hataori/">
   <link rel="alternate" hreflang="en" href="https://yousan.github.io/hataori/">
   <link rel="alternate" hreflang="ja" href="https://yousan.github.io/hataori/ja/">
+  <link rel="preload" href="/hataori/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/hataori/style.css">
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-35B04HK273"></script>
   <script>
@@ -25,83 +28,96 @@
     gtag('js', new Date());
     gtag('config', 'G-35B04HK273');
   </script>
+  <script src="/hataori/page.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <div class="wrap">
     <header>
-      <a class="brand" href="/hataori/" aria-label="hataori home"><span class="mark" aria-hidden="true"></span>hataori</a>
-      <nav aria-label="Main navigation">
-        <a class="wide" href="#features">How it works</a>
-        <a class="wide" href="#compare">Compare</a>
-        <a href="https://github.com/yousan/hataori">GitHub ↗</a>
-        <a class="language" href="/hataori/ja/" lang="ja" hreflang="ja">日本語</a>
+      <a class="brand" href="/hataori/"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</a>
+      <nav>
+        <a class="wide" href="#run">The run</a>
+        <a class="wide" href="#cloth">Built with itself</a>
+        <a class="wide" href="#start">Get started</a>
+        <a href="https://github.com/yousan/hataori">GitHub</a>
+        <a href="/hataori/ja/" lang="ja" hreflang="ja">日本語</a>
       </nav>
     </header>
     <main id="main">
-      <section class="hero" aria-labelledby="headline" style="border-top: 0">
-        <p class="eyebrow">Open source · Agents in your chat</p>
-        <h1 id="headline">Your chat is the <em>control room</em> for coding agents.</h1>
-        <p class="lede">Give an order in Discord. A coding agent gets its own workspace and reports back in the thread. Run several at once, and keep up from your phone.</p>
-        <div class="actions">
-          <a class="button primary" href="https://github.com/yousan/hataori#getting-started">Get started <span aria-hidden="true">↗</span></a>
-          <a class="button" href="https://github.com/yousan/hataori">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-        <p class="hero-note">Claude Code + Codex · Your machine, your existing CLI login</p>
-      </section>
-
-      <figure class="demo" aria-labelledby="demo-heading">
-        <figcaption>
-          <p class="section-label">A familiar place to ask</p>
-          <h2 id="demo-heading">The request, the progress, the result. One thread.</h2>
-          <p>Ask from the chat you already use. Anyone you allow can give an order; the conversation stays there for the next person to follow.</p>
-          <div class="equation" aria-label="One thread equals one session equals one workspace"><span>1 thread</span> = <span>1 session</span> = <span>1 workspace</span></div>
-          <p class="small">Illustrative conversation. The pull request below is an example.</p>
-        </figcaption>
-        <div class="thread">
-          <div class="thread-top">Thread · Handle empty input</div>
-          <ol aria-label="Example conversation">
-            <li><span class="speaker">You</span><p>Handle empty input and add a regression test.</p></li>
-            <li><span class="speaker">Agent · Progress</span><p>Found the missing empty-input check.</p></li>
-            <li><span class="speaker">Agent · Progress</span><p>Added a failing test, then fixed the validator.</p></li>
-            <li><span class="speaker">Agent · Done</span><p>Tests pass. The pull request is ready for review.</p><p><a class="pr-link" href="#example-pr">View example pull request <span aria-hidden="true">↗</span></a></p></li>
-          </ol>
-          <div class="example-pr" id="example-pr"><h3>Example pull request: handle empty input</h3><p>Add an empty-input check and a regression test. This is an illustration, not a real pull request.</p></div>
-        </div>
+      <div class="hero">
+        <h1><span>Three threads.</span> <span>Three agents.</span> <span>One chat.</span></h1>
+        <p class="lede">Post a task in Discord. hataori opens a thread, gives an agent its own clone of your repository, and brings the pull request back to the same thread.</p>
+        <div class="get"><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="Copied">Copy</button></div><a class="button" href="#start">Set it up</a></div>
+        <p class="fine" style="margin-top:0"><b>You need</b> Linux or macOS, Claude Code or Codex logged in, and a Discord server you manage.<br><b>Know first:</b> agents run commands as your user, without asking. <a href="#safe">What that means</a> · <a href="https://github.com/yousan/hataori/blob/main/site/install.sh">What the script does</a></p>
+      </div>
+      <figure class="film">
+        <video src="/hataori/media/hataori-en.mp4" poster="/hataori/media/poster-en.jpg" width="1920" height="1080" autoplay muted loop playsinline controls preload="metadata"></video>
+        <script>
+          // Phones get the tall film: the chat in the wide one is too small to read there.
+          if (matchMedia('(max-width: 600px)').matches) { const v = document.querySelector('.film video'); v.poster = '/hataori/media/poster-tall-en.jpg'; v.src = '/hataori/media/tall-en.mp4'; v.width = 1080; v.height = 1920; }
+        </script>
       </figure>
 
-      <section id="features" aria-labelledby="features-heading">
-        <div class="section-heading"><p class="section-label">Parallel work, with a place for everything</p><h2 id="features-heading">More agents. A clear thread for each.</h2></div>
-        <div class="features">
-          <article><span class="feature-number" aria-hidden="true">01 / WORKSPACE</span><h3>A thread is a workspace</h3><p>Each thread owns an agent session and a working directory with its own clone. Give separate tasks to separate threads and follow each conversation on its own.</p></article>
-          <article><span class="feature-number" aria-hidden="true">02 / YOUR AGENTS</span><h3>Use what you already have</h3><p>Run the Claude Code and Codex CLIs you have installed, with your existing subscription or API login. Authentication stays with the CLI; hataori runs the agent as you.</p></article>
-          <article><span class="feature-number" aria-hidden="true">03 / SUPERVISOR</span><h3>A supervisor for the channel</h3><p>An optional Claude Code supervisor watches turn results, keeps notes and reminders, and can propose or start follow-up work. You set its access, autonomy and budgets. A Codex supervisor is not supported yet.</p></article>
+      <section id="run">
+        <h2>Three tasks in, three pull requests out. 85 seconds.</h2>
+        <p class="intro">This is the run in the film: three small tasks in a practice repository, posted within two seconds of each other. The times count from the first one. The film speeds it up. Its chat is redrawn from the log; its terminal is a screen capture.</p>
+        <ol class="run">
+        <li style="--c:#ee6b4d"><h3>Coupon codes</h3><p>Claude Code</p><dl><dt>0s</dt><dd>“Add coupon codes. Ask me how to round before you write it.”</dd><dt>36s</dt><dd>Asks: round down, half up, or half to even? And what about an unknown code?</dd><dt>57s</dt><dd>You answer: “1. Floor 2. Raise ValueError”</dd><dt>85s</dt><dd><span class="pr">Pull request open.</span> 6 tests pass.</dd></dl></li>
+        <li style="--c:#eab04a"><h3>Tests on every push</h3><p>Codex</p><dl><dt>1s</dt><dd>“Run the tests on every push with GitHub Actions.”</dd><dt>15s</dt><dd>“I’ll check the test setup, add a workflow for every push, and open a PR.”</dd><dt>70s</dt><dd><span class="pr">Pull request open.</span> Tests pass locally, Actions queued.</dd></dl></li>
+        <li style="--c:#7fb4e0"><h3>Receipt command</h3><p>Claude Code</p><dl><dt>1s</dt><dd>“Add <code>python -m shop cart.json</code> that prints a receipt, with tests.”</dd><dt>53s</dt><dd><span class="pr">Pull request open.</span> 6 tests pass, and it lists the choices it made for you.</dd></dl></li>
+        </ol>
+      </section>
+
+      <section id="cloth">
+        <h2>hataori builds hataori: at least 949 of its 1,426 pull requests</h2>
+        <p class="intro">We post the work on hataori to hataori. The name is Japanese for weaving on a loom, so here every row is one merged pull request, laid down in merge order. Point at a row to see which one it is, and click to read it.</p>
+        <div class="cloth" data-agents="not traced to a thread|Claude Code thread|Codex thread"><canvas role="img" aria-label="1,426 merged pull requests in six weeks, drawn as six strips of cloth"></canvas><div class="tip" hidden></div></div>
+        <div class="weeks" aria-hidden="true"><span>Nov 12<i>–18</i></span><span>Nov 19<i>–25</i></span><span>Nov 26<i>–Dec 2</i></span><span>Dec 3<i>–9</i></span><span>Dec 10<i>–16</i></span><span>Dec 17<i>–23</i></span></div>
+        <ul class="key"><li><i style="--c:#ee6b4d"></i>Claude Code thread, 457</li><li><i style="--c:#eab04a"></i>Codex thread, 492</li><li><i style="--c:#8a93a5"></i>Not traced to a thread, 477</li></ul>
+        <p class="fine">1,426 pull requests merged by 23 December 2026. Traced means its link appeared in a hataori thread within 30 minutes of being opened. Hosted threads only began on 19 November, so the first weeks are mostly untraced.</p>
+      </section>
+
+      <section id="facts">
+        <h2>What a thread gives you</h2>
+        <div class="facts">
+          <div><h3>A clone of its own</h3><p>Ten threads are ten working directories, so agents working in parallel do not collide.</p></div><div><h3>Questions, in the thread</h3><p>When an agent needs a decision it asks there. Press a button or type the answer, from any device that runs Discord.</p></div><div><h3>Work that survives restarts</h3><p>Restart or update hataori and the running agents carry on. Messages sent while it was down run once each, in order.</p></div><div><h3>Nothing in between</h3><p>Tasks go from Discord to your machine. There is no hataori account and no hataori server.</p></div><div><h3>A dashboard for the close look</h3><p>Every thread and its events in a browser, plus the live terminal of Claude Code threads. Over SSH if the machine is remote.</p></div><div><h3>Your logins stay yours</h3><p>hataori starts the CLIs you installed. With a personal subscription login, only you and the automations you configure can start work.</p></div>
         </div>
       </section>
 
-      <section id="compare" aria-labelledby="compare-heading">
-        <div class="section-heading"><p class="section-label">How it compares</p><h2 id="compare-heading">Choose where you want to work.</h2><p>Orca and cmux put agents side by side in a dedicated app on your machine. hataori makes a chat thread the place you give orders and get replies.</p></div>
-        <div class="comparisons">
-          <article class="comparison"><h3>Orca</h3><p>An agent development environment with parallel worktrees and an integrated app. It also offers remote runtimes, mobile companions and bots that accept jobs from services including Slack.</p><div class="sources"><a href="https://onorca.dev/">Website ↗</a><a href="https://github.com/stablyai/orca">Source ↗</a></div></article>
-          <article class="comparison"><h3>cmux</h3><p>A native macOS terminal with vertical tabs, split panes and notifications for agents. It supports SSH workspaces and offers an iOS companion in beta.</p><div class="sources"><a href="https://cmux.com/">Website ↗</a><a href="https://github.com/manaflow-ai/cmux">Source ↗</a></div></article>
-          <article class="comparison ours"><h3>hataori</h3><p>Discord threads are the primary interface. Each thread maps to one session and working directory, with an optional channel supervisor and a web dashboard.</p><div class="sources"><a href="https://github.com/yousan/hataori">Source ↗</a></div></article>
+      <section id="choose">
+        <h2>hataori or Orca?</h2>
+        <p class="intro">Both run several agents in separate working copies, and Orca does far more. It is a good tool; pick by where you want to work.</p>
+        <div class="choose">
+          <div><h3>Choose Orca</h3><ul><li>You want a desktop app with diffs, an editor and a mobile companion.</li><li>You use agents beyond Claude Code and Codex.</li><li>You want Slack, Linear or GitHub to start work today.</li></ul></div>
+          <div><h3>Choose hataori</h3><ul><li>Your day, or your team’s, already happens in Discord. (A team needs an API key.)</li><li>You want Discord to reach your machine without another service’s account.</li><li>You want one Go program that runs on a server, with no desktop app.</li></ul></div>
         </div>
-        <p class="source-date">Based on their own public websites and repositories, read <time datetime="2026-11-27">27 November 2026</time>. Orca’s onorca.dev redirects to <a href="https://orca.dev/">orca.dev</a>. These are different workflows; both alternatives also support work away from the desktop.</p>
+        <h3 class="sub">Close relatives</h3>
+        <dl class="kin">
+          <div><dt><a href="https://github.com/remorses/kimaki">Kimaki</a></dt><dd>The nearest one: a Discord channel is a project and a thread is a session, driven by OpenCode. Pick it if you use OpenCode, or want a setup of about a minute. Pick hataori if you want the Claude Code and Codex CLIs themselves, unmodified, with your own logins.</dd></div><div><dt><a href="https://github.com/chenhg5/cc-connect">cc-connect</a></dt><dd>Connects many agents to more than ten chat services. Pick it if your chat is Feishu, Telegram, LINE or another that hataori does not speak.</dd></div><div><dt><a href="https://code.claude.com/docs/en/channels">Claude Code channels</a></dt><dd>Built into Claude Code: chat messages reach the session you already have open. Pick it if one session is enough.</dd></div><div><dt><a href="https://github.com/tmux/tmux/wiki">tmux and worktrees</a></dt><dd>What many people already do by hand. Stay with it if you are always at that terminal. hataori adds a thread per task, questions you can answer from your phone, and sessions that sleep and resume.</dd></div>
+        </dl>
+        <p class="fine">From Orca’s site, docs and source as read on 23 December 2026, and the others’ own documentation as read on 25 December 2026. <a href="https://orca.dev/">orca.dev</a></p>
       </section>
 
-      <section id="status" aria-labelledby="status-heading">
-        <div class="section-heading"><span class="status-badge">In development</span><h2 id="status-heading">What you can use today.</h2></div>
-        <div class="status-grid">
-          <div><h3>Implemented</h3><ul><li>Discord threads with Claude Code and Codex.</li><li>Progress and final replies, questions, file handoffs and Stop controls.</li><li>Sessions that survive daemon restarts and resume after sleeping.</li><li>A web dashboard and an optional Claude Code supervisor.</li><li>Linux and macOS, covered by CI. Windows is not currently supported.</li></ul></div>
-          <div><h3>Still ahead</h3><ul><li>Slack is next. Microsoft Teams is planned.</li><li>No installer or release binaries yet. Build from source; macOS CI artifacts are also available.</li><li>Setup requires an installed, logged-in agent CLI and a Discord bot.</li></ul></div>
-        </div>
+      <section id="safe">
+        <h2>Before you give it your machine</h2>
+        <ul class="limits safe"><li>A task runs commands on your machine as your user. By default, agents use their tools without asking first.</li><li>A clone keeps agents out of each other’s files. It is not a sandbox. Use a separate user or a virtual machine if you want a wall.</li><li>Use a private channel. Messages from people you have not listed never reach an agent.</li><li>What is written in a thread stays in Discord. Do not use it for code you could not show Discord.</li><li>Whether a subscription may be used this way is for Anthropic’s and OpenAI’s terms to say, and their policies have changed this year. hataori starts their unmodified CLIs with your own login; an API key is the plainer choice.</li></ul>
       </section>
 
-      <section class="start" id="get-started" aria-labelledby="start-heading">
-        <p class="section-label">Get started</p><h2 id="start-heading">Give your next task a thread.</h2><p>The README walks through requirements, building from source and connecting your first Discord channel.</p><div class="actions"><a class="button primary" href="https://github.com/yousan/hataori#getting-started">Read the getting started guide <span aria-hidden="true">↗</span></a></div>
+      <section id="start">
+        <h2>Set it up</h2>
+        <ol class="steps">
+        <li><div><h3>Install the binary</h3><p>It goes to <code>~/.local/bin</code>, after its checksum is verified.</p><div class="cmd"><code>curl -fsSL https://yousan.github.io/<wbr>hataori/install.sh | sh</code><button type="button" data-done="Copied">Copy</button></div></div></li>
+        <li><div><h3>Make a Discord bot</h3><p>In the <a href="https://discord.com/developers/applications">Discord Developer Portal</a>, press New Application. On its Bot page, switch on Message Content Intent and copy the token that Reset Token gives you.</p></div></li>
+        <li><div><h3>Answer four questions</h3><p>It asks for the bot token, a channel, a repository and an agent, and finds out the rest. When Discord needs a switch or a permission, it says which one and waits for you.</p><pre>hataori init</pre></div></li>
+        <li><div><h3>Start it, and leave it running</h3><pre>hataori run --root ~/hataori-instance</pre></div></li>
+        <li><div><h3>Post a task in the channel</h3><p>Pick the bot from the list that <code>@</code> opens.</p><pre class="say">@hataori Read the README and summarise what this project does.</pre></div></li>
+        </ol>
+        <p style="margin-top:34px"><a class="button" href="https://github.com/yousan/hataori#getting-started">Open the setup guide</a></p>
+        <h3 style="margin-top:64px">Good to know first</h3>
+        <ul class="limits"><li>hataori is six weeks old. Expect rough edges.</li><li>Discord is the only chat today. Slack is next.</li><li>Linux and macOS only.</li><li>Three agents at once use your plan’s limits, or your API credit, faster than one.</li><li>hataori does not open the pull requests: the agent does, with the tools it finds. For GitHub, have <code>gh</code> logged in.</li><li>Each clone holds what is in git. Files such as <code>.env</code> are not copied into it.</li></ul>
       </section>
     </main>
-    <footer><a class="brand" href="/hataori/"><span class="mark" aria-hidden="true"></span>hataori</a><div><a href="https://github.com/yousan/hataori/blob/main/LICENSE">MIT license</a><a href="https://github.com/yousan/hataori">GitHub ↗</a></div></footer>
+    <footer><span class="brand"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="#ee6b4d"><path opacity=".5" d="M1 4h22v3H1zM1 10h22v3H1zM1 16h22v3H1z"/><path d="M4 1h3v7H4zM4 14h3v9H4zM10 8h3v7h-3zM16 1h3v7h-3zM16 14h3v9h-3z"/></svg>hataori</span><div><a href="https://github.com/yousan/hataori/blob/main/LICENSE">MIT license</a><a href="https://github.com/yousan/hataori">GitHub</a></div></footer>
   </div>
 </body>
 </html>

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'docs/images/site/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -27,6 +28,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Films and pictures live under docs/images/, the only place main allows them.
+      - run: cp -r docs/images/site site/media
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
