@@ -104,7 +104,8 @@ func newInitDiscord(t *testing.T) *initDiscord {
 }
 
 // initAgentsOn puts command line tools on a PATH of their own that answer as
-// the captured ones did: "in" is logged in, "out" is not, "" is not there.
+// the captured ones did: "in" is logged in, "out" is not, "" is not there. A
+// claude that is "new" is logged in, as with an API key, and was never opened.
 func initAgentsOn(t *testing.T, claude, codexState string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -112,6 +113,10 @@ func initAgentsOn(t *testing.T, claude, codexState string) {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if claude != "new" {
+		openClaude(t)
 	}
 	captures, err := filepath.Abs("../../internal/agent")
 	if err != nil {
@@ -143,6 +148,14 @@ cat '`+filepath.Join(captures, "claudecode/testdata", status)+`'; exit `+exit+"\
 		}
 	}
 	t.Setenv("PATH", bin)
+}
+
+// openClaude leaves what the CLI does once a person finished its setup.
+func openClaude(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), ".claude.json"), []byte(`{"hasCompletedOnboarding": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // person is somebody at a terminal who runs `hataori init`.
@@ -307,7 +320,12 @@ func TestInitFromNothing(t *testing.T) {
 	})
 	p.types("")
 	p.sees("2) name-11")
+	p.answers("Number (1-2", "1") // the wrong one, and back
+	p.sees("Which channel in ")
+	p.answers("b to go back to the servers): ", "b")
+	p.sees("2) name-11")
 	p.answers("Number (1-2", "2")
+	p.sees("Which channel in name-11 ")
 	p.sees("2) #name-9")
 	p.answers("Number (1-5", "2")
 	p.sees("In #name-9 the bot lacks: Create Public Threads.")
@@ -335,11 +353,14 @@ func TestInitFromNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.OldForm {
+		t.Error("the first line of hataori run would be a warning about the config's old form")
+	}
 	if len(cfg.Scopes) != 1 || cfg.Scopes[0].Key != initTestChannel || cfg.Scopes[0].Repo != repo || !cfg.Scopes[0].Enabled {
 		t.Errorf("scopes %+v", cfg.Scopes)
 	}
-	if name, ok := cfg.People.Resolve("discord:" + initTestOwner); !ok || name != cfg.Owner {
-		t.Errorf("the person who set it up is %q, %v; want the owner", name, ok)
+	if name, ok := cfg.People.Resolve("discord:" + initTestOwner); !ok || name != cfg.Owner || name != "name-2" {
+		t.Errorf("the person who set it up is %q, %v; want the owner, by the name on Discord", name, ok)
 	}
 	if _, bot, ok := discord.InspectDriver(drivers[discord.Name]); !ok || bot != initTestBot {
 		t.Errorf("the driver runs as %q, %v", bot, ok)
@@ -401,6 +422,53 @@ func TestInitStoppedLeavesNothing(t *testing.T) {
 	p.exits(exitError)
 	if files := filesUnder(t, parent); len(files) != 1 {
 		t.Errorf("left behind: %q", files)
+	}
+}
+
+// Claude Code can be logged in and still wait at its first-run setup, where
+// no thread gets past it.
+func TestInitWaitsForTheFirstOpening(t *testing.T) {
+	const unopened = "Claude Code has not been opened on this machine yet. In another terminal, run claude once and finish its setup and login."
+	d := newInitDiscord(t)
+	repo := bareRepo(t)
+	args := []string{"--channel", initTestChannel, "--repo", repo, "--root"}
+
+	initAgentsOn(t, "new", "")
+	p := startInit(t, d, append(args, filepath.Join(t.TempDir(), "a"))...)
+	p.answers("it does not show): ", initTestToken)
+	p.sees(unopened)
+	p.answers("Press Enter when it is done: ", "")
+	p.sees(unopened) // it was not done
+	openClaude(t)
+	p.answers("Press Enter when it is done: ", "")
+	p.sees("Claude Code is installed and logged in.")
+	p.exits(0)
+
+	// With Codex ready, the person may go on without Claude Code.
+	initAgentsOn(t, "new", "in")
+	root := filepath.Join(t.TempDir(), "b")
+	p = startInit(t, d, append(args, root)...)
+	p.answers("it does not show): ", initTestToken)
+	p.sees("Codex is installed and logged in.")
+	p.sees(unopened)
+	p.answers("Press Enter to use Codex, or type r to look again: ", "r")
+	p.sees(unopened)
+	p.answers("Press Enter to use Codex, or type r to look again: ", "")
+	p.exits(0)
+	cfg, _, err := loadSetup(root)
+	if err != nil || cfg.Scopes[0].Agent != "codex" {
+		t.Errorf("%+v, %v", cfg, err)
+	}
+
+	// A check of a setup with Claude Code says it too.
+	initAgentsOn(t, "in", "")
+	root = filepath.Join(t.TempDir(), "c")
+	if code, out := runInit(t, d, map[string]string{initTokenEnv: initTestToken}, append(args, root)...); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	initAgentsOn(t, "new", "")
+	if code, out := runInit(t, d, nil, "--check", "--root", root); code != exitError || !strings.Contains(out, "FIX  "+unopened) {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }
 
@@ -476,7 +544,7 @@ func TestInitKeepsAnotherToken(t *testing.T) {
 // An error halfway takes away what was made, and nothing that was there.
 func TestWriteInitialTakesItsFilesBack(t *testing.T) {
 	root := t.TempDir()
-	config, err := initConfig(initTestOwner, initTestBot, initTestChannel, "https://example.com/o/r.git", initAgents[0])
+	config, err := initConfig(discord.Person{ID: initTestOwner, Name: ": "}, initTestBot, initTestChannel, "https://example.com/o/r.git", initAgents[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,6 +553,33 @@ func TestWriteInitialTakesItsFilesBack(t *testing.T) {
 	}
 	if files := filesUnder(t, root); len(files) != 1 {
 		t.Errorf("left behind: %q", files)
+	}
+}
+
+// Who follows the README by hand gets what init makes: a config in the form
+// of today, and an invitation with the same permissions.
+func TestReadmeMatchesInit(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(b)
+	invite := strings.Replace(discord.Application{ID: "ID"}.InviteURL(), "ID", "<application id>", 1)
+	if !strings.Contains(readme, invite+"\n") {
+		t.Errorf("the README does not have the invitation %s", invite)
+	}
+	examples := strings.Split(readme, "```json\n")[1:]
+	if len(examples) == 0 {
+		t.Fatal("the README has no example of a config")
+	}
+	for _, e := range examples {
+		e, _, _ = strings.Cut(e, "```")
+		cfg, err := instance.ParseConfig([]byte(e))
+		if err != nil {
+			t.Errorf("%v in:\n%s", err, e)
+		} else if cfg.OldForm {
+			t.Errorf("the old form:\n%s", e)
+		}
 	}
 }
 

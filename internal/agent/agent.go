@@ -95,6 +95,14 @@ type FollowSources interface {
 	FollowSources(Source, []byte) []string
 }
 
+// FirstOpen is implemented by an adapter whose agent asks a person something
+// the first time it is opened on a machine, which no session gets past.
+type FirstOpen interface {
+	// NeverOpened is whether that is still to come for a session started
+	// from the spec. It only reads, and is false when it cannot tell.
+	NeverOpened(Spec) bool
+}
+
 // Health is the result of Probe.
 type Health struct {
 	// SharedLogin is positive evidence of API-key or third-party billing.

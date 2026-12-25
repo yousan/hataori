@@ -24,6 +24,7 @@ import (
 	"github.com/yousan/hataori/internal/agent/claudecode"
 	"github.com/yousan/hataori/internal/agent/codex"
 	"github.com/yousan/hataori/internal/instance"
+	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/discord"
 	"github.com/yousan/hataori/internal/workspace"
@@ -43,12 +44,13 @@ const (
 // initAgents are the coding agents the first setup offers, the one it
 // suggests first.
 var initAgents = []initAgent{
-	{name: claudecode.Name, title: "Claude Code", install: "https://claude.com/claude-code", login: "claude auth login", terminal: true},
-	{name: codex.Name, title: "Codex", install: "https://github.com/openai/codex", login: "codex login"},
+	{name: claudecode.Name, title: "Claude Code", first: "run claude once and finish its setup and login", install: "https://claude.com/claude-code", login: "claude auth login", terminal: true},
+	{name: codex.Name, title: "Codex", first: "run codex login", install: "https://github.com/openai/codex", login: "codex login"},
 }
 
 type initAgent struct {
 	name, title    string
+	first          string // what to do once it is installed
 	install, login string // where to get it, and the command that logs it in
 	terminal       bool   // it runs on a terminal, whose size the config sets
 }
@@ -199,7 +201,7 @@ func (s *setup) create(ctx context.Context, root string) error {
 		return err
 	}
 
-	config, err := initConfig(owner.ID, bot.ID, channel.ID, repo, coder)
+	config, err := initConfig(owner, bot.ID, channel.ID, repo, coder)
 	if err != nil {
 		return err
 	}
@@ -370,26 +372,35 @@ func (s *setup) wait(ctx context.Context) error {
 	return err
 }
 
-// choose asks for one of n listed things, and returns its index; again is
-// true when the person wants the list read again.
-func (s *setup) choose(ctx context.Context, n int, canRepeat bool) (index int, again bool, err error) {
-	prompt := fmt.Sprintf("Number (1-%d): ", n)
-	if n == 1 {
-		prompt = "Number (1): "
+// Letters a person may type in place of a number.
+const (
+	keyAgain = "r"
+	keyBack  = "b"
+)
+
+// choose asks for one of n listed things, and returns its index, or the
+// letter typed instead: one that begins an entry of letters, which say what
+// they do.
+func (s *setup) choose(ctx context.Context, n int, letters ...string) (index int, letter string, err error) {
+	prompt := "Number (1"
+	if n > 1 {
+		prompt = fmt.Sprintf("Number (1-%d", n)
 	}
-	if canRepeat {
-		prompt = strings.TrimSuffix(prompt, "): ") + ", or r to read the list again): "
+	for _, l := range letters {
+		prompt += ", " + l
 	}
 	for {
-		line, err := s.read(ctx, prompt, false)
+		line, err := s.read(ctx, prompt+"): ", false)
 		if err != nil {
-			return 0, false, err
+			return 0, "", err
 		}
-		if canRepeat && strings.EqualFold(line, "r") {
-			return 0, true, nil
+		for _, l := range letters {
+			if strings.EqualFold(line, l[:1]) {
+				return 0, l[:1], nil
+			}
 		}
 		if i, err := strconv.Atoi(line); err == nil && i >= 1 && i <= n {
-			return i - 1, false, nil
+			return i - 1, "", nil
 		}
 		s.say("Type one of the numbers in the list.")
 	}
@@ -508,7 +519,7 @@ func (s *setup) findOwner(ctx context.Context, app discord.Application) (discord
 		s.say("Give your Discord user id with --owner.")
 		return discord.Person{}, errAsk
 	}
-	i, _, err := s.choose(ctx, len(app.Owners), false)
+	i, _, err := s.choose(ctx, len(app.Owners))
 	if err != nil {
 		return discord.Person{}, err
 	}
@@ -527,6 +538,7 @@ func (s *setup) askServers(ctx context.Context, look *discord.Inspector, app dis
 		}
 		s.say("Open this page and add the bot to your server:")
 		s.say("  %s", app.InviteURL())
+		s.say("It lists the servers where you have the Manage Server permission.")
 		if err := s.wait(ctx); err != nil {
 			return nil, err
 		}
@@ -555,7 +567,6 @@ func places(ctx context.Context, look *discord.Inspector, servers []discord.Serv
 }
 
 func (s *setup) askChannel(ctx context.Context, look *discord.Inspector, app discord.Application, bot discord.Person) (discord.Channel, error) {
-	var server discord.Server
 	for {
 		servers, err := s.askServers(ctx, look, app)
 		if err != nil {
@@ -564,34 +575,52 @@ func (s *setup) askChannel(ctx context.Context, look *discord.Inspector, app dis
 		if s.channel != "" {
 			return s.givenChannel(ctx, look, servers, bot)
 		}
-		if len(servers) == 1 {
-			server = servers[0]
-			break
-		}
-		s.say("The bot is in these servers:")
-		for i, v := range servers {
-			s.say("  %d) %s", i+1, clean(v.Name))
-		}
-		i, again, err := s.choose(ctx, len(servers), true)
-		if err != nil {
-			return discord.Channel{}, err
-		}
-		if !again {
+		server := servers[0]
+		if len(servers) > 1 {
+			s.say("The bot is in these servers:")
+			for i, v := range servers {
+				s.say("  %d) %s", i+1, clean(v.Name))
+			}
+			i, letter, err := s.choose(ctx, len(servers), "r to read the list again")
+			if err != nil {
+				return discord.Channel{}, err
+			}
+			if letter == keyAgain {
+				continue
+			}
 			server = servers[i]
-			break
 		}
+		c, ok, err := s.channelIn(ctx, look, server, bot, len(servers) > 1)
+		if err != nil || ok {
+			return c, err
+		}
+	}
+}
+
+// channelIn asks for a channel of server; false when the servers are to be
+// read again: the person wants another one, or, when there is only this one,
+// the list read again.
+func (s *setup) channelIn(ctx context.Context, look *discord.Inspector, server discord.Server, bot discord.Person, others bool) (discord.Channel, bool, error) {
+	letters := []string{"r to read the list again"}
+	if others {
+		letters = append(letters, "b to go back to the servers")
 	}
 	for {
 		all, err := look.Channels(ctx, server, bot.ID)
 		if err != nil {
-			return discord.Channel{}, err
+			return discord.Channel{}, false, err
 		}
 		channels := slices.DeleteFunc(all, func(c discord.Channel) bool { return !c.Text || !c.Visible() })
 		if len(channels) == 0 {
 			s.say("The bot sees no text channel in %s.", clean(server.Name))
 			s.say("Make one, or give the bot View Channel in one.")
-			if err := s.wait(ctx); err != nil {
-				return discord.Channel{}, err
+			prompt := "Press Enter when it is done: "
+			if others {
+				prompt = "Press Enter when it is done, or type b to go back to the servers: "
+			}
+			line, err := s.read(ctx, prompt, false)
+			if err != nil || !others || strings.EqualFold(line, keyBack) {
+				return discord.Channel{}, false, err
 			}
 			continue
 		}
@@ -604,16 +633,16 @@ func (s *setup) askChannel(ctx context.Context, look *discord.Inspector, app dis
 			s.say("  %d) #%s%s", i+1, clean(c.Name), under)
 		}
 		s.say("A channel that is not in the list is one the bot does not see.")
-		i, again, err := s.choose(ctx, len(channels), true)
-		if err != nil {
-			return discord.Channel{}, err
+		i, letter, err := s.choose(ctx, len(channels), letters...)
+		if err != nil || letter == keyBack || letter == keyAgain && !others {
+			return discord.Channel{}, false, err
 		}
-		if again {
+		if letter == keyAgain {
 			continue
 		}
 		c, ok, err := s.askPermissions(ctx, look, server, bot, channels[i])
 		if err != nil || ok {
-			return c, err
+			return c, ok, err
 		}
 	}
 }
@@ -763,30 +792,34 @@ func (s *setup) askRepo(ctx context.Context) (string, error) {
 }
 
 // problem is why the agent, run with these settings, cannot work, and what to
-// do; empty when it can.
-func (a initAgent) problem(ctx context.Context, settings []byte) string {
+// do; empty when it can. absent is whether it is not on this machine at all.
+func (a initAgent) problem(ctx context.Context, settings []byte) (problem string, absent bool) {
 	factory, ok := agent.Lookup(a.name)
 	if !ok {
-		return a.title + " is not in this build of hataori."
+		return a.title + " is not in this build of hataori.", true
 	}
 	adapter, err := factory(settings)
 	if err != nil {
-		return a.title + ": " + clean(err.Error()) + "."
+		return a.title + ": " + clean(err.Error()) + ".", false
 	}
 	short, cancel := context.WithTimeout(ctx, initProbeTimeout)
 	defer cancel()
 	h, err := adapter.Probe(short, agent.Spec{})
 	switch {
 	case err != nil:
-		return a.title + " could not be checked: " + clean(err.Error()) + "."
+		return a.title + " could not be checked: " + clean(err.Error()) + ".", false
 	case !h.Installed && !h.Unknown:
-		return a.title + " is not installed. Get it at " + a.install + ", then run " + a.login + "."
+		return a.title + " is not installed. Get it at " + a.install + ", then " + a.first + ".", true
 	case h.Unknown:
-		return a.title + " could not be checked: " + clean(h.Detail) + "."
-	case !h.LoggedIn:
-		return a.title + " is not logged in. Run " + a.login + "."
+		return a.title + " could not be checked: " + clean(h.Detail) + ".", false
 	}
-	return ""
+	if first, ok := adapter.(agent.FirstOpen); ok && first.NeverOpened(agent.Spec{}) {
+		return a.title + " has not been opened on this machine yet. In another terminal, " + a.first + ".", false
+	}
+	if !h.LoggedIn {
+		return a.title + " is not logged in. Run " + a.login + ".", false
+	}
+	return "", false
 }
 
 func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
@@ -800,12 +833,15 @@ func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
 	}
 	for {
 		var ready []initAgent
-		var problems []string
+		var problems, almost []string // almost: of those that are installed
 		for _, a := range offered {
-			if p := a.problem(ctx, []byte("{}")); p != "" {
-				problems = append(problems, p)
-			} else {
+			switch p, absent := a.problem(ctx, []byte("{}")); {
+			case p == "":
 				ready = append(ready, a)
+			case absent:
+				problems = append(problems, p)
+			default:
+				problems, almost = append(problems, p), append(almost, p)
 			}
 		}
 		if ctx.Err() != nil {
@@ -825,6 +861,19 @@ func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
 			continue
 		case 1:
 			s.say("%s is installed and logged in.", ready[0].title)
+			if len(almost) == 0 || !s.interactive {
+				return ready[0], nil
+			}
+			for _, p := range almost {
+				s.say("%s", p)
+			}
+			line, err := s.read(ctx, "Press Enter to use "+ready[0].title+", or type r to look again: ", false)
+			if err != nil {
+				return initAgent{}, err
+			}
+			if strings.EqualFold(line, keyAgain) {
+				continue
+			}
 			return ready[0], nil
 		}
 		s.say("These are installed and logged in. Which one should work?")
@@ -835,7 +884,7 @@ func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
 			s.say("Name one with --agent: claude-code or codex.")
 			return initAgent{}, errAsk
 		}
-		i, _, err := s.choose(ctx, len(ready), false)
+		i, _, err := s.choose(ctx, len(ready))
 		if err != nil {
 			return initAgent{}, err
 		}
@@ -847,7 +896,16 @@ func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
 
 // initConfig is the config file of the README's first steps, with these
 // values.
-func initConfig(owner, bot, channel, repo string, a initAgent) ([]byte, error) {
+func initConfig(owner discord.Person, bot, channel, repo string, a initAgent) ([]byte, error) {
+	// A person's name in the config is a word without a colon.
+	name := strings.TrimSpace(strings.ReplaceAll(clean(owner.Name), ":", ""))
+	if name == "" {
+		name = "owner"
+	}
+	type person struct {
+		Name string   `json:"name"`
+		IDs  []string `json:"ids"`
+	}
 	type size struct {
 		Cols int `json:"cols"`
 		Rows int `json:"rows"`
@@ -861,6 +919,7 @@ func initConfig(owner, bot, channel, repo string, a initAgent) ([]byte, error) {
 	}
 	file := struct {
 		Owner    string                      `json:"owner"`
+		People   []person                    `json:"people"`
 		Trigger  string                      `json:"trigger"`
 		Idle     string                      `json:"idle"`
 		Size     *size                       `json:"terminal_size,omitempty"`
@@ -868,7 +927,8 @@ func initConfig(owner, bot, channel, repo string, a initAgent) ([]byte, error) {
 		Drivers  map[string]discord.Settings `json:"drivers"`
 		Adapters map[string]struct{}         `json:"adapters"`
 	}{
-		Owner: owner, Trigger: "!hataori", Idle: "30m",
+		Owner: name, Trigger: "!hataori", Idle: "30m",
+		People:   []person{{Name: name, IDs: []string{people.Join(discord.Name, owner.ID)}}},
 		Scopes:   []scope{{Key: channel, Client: discord.Name, Enabled: true, Repo: repo}},
 		Drivers:  map[string]discord.Settings{discord.Name: {BotID: bot, TokenFile: initTokenFile}},
 		Adapters: map[string]struct{}{a.name: {}},

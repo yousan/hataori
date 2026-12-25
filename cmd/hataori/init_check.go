@@ -71,7 +71,7 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 			r.fix("adapters: this build of hataori has no %q. Take it out of the configuration.", name)
 			continue
 		}
-		if p := initAgents[i].problem(ctx, settings); p != "" {
+		if p, _ := initAgents[i].problem(ctx, settings); p != "" {
 			r.fix("%s", p)
 		} else {
 			r.ok("%s is installed and logged in.", initAgents[i].title)
