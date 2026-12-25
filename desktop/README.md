@@ -66,7 +66,11 @@ a maintainer may create a stable candidate tag at an independently reviewed,
 full-CI-green exact head for private device acceptance; a tag is not a merge
 prerequisite.
 This workflow never creates a tag. Only a same-repository tag push by the
-repository owner can obtain release-write authority. Its checked DMGs,
+repository owner, while the repository variable `DESKTOP_TAG_DRAFT` is `true`,
+can obtain release-write authority. The variable is unset by default: the same
+tag makes the draft release of the `hataori` command
+([release.yml](../.github/workflows/release.yml)), which is meant to be
+published, and these files are not. Its checked DMGs,
 checksums and manifests go only to an exact-source unpublished draft release;
 PR/main jobs never upload unsigned build artifacts. Existing assets are never
 overwritten and published/mismatched releases are refused. The maintainer

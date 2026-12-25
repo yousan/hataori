@@ -35,10 +35,33 @@ Not built yet:
 
 ## Getting started
 
+### Install
+
+On Linux (WSL included) or macOS, on amd64 or arm64:
+
+```sh
+curl -fsSL https://yousan.github.io/hataori/install.sh | sh
+```
+
+It downloads the latest [release](https://github.com/yousan/hataori/releases), checks its SHA-256 and puts `hataori` in `~/.local/bin`. It needs neither Go nor `sudo`, and edits none of your shell's files: when that directory is not on your `PATH`, it prints the line to add. Run it again to update. To choose the version or the directory:
+
+```sh
+curl -fsSL https://yousan.github.io/hataori/install.sh | HATAORI_VERSION=v0.1.0 HATAORI_INSTALL_DIR="$HOME/bin" sh
+```
+
+Or build it from source, with Go 1.27.4 or later (from [go.mod](go.mod)):
+
+```sh
+git clone https://github.com/yousan/hataori.git
+cd hataori
+go build -o hataori ./cmd/hataori
+```
+
+Then move `hataori` to a directory on your `PATH`, or write `./hataori` in the steps below.
+
 ### Requirements
 
 - Linux or another Unix. hataori runs agents on pseudo-terminals and talks to them over Unix sockets.
-- Go 1.27.4 or later (from [go.mod](go.mod)), to build.
 - `git` on `PATH`. Repositories are cloned with prompts switched off, so private ones need credentials that work without a prompt (an SSH key, a credential helper).
 - At least one coding agent, installed and logged in as the user that will run hataori. You need only the ones your `hataori.json` configures under `adapters`:
   - For the `claude-code` adapter: Claude Code installed as `claude` on `PATH` (or its absolute path in `adapters.claude-code.command`). Check with `claude auth status`. A Codex-only instance does not need Claude Code.
@@ -50,17 +73,9 @@ Not built yet:
   - the **Message Content** privileged intent switched on in the Developer Portal (hataori also uses the Guilds, Guild Messages and Direct Messages intents, which need no switch);
   - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files.
 
-### From a clean clone to one channel taking orders
+### From the install to one channel taking orders
 
-1. Build:
-
-   ```sh
-   git clone https://github.com/yousan/hataori.git
-   cd hataori
-   go build -o hataori ./cmd/hataori
-   ```
-
-2. Make an instance root. This example uses `$HOME/hataori-instance`; any directory works.
+1. Make an instance root. This example uses `$HOME/hataori-instance`; any directory works.
 
    ```sh
    export HATAORI_ROOT="$HOME/hataori-instance"
@@ -68,14 +83,14 @@ Not built yet:
    chmod 700 "$HATAORI_ROOT/config"
    ```
 
-3. Put the bot token in a file in `config/`:
+2. Put the bot token in a file in `config/`:
 
    ```sh
    printf '%s\n' '<bot token>' > "$HATAORI_ROOT/config/discord-token"
    chmod 600 "$HATAORI_ROOT/config/discord-token"
    ```
 
-4. Write `$HATAORI_ROOT/config/hataori.json` and `chmod 600` it. With Discord's Developer Mode on, copy the ids from the context menus.
+3. Write `$HATAORI_ROOT/config/hataori.json` and `chmod 600` it. With Discord's Developer Mode on, copy the ids from the context menus.
 
    ```json
    {
@@ -120,19 +135,19 @@ Not built yet:
 
    With one adapter it is also the default agent, so the scope's `agent` only makes the choice explicit. `terminal_size` is left out because Codex does not run in a terminal. To set the Codex command, sandbox or approval policy, see [`adapters.codex`](docs/configuration.md#adapterscodex).
 
-5. Run the daemon. It stays in the foreground and logs to standard error; run it under your service manager to keep it up.
+4. Run the daemon. It stays in the foreground and logs to standard error; run it under your service manager to keep it up.
 
    ```sh
-   ./hataori run
+   hataori run
    ```
 
-6. In the channel, mention the bot to start work:
+5. In the channel, mention the bot to start work:
 
    ```
    @hataori Read the README and summarise what this project does.
    ```
 
-   With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+   With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `hataori threads` lists the threads and `hataori events --follow` shows the turns as they start and end.
 
 The trigger-word order still works: `!hataori repo:https://github.com/<owner>/<repo>.git <request>`. A call can override the default with `@hataori repo:<other> <request>`; leading `agent:`, `model:` and `effort:` options work as in an order. Set `calls: "conversation"` to keep channel calls as supervisor conversations. Calls in existing non-worker threads still go to the supervisor.
 
@@ -142,7 +157,7 @@ Each worker turn starts a quiet status card. It shows the latest plan, current t
 
 `hataori connect` runs on your laptop and opens the dashboard of an instance on a server you reach by SSH: `hataori connect user@host --root <the instance root>`. It uses your own `ssh`, keeps the connection up and reconnects by itself, and remembers the host for next time. See [the configuration reference](docs/configuration.md#dashboard).
 
-To get `hataori` on a Mac, either build it with Go (`go install github.com/yousan/hataori/cmd/hataori@latest`, which puts it in `$(go env GOPATH)/bin`), or take the build CI makes for every run: the `hataori-darwin` artifact of a run on `main` in the repository's Actions tab, `hataori-darwin-arm64` for Apple silicon and `hataori-darwin-amd64` for Intel. A downloaded binary needs `chmod +x`, and macOS may refuse to run it until you remove its quarantine mark (`xattr -d com.apple.quarantine hataori-darwin-arm64`).
+Your laptop gets `hataori` with the [installer](#install) too, or with Go (`go install github.com/yousan/hataori/cmd/hataori@latest`, which puts it in `$(go env GOPATH)/bin`). For a Mac there is also the build CI makes for every run: the `hataori-darwin` artifact of a run on `main` in the repository's Actions tab, `hataori-darwin-arm64` for Apple silicon and `hataori-darwin-amd64` for Intel. A downloaded binary needs `chmod +x`, and macOS may refuse to run it until you remove its quarantine mark (`xattr -d com.apple.quarantine hataori-darwin-arm64`).
 
 ## Documentation
 

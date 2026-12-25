@@ -106,9 +106,13 @@ jobs:
           node-version-file: desktop/.nvmrc
       - run: bash desktop/scripts/hosted-check.sh
 
+  # A v* tag also puts the command's archives on a draft release that a person
+  # publishes (release.yml), and this job would add its files to that draft.
+  # They stay unpublished until #1074 decides on signing, so it runs only
+  # while the repository variable DESKTOP_TAG_DRAFT is set to true.
   desktop-tagged-draft:
     needs: [desktop-inputs, desktop-check]
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && github.repository == 'yousan/hataori' && github.actor == github.repository_owner
+    if: vars.DESKTOP_TAG_DRAFT == 'true' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && github.repository == 'yousan/hataori' && github.actor == github.repository_owner
     permissions:
       contents: write
     strategy:
