@@ -34,7 +34,7 @@ func (f *FrontEnd) nameScopes(ctx context.Context) {
 		}
 		if served && errors.Is(err, surface.ErrRefused) {
 			// It does not pass by itself: a person has to change something.
-			f.Log.Error("a channel of the config is not served; fix "+sc.setting()+" or what err says", "channel", ch, "err", err)
+			f.Log.Error("a channel of the config is not served: correct "+sc.setting()+", or do what err says", "channel", ch, "err", err)
 			continue
 		}
 		if served {
