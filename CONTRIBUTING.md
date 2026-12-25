@@ -1,6 +1,6 @@
 # Taking part
 
-hataori is young and changes every day. Most of its code is written by coding agents that hataori itself runs, and one person decides what goes in.
+hataori is young. Most of its code is written by coding agents that hataori itself runs, and one person decides what goes in.
 
 ## What helps most right now
 
@@ -12,7 +12,7 @@ hataori is young and changes every day. Most of its code is written by coding ag
 
 ## Pull requests
 
-We are not taking pull requests from outside for now. Changes land several times a day, and a patch would often be out of date before anyone read it. An issue that says what you saw and what you expected gets fixed sooner.
+We are not taking pull requests from outside for now. An issue that says what you saw and what you expected helps more.
 
 If you want to change hataori for yourself, please do: it is [open source](LICENSE), and [the design](docs/design/overview.md) and [the test guide](docs/testing.md) are the places to start.
 
