@@ -9,8 +9,8 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 )
 
-// checkedVersions are the Claude Code versions this build has captures of:
-// the version folders under testdata. TestCheckedVersionsAreTheCaptures keeps
+// checkedVersions are the Claude Code versions this build has captures of,
+// the newest last: the version folders under testdata. TestCheckedVersionsAreTheCaptures keeps
 // the two the same.
 var checkedVersions = []string{
 	"2.1.322",
@@ -42,6 +42,9 @@ var _ agent.VersionChecker = (*Adapter)(nil)
 func (a *Adapter) CheckedVersion(version string) bool {
 	return slices.Contains(checkedVersions, version)
 }
+
+// NewestChecked is the newest Claude Code version this build has captures of.
+func (a *Adapter) NewestChecked() string { return checkedVersions[len(checkedVersions)-1] }
 
 // CLIVersion reads the configured command's version with --version alone.
 func (a *Adapter) CLIVersion(ctx context.Context) (string, error) {

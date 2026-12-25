@@ -41,7 +41,9 @@ adapter is `unknown`. Observations grant no launch authority.
 The reason scrubber is intentionally lossy. It replaces paths, home-directory
 forms, URLs, e-mail addresses, IP addresses, host names, long numeric IDs and
 token-like strings with fixed markers. It then recognizes complete known diagnostic forms and emits fixed summaries,
-replacing all other free text with `<redacted>` and the kinds of syntax removed. This
+replacing all other free text with `<redacted>` and the kinds of syntax removed. A
+repository that cannot be cloned is one of those forms when git says so in its own
+words: authentication needed or refused, not found, no access, or no ssh. This
 second step also removes short secrets, single-label hosts, encoded paths and
 quoted conversation which pattern matching alone cannot identify. Even a bare
 public host name may be removed. Terminal `detail`, prompts and conversation

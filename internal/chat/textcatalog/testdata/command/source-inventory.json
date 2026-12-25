@@ -710,5 +710,28 @@
       "startErr.Error()": "reason"
     },
     "format_params": []
+  },
+  {
+    "id": "command.new.no_repository",
+    "path": "internal/chat/frontend.go",
+    "symbol": "incompleteOrder",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Nothing was started: the order names no repository. Write it as `\" + f.Trigger + \" repo:\" + repo + \" what to do`.\"",
+    "bindings": {
+      "f.Trigger": "trigger",
+      "repo": "repo"
+    },
+    "format_params": []
+  },
+  {
+    "id": "command.new.no_prompt",
+    "path": "internal/chat/frontend.go",
+    "symbol": "incompleteOrder",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Nothing was started: the order does not say what to do. Write it as `\" + f.Trigger + \" repo:<url> what to do`.\"",
+    "bindings": {
+      "f.Trigger": "trigger"
+    },
+    "format_params": []
   }
 ]

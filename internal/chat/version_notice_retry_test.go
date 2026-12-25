@@ -23,7 +23,7 @@ func TestUncheckedCLINoticeRenderErrorQueuesNothing(t *testing.T) {
 		return n
 	}
 
-	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999"); err == nil || !strings.Contains(err.Error(), "unsupported instance language") {
+	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999", "2.1.5"); err == nil || !strings.Contains(err.Error(), "unsupported instance language") {
 		t.Fatalf("an invalid instance language: %v, want the language error", err)
 	}
 	if n, k := count("chat_outbox"), count("chat_notices"); n != 0 || k != 0 {
@@ -35,13 +35,13 @@ func TestUncheckedCLINoticeRenderErrorQueuesNothing(t *testing.T) {
 	}
 
 	f.fe.Language = "en"
-	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999"); err != nil {
+	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999", "2.1.5"); err != nil {
 		t.Fatal(err)
 	}
 	if n := count("chat_outbox"); n != 1 {
 		t.Fatalf("after recovery %d posts queued, want 1", n)
 	}
-	const want = "設定された agent-x の CLI はバージョン 2.1.999 で、この hataori のビルドでは確認していないバージョンです。確認が済むまで、新しいスレッドが開始時に失敗することがあります。"
+	const want = "hataori は agent-x の CLI 2.1.999 で動いています。この hataori のビルドでは確認していないバージョンですが、今すぐ何かをする必要はありません。スレッドが始まらない、または表示がおかしいときは、hataori を更新するか、このビルドで確認した最新のバージョン 2.1.5 の CLI を入れてください。"
 	waitFor(t, "the notice", func() bool {
 		posts, _ := f.dmPosts()
 		return len(posts) >= 1
@@ -50,7 +50,7 @@ func TestUncheckedCLINoticeRenderErrorQueuesNothing(t *testing.T) {
 		t.Fatalf("owner got %+v, want one %q", posts, want)
 	}
 
-	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999"); err != nil {
+	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999", "2.1.5"); err != nil {
 		t.Fatal(err)
 	}
 	if n := count("chat_outbox"); n != 1 {

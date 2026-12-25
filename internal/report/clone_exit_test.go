@@ -54,12 +54,52 @@ func TestCloneExitVariants(t *testing.T) {
 	}
 }
 
+// Every real refusal of a repository says in words what to correct, and
+// nothing of what git or the remote wrote (#3058).
+func TestCloneRefusalCaptures(t *testing.T) {
+	b, err := os.ReadFile("testdata/clone-refusals.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	want := []string{
+		"it needs authentication, and git has no credentials for it on this machine",
+		"it refused the credentials git has for it on this machine",
+		"repository not found",
+		"it does not exist, or git has no access to it from this machine",
+		"ssh is not installed on this machine",
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("%d captures, want %d", len(lines), len(want))
+	}
+	for i, line := range lines {
+		if got := Scrub(line); got != cloneURLHead+want[i] {
+			t.Errorf("%q\n got %q\nwant %q", line, got, cloneURLHead+want[i])
+		}
+		// The same end after a user@host:path address, and after a server's words.
+		_, tail, _ := strings.Cut(line, " failed: ")
+		if got := Scrub("start: workspace: git clone git@private.example:owner/repo.git failed: " + tail); got != cloneURLHead+want[i] {
+			t.Errorf("scp address: %q", got)
+		}
+	}
+	const said = "start: workspace: git clone https://private.example/r failed: remote: hunter2; remote: see https://private.example/x; fatal: Authentication failed for 'https://private.example/r/'"
+	if got := Scrub(said); got != cloneURLHead+want[1] {
+		t.Errorf("with remote lines: %q", got)
+	}
+}
+
 func TestCloneExitRejectsOtherTails(t *testing.T) {
 	const head = "start: workspace: git clone https://private.example/owner/repo.git failed: "
 	for _, in := range []string{
-		// What git writes to stderr is never kept, even if it looks harmless.
-		head + "fatal: repository 'https://private.example/owner/repo.git/' not found",
-		head + "fatal: could not read Username for 'https://private.example': terminal prompts disabled",
+		// What git writes to stderr is never kept, even if it looks harmless;
+		// only the whole forms of cloneRefusals are named.
+		head + "fatal: repository 'https://private.example/owner/repo.git/' not found; hunter2",
+		head + "hunter2; fatal: repository 'https://private.example/owner/repo.git/' not found",
+		head + "fatal: repository 'secret words' not found",
+		head + "fatal: could not read Username for 'https://private.example': No such device or address",
+		head + "remote: a; remote: b; remote: c; fatal: Authentication failed for 'https://private.example/'",
+		head + "error: cannot run ssh: No such file or directory",
+		"resume: workspace: git clone https://private.example/r failed: fatal: repository 'https://private.example/r/' not found",
 		head + "Cloning into '/srv/workspaces/12/tmp'...",
 		head + "remote: Invalid username or password.",
 		head + "remote: password is hunter2",

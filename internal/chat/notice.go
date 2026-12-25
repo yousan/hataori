@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
@@ -53,7 +55,13 @@ func (f *FrontEnd) Notice(ctx context.Context, id control.ThreadID, key, text st
 func (f *FrontEnd) TellOwner(ctx context.Context, key, text string) error {
 	conv, err := f.ownerConv(ctx)
 	if err != nil {
-		f.Log.Warn("chat: the owner could not be told", "key", key, "err", err)
+		level := slog.LevelWarn
+		// The line that says what to change stands alone: also when hataori
+		// is ending for it and cut this off.
+		if surface.Unusable(err) || errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		f.Log.Log(ctx, level, "chat: the owner could not be told", "key", key, "err", err)
 		return err
 	}
 	err = f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {

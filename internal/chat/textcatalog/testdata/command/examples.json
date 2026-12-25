@@ -1126,5 +1126,32 @@
     ],
     "en": "No open threads here.\nAnd 3 closed.",
     "ja": "ここに開いているスレッドはありません。\nほかに終了済み 3 件。"
+  },
+  {
+    "name": "command.new.no_repository",
+    "parts": [
+      {
+        "id": "command.new.no_repository",
+        "values": {
+          "trigger": "!go",
+          "repo": "https://example.com/r.git"
+        }
+      }
+    ],
+    "en": "Nothing was started: the order names no repository. Write it as `!go repo:https://example.com/r.git what to do`.",
+    "ja": "何も開始していません: 作業するリポジトリが書かれていません。`!go repo:https://example.com/r.git 頼みたいこと` のように書いてください。"
+  },
+  {
+    "name": "command.new.no_prompt",
+    "parts": [
+      {
+        "id": "command.new.no_prompt",
+        "values": {
+          "trigger": "!go"
+        }
+      }
+    ],
+    "en": "Nothing was started: the order does not say what to do. Write it as `!go repo:<url> what to do`.",
+    "ja": "何も開始していません: 頼みたいことが書かれていません。`!go repo:<url> 頼みたいこと` のように書いてください。"
   }
 ]

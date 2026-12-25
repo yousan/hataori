@@ -568,5 +568,24 @@
       "reason"
     ],
     "kind": "text"
+  },
+  {
+    "id": "command.new.no_repository",
+    "en": "Nothing was started: the order names no repository. Write it as `{{.trigger}} repo:{{.repo}} what to do`.",
+    "ja": "何も開始していません: 作業するリポジトリが書かれていません。`{{.trigger}} repo:{{.repo}} 頼みたいこと` のように書いてください。",
+    "params": [
+      "repo",
+      "trigger"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.new.no_prompt",
+    "en": "Nothing was started: the order does not say what to do. Write it as `{{.trigger}} repo:<url> what to do`.",
+    "ja": "何も開始していません: 頼みたいことが書かれていません。`{{.trigger}} repo:<url> 頼みたいこと` のように書いてください。",
+    "params": [
+      "trigger"
+    ],
+    "kind": "text"
   }
 ]

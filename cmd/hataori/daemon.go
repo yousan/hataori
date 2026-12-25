@@ -1190,7 +1190,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				continue
 			}
 			setting := ""
-			if !s.Unlisted {
+			if !s.Unlisted && !s.FromApp {
 				setting = scopeKey(i)
 			}
 			scopes[s.Key] = chat.Scope{Setting: setting, Unlisted: s.Unlisted, Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}

@@ -10,11 +10,12 @@ import (
 )
 
 // UncheckedCLI is what the owner is told when a configured CLI is a version
-// this build has no captures of: new threads may fail at start until it is
-// checked. It is data only: the chat side picks and formats the text in the
+// this build has no captures of: it is used all the same, and may start or
+// print in a way this build does not read. Checked is the newest version this
+// build has captures of. It is data only: the chat side picks and formats the text in the
 // owner's language.
 type UncheckedCLI struct {
-	Agent, Version string
+	Agent, Version, Checked string
 }
 
 // cliCheck is CheckCLIVersions' state: the version of each agent's CLI last
@@ -94,9 +95,11 @@ func (r *Runner) checkCLIVersions(ctx context.Context) bool {
 			continue
 		}
 		if !checker.CheckedVersion(version) {
-			r.Log.Warn("runner: the configured CLI is a version this build has no captures of", "agent", name, "version", version)
+			// Not a warning: it is so soon after each release of the CLI.
+			r.Log.Info("this hataori was not checked with this version of the agent's CLI; it is used all the same. If a thread does not start or shows wrong output, update hataori or install the checked version",
+				"agent", name, "version", version, "checked", checker.NewestChecked())
 			if r.TellUncheckedCLI != nil {
-				if err := r.TellUncheckedCLI(ctx, "unchecked-cli:"+name+":"+version, UncheckedCLI{Agent: name, Version: version}); err != nil {
+				if err := r.TellUncheckedCLI(ctx, "unchecked-cli:"+name+":"+version, UncheckedCLI{Agent: name, Version: version, Checked: checker.NewestChecked()}); err != nil {
 					if ctx.Err() == nil {
 						r.Log.Warn("runner: the owner could not be told about an unchecked CLI; trying again", "agent", name, "version", version, "err", err)
 					}

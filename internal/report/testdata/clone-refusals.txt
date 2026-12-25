@@ -1,0 +1,5 @@
+start: workspace: git clone http://git.example.com/private/repo.git failed: fatal: could not read Username for 'http://git.example.com': terminal prompts disabled
+start: workspace: git clone http://***@git.example.com/private/repo.git failed: fatal: Authentication failed for 'http://git.example.com/private/repo.git/'
+start: workspace: git clone http://git.example.com/missing/repo.git failed: remote: 404 page not found; fatal: repository 'http://git.example.com/missing/repo.git/' not found
+start: workspace: git clone file:///tmp/report-capture/missing.git failed: ; Please make sure you have the correct access rights; and the repository exists.
+start: workspace: git clone git@git.example.com:owner/repo.git failed: error: cannot run ssh: No such file or directory; fatal: unable to fork

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/store"
+	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/workerproto"
 )
 
@@ -135,7 +137,11 @@ func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat
 	for _, f := range fronts {
 		if len(c.People.IDs(c.People.Owner(), f.Name)) > 0 {
 			if err := f.SubscriptionStartupNotice(ctx, text); err != nil && ctx.Err() == nil {
-				c.Log.Warn("subscription owner notice failed", "err", err)
+				level := slog.LevelWarn
+				if surface.Unusable(err) {
+					level = slog.LevelDebug // the line that says what to change stands alone
+				}
+				c.Log.Log(ctx, level, "subscription owner notice failed", "err", err)
 			}
 			return
 		}

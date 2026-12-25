@@ -132,6 +132,6 @@ func desktopConfigureDefaults(ctx context.Context, root string, cfg *instance.Co
 			return false, errors.New("desktop: reserved local task collection already exists")
 		}
 	}
-	cfg.Scopes = append(cfg.Scopes, instance.Scope{Key: desktopLocalScope, Name: "Local work", Client: desktopLocalClient, Enabled: true, Agent: cfg.Agent, Machines: []string{instance.LocalMachine}})
+	cfg.Scopes = append(cfg.Scopes, instance.Scope{Key: desktopLocalScope, Name: "Local work", Client: desktopLocalClient, FromApp: true, Enabled: true, Agent: cfg.Agent, Machines: []string{instance.LocalMachine}})
 	return true, nil
 }
