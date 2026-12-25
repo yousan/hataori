@@ -8,9 +8,9 @@
   },
   {
     "id": "version.unchecked_cli",
-    "en": "The configured {{.agent}} CLI is version {{.version}}, which this hataori build has not been checked against. New threads may fail at start until this version is checked.",
-    "ja": "設定された {{.agent}} の CLI はバージョン {{.version}} で、この hataori のビルドでは確認していないバージョンです。確認が済むまで、新しいスレッドが開始時に失敗することがあります。",
-    "params": ["agent", "version"],
+    "en": "hataori is running with {{.agent}} CLI {{.version}}, a version that this build of hataori was not checked with. There is nothing you need to do now. If a thread does not start or shows wrong output, update hataori, or install CLI version {{.checked}}, the newest one this build was checked with.",
+    "ja": "hataori は {{.agent}} の CLI {{.version}} で動いています。この hataori のビルドでは確認していないバージョンですが、今すぐ何かをする必要はありません。スレッドが始まらない、または表示がおかしいときは、hataori を更新するか、このビルドで確認した最新のバージョン {{.checked}} の CLI を入れてください。",
+    "params": ["agent", "checked", "version"],
     "kind": "text"
   }
 ]

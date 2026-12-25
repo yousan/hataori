@@ -112,7 +112,7 @@ func TestUncheckedCLIVersionTellsOwnerOnce(t *testing.T) {
 	if p := posts(); len(p) != 1 || queued() != 1 {
 		t.Fatalf("owner got %d notices, %d queued; want one", len(p), queued())
 	}
-	for _, want := range []string{claudecode.Name, "2.1.999", "New threads may fail at start"} {
+	for _, want := range []string{claudecode.Name, "2.1.999", "nothing you need to do now", (&claudecode.Adapter{}).NewestChecked()} {
 		if !strings.Contains(posts()[0].Text, want) {
 			t.Errorf("notice %q lacks %q", posts()[0].Text, want)
 		}

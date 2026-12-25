@@ -21,6 +21,8 @@ import (
 	"github.com/yousan/hataori/internal/desktopstate"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/relay"
+	"github.com/yousan/hataori/internal/runner"
+	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/discord"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -114,6 +116,59 @@ func TestOneMisconfiguredChatServiceLeavesTheOther(t *testing.T) {
 			}
 			if n := strings.Count(logged(), "put another token there"); n != 1 {
 				t.Errorf("%d lines say what to change, want one:\n%s", n, logged())
+			}
+		})
+	}
+}
+
+// With settings that the service does not take, the owner cannot be told
+// either. The start says once what to change: a notice that fails for the
+// same reason logs no warning. Another failure still does (#3058).
+func TestOwnerNoticesDoNotBuryWhatToChange(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		warns bool
+	}{
+		{"misconfigured", toChange("put another token there"), false},
+		{"another identity", fmt.Errorf("open: %w", surface.ErrOtherIdentity), false},
+		{"another failure", errors.New("no answer"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, root := context.Background(), t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			st, err := store.Open(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			cfg, err := instance.ParseConfig([]byte(`{"owner": "owner", "trigger": "!go", "idle": "30m", "people": [{"name": "owner", "ids": ["chat:o"]}, {"name": "other", "ids": ["chat:p"]}],
+				"scopes": [{"key": "s", "client": "chat", "enabled": true, "people": ["other"]}], "drivers": {"chat": {}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			lg := slog.New(slog.NewTextHandler(&out, nil))
+			c := &core.Core{Store: st, Log: lg, People: cfg.People, Agent: "agent", Scopes: map[string]core.Scope{"s": {Enabled: true, Owner: "chat"}}, Subscriptions: &core.Subscriptions{}}
+			c.Subscriptions.Probe = func(context.Context, core.LoginAccount) bool { return false }
+			d := fakesurface.New()
+			d.Fail(fakesurface.OpOpenDirect, 1<<30, tc.err)
+			fronts := []*chat.FrontEnd{{Name: "chat", People: cfg.People, Driver: d, Log: lg, Outbox: &chat.Outbox{Store: st, Client: "chat", Driver: d, Log: lg}}}
+
+			subscriptionStartupNotice(ctx, c, fronts)
+			if got := strings.Contains(out.String(), "subscription owner notice failed"); got != tc.warns {
+				t.Errorf("the subscription notice warns: %v, want %v\n%s", got, tc.warns, out.String())
+			}
+			r := &runner.Runner{Log: lg}
+			configureVersionNotices(r, fronts, time.Second)
+			err = r.TellUncheckedCLI(ctx, "unchecked-cli:a:1", runner.UncheckedCLI{Agent: "a", Version: "1", Checked: "0"})
+			if (err != nil) != tc.warns {
+				t.Errorf("the version notice is tried again: %v, want %v", err, tc.warns)
+			}
+			if got := strings.Contains(out.String(), "the owner could not be told"); got != tc.warns {
+				t.Errorf("the version notice warns: %v, want %v\n%s", got, tc.warns, out.String())
 			}
 		})
 	}

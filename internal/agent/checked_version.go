@@ -14,4 +14,6 @@ type VersionChecker interface {
 	// CheckedVersion reports whether this build has captures of the CLI at
 	// version.
 	CheckedVersion(version string) bool
+	// NewestChecked is the newest CLI version this build has captures of.
+	NewestChecked() string
 }

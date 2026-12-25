@@ -39,6 +39,14 @@ var ErrOtherIdentity = errors.New("the credential is not for the configured iden
 // made does not return it: what worked before is tried again.
 var ErrMisconfigured = errors.New("the chat service does not take the settings")
 
+// Unusable reports whether err says that the service cannot be used until a
+// person changes the settings: ErrOtherIdentity or ErrMisconfigured. Run
+// returns it too, and that is where the person reads what to change; what
+// else fails for it needs no line of its own.
+func Unusable(err error) bool {
+	return errors.Is(err, ErrOtherIdentity) || errors.Is(err, ErrMisconfigured)
+}
+
 // Driver is one chat service. A driver whose settings name the identity its
 // credential is for makes no request with it, in any call, before it has
 // checked that (Identified).

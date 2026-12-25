@@ -7,6 +7,7 @@ import (
 
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/runner"
+	"github.com/yousan/hataori/internal/surface"
 )
 
 func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout time.Duration) {
@@ -31,8 +32,13 @@ func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout 
 		var errs []error
 		for _, fe := range owners {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
-			errs = append(errs, fe.TellOwnerUncheckedCLI(tctx, key, n.Agent, n.Version))
+			err := fe.TellOwnerUncheckedCLI(tctx, key, n.Agent, n.Version, n.Checked)
 			cancel()
+			// A service that cannot be used before its settings change is
+			// told at the next start, which reads the version again.
+			if !surface.Unusable(err) {
+				errs = append(errs, err)
+			}
 		}
 		return errors.Join(errs...)
 	}

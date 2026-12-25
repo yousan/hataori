@@ -38,6 +38,11 @@ func TestATokenDiscordDoesNotTake(t *testing.T) {
 	d := testDriver(t, botID(t), r, newFakeGateway(t, payload(t, "bot/gw-01-READY.json")))
 	d.identity.tokenFile = "config/discord-token"
 	saysHow(t, d.CheckIdentity(context.Background()), "drivers.discord.token_file", "config/discord-token", "Reset Token")
+	// A call made before Run says it too, so that who called can tell it
+	// from a failure of its own (#3058).
+	if _, err := d.OpenDirect(context.Background(), "1000000000000000001"); !surface.Unusable(err) {
+		t.Errorf("a direct conversation with that token: %v", err)
+	}
 
 	// A 401 that is not Discord's own, as of a proxy, may pass.
 	r.serveJSON(t, whoami, http.StatusUnauthorized, map[string]any{})

@@ -118,7 +118,7 @@ func versionValidate(entries []versionCatalogEntry) error {
 // versionParams are the family's messages and their sorted parameters.
 var versionParams = map[string][]string{
 	"version.confined_launch_refused": {"agent", "installed", "verified"},
-	"version.unchecked_cli":           {"agent", "version"},
+	"version.unchecked_cli":           {"agent", "checked", "version"},
 }
 
 func versionEntry(t *testing.T, entries []versionCatalogEntry, id string) versionCatalogEntry {

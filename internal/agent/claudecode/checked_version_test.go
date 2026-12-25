@@ -3,6 +3,7 @@ package claudecode
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,6 +26,19 @@ func TestCheckedVersionsAreTheCaptures(t *testing.T) {
 	if len(folders) == 0 {
 		t.Fatal("no version folders under testdata")
 	}
+	order := func(v string) (n int) {
+		for _, part := range strings.Split(v, ".") {
+			i, err := strconv.Atoi(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n = n*10000 + i
+		}
+		return n
+	}
+	if !slices.IsSortedFunc(checkedVersions, func(a, b string) int { return order(a) - order(b) }) {
+		t.Errorf("checkedVersions = %v, want the newest last", checkedVersions)
+	}
 	list := slices.Clone(checkedVersions)
 	slices.Sort(list)
 	slices.Sort(folders)
@@ -32,6 +46,9 @@ func TestCheckedVersionsAreTheCaptures(t *testing.T) {
 		t.Fatalf("checkedVersions = %v, version folders under testdata = %v", checkedVersions, folders)
 	}
 	a := &Adapter{}
+	if got := a.NewestChecked(); got != checkedVersions[len(checkedVersions)-1] {
+		t.Errorf("NewestChecked() = %q", got)
+	}
 	for _, v := range folders {
 		if !a.CheckedVersion(v) {
 			t.Errorf("CheckedVersion(%q) = false", v)

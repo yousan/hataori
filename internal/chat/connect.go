@@ -122,7 +122,7 @@ func (f *FrontEnd) again(ctx context.Context, what string, try func() (done bool
 			return nil
 		}
 		now := f.now()
-		if errors.Is(err, surface.ErrOtherIdentity) || errors.Is(err, surface.ErrMisconfigured) {
+		if surface.Unusable(err) {
 			f.conn.down(now)
 			return err
 		}
