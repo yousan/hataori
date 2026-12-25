@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/surface/discord"
@@ -437,6 +439,48 @@ func TestInitStoppedLeavesNothing(t *testing.T) {
 	}
 }
 
+// onWrite calls itself with what is written.
+type onWrite func(string)
+
+func (f onWrite) Write(b []byte) (int, error) { f(string(b)); return len(b), nil }
+
+// The terminal hides input before the prompt is there to be answered, and
+// shows it again for good once the setup is stopped.
+func TestHiddenBeforeThePrompt(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	shows := func() bool {
+		state, err := unix.IoctlGetTermios(int(tty.Fd()), getTermios)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Lflag&unix.ECHO != 0
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &setup{in: tty, interactive: true, out: onWrite(func(text string) {
+		if text == "Token: " {
+			if shows() {
+				t.Error("input shows when the prompt is printed")
+			}
+			cancel()
+		}
+	})}
+	if _, err := s.read(ctx, "Token: ", true); !errors.Is(err, errStopped) {
+		t.Errorf("read = %v", err)
+	}
+	for range 20 {
+		if !shows() {
+			t.Fatal("the terminal still hides input after the setup was stopped")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // Claude Code can be logged in and still wait at its first-run setup, where
 // no thread gets past it.
 func TestInitWaitsForTheFirstOpening(t *testing.T) {
@@ -560,8 +604,13 @@ func TestWriteInitialTakesItsFilesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeInitial(root, bytes.Replace(config, []byte(`"claude-code"`), []byte(`"no-such-agent"`), 1), "t"); err == nil {
+	if err := writeInitial(t.Context(), root, bytes.Replace(config, []byte(`"claude-code"`), []byte(`"no-such-agent"`), 1), "t"); err == nil {
 		t.Fatal("a config that hataori run refuses was kept")
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop() // as Ctrl-C while the files are written
+	if err := writeInitial(stopped, root, config, "t"); err == nil {
+		t.Error("a stopped setup was kept")
 	}
 	if files := filesUnder(t, root); len(files) != 1 {
 		t.Errorf("left behind: %q", files)
@@ -628,6 +677,21 @@ func TestInitCheck(t *testing.T) {
 	}
 	if code, out := runInit(t, d, nil, "--check", "--root", bare); code != exitError || !strings.Contains(out, "FIX  adapters: no coding agent is named.") {
 		t.Errorf("no agent: exit %d\n%s", code, out)
+	}
+
+	// What init does not write, and hataori run refuses to start with.
+	for name, c := range map[string]struct{ add, want string }{
+		"driver":     {`"drivers":{"no-such-chat":{}}`, `FIX  drivers: this build of hataori has no "no-such-chat".`},
+		"forge":      {`"forges":{"no-such-forge":{}}`, `FIX  forges: this build of hataori has no "no-such-forge".`},
+		"token file": {`"forges":{"github":{"token_file":"gone"}}`, "FIX  github: "},
+		"plugin":     {`"plugins":[{"id":"p","path":"relative"}]`, "is not an absolute path"},
+	} {
+		if err := os.WriteFile(filepath.Join(bare, instance.ConfigFile), []byte(`{"owner":"ada","trigger":"!hataori","idle":"30m","people":[{"name":"ada","ids":["discord:1"]}],"adapters":{"claude-code":{}},`+c.add+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := runInit(t, d, nil, "--check", "--root", bare); code != exitError || !strings.Contains(out, c.want) || !strings.Contains(out, "1 thing to fix.") {
+			t.Errorf("%s: exit %d\n%s", name, code, out)
+		}
 	}
 
 	// All of it broken at once: each is said, each on one line.

@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -208,7 +209,7 @@ func (s *setup) create(ctx context.Context, root string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err := writeInitial(root, config, token); err != nil {
+	if err := writeInitial(ctx, root, config, token); err != nil {
 		return err
 	}
 	s.say("\nDone. This was written:")
@@ -310,6 +311,14 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 	if err != nil {
 		return "", err
 	}
+	if hidden {
+		// Before the prompt, so that nothing typed or pasted after it shows,
+		// and undone here, where the read below cannot come in between.
+		if err := hideInput(fd); err != nil {
+			return "", err
+		}
+		defer term.Restore(fd, before)
+	}
 	fmt.Fprint(s.out, prompt)
 	type answer struct {
 		line string
@@ -318,13 +327,7 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 	got := make(chan answer, 1)
 	go func() {
 		var a answer
-		if hidden {
-			var b []byte
-			b, a.err = term.ReadPassword(fd)
-			a.line = string(b)
-		} else {
-			a.line, a.err = readLine(s.in)
-		}
+		a.line, a.err = readLine(s.in)
 		got <- a
 	}()
 	select {
@@ -341,10 +344,21 @@ func (s *setup) read(ctx context.Context, prompt string, hidden bool) (string, e
 		return strings.TrimSpace(a.line), nil
 	case <-ctx.Done():
 		// The read above goes on until the process ends, which is now.
-		term.Restore(fd, before)
 		s.say("")
 		return "", errStopped
 	}
+}
+
+// hideInput has the terminal read whole lines without showing them.
+func hideInput(fd int) error {
+	t, err := unix.IoctlGetTermios(fd, getTermios)
+	if err != nil {
+		return err
+	}
+	t.Lflag &^= unix.ECHO
+	t.Lflag |= unix.ICANON | unix.ISIG
+	t.Iflag |= unix.ICRNL
+	return unix.IoctlSetTermios(fd, setTermios, t)
 }
 
 // readLine reads one line and nothing after it, so that the next question,
@@ -985,7 +999,7 @@ func initConfig(owner discord.Person, bot, channel, repo string, a initAgent) ([
 // writeInitial writes the two files, readable by this user only, and reads
 // them back the way `hataori run` does. It overwrites nothing, and after an
 // error it removes what it made, and only that.
-func writeInitial(root string, config []byte, token string) (err error) {
+func writeInitial(ctx context.Context, root string, config []byte, token string) (err error) {
 	var made []string // in the order they were made
 	defer func() {
 		if err != nil {
@@ -1028,12 +1042,12 @@ func writeInitial(root string, config []byte, token string) (err error) {
 		}
 		made = append(made, f.path)
 		_, err = w.Write(f.data)
-		if err := errors.Join(err, w.Close()); err != nil {
+		if err := errors.Join(err, w.Close(), ctx.Err()); err != nil {
 			return err
 		}
 	}
 	_, _, err = loadSetup(root)
-	return err
+	return errors.Join(err, ctx.Err())
 }
 
 // loadSetup reads the files at root with what `hataori run` reads them with,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -11,7 +12,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/forge"
 	"github.com/yousan/hataori/internal/instance"
+	"github.com/yousan/hataori/internal/plugin"
+	"github.com/yousan/hataori/internal/report"
+	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/discord"
 	"github.com/yousan/hataori/internal/workspace"
 )
@@ -49,6 +55,7 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 	if settings, ok := cfg.Drivers[discord.Name]; ok {
 		s.checkDiscord(ctx, r, root, cfg, settings)
 	}
+	checkRest(r, root, cfg)
 	for _, repo := range checkedRepos(cfg) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -92,6 +99,76 @@ func (s *setup) check(ctx context.Context, root string) (ready bool, err error) 
 		s.say("%d things to fix.", r.bad)
 	}
 	return r.bad == 0, nil
+}
+
+// checkRest looks at what init does not write but hataori run reads before it
+// starts, with the code that reads it there. It connects to nothing.
+func checkRest(r *checkup, root string, cfg *instance.Config) {
+	fix := func(err error) {
+		r.fix("%s. Correct it; every key is in docs/configuration.md.", clean(strings.TrimPrefix(err.Error(), "config: ")))
+	}
+	config, err := os.OpenRoot(filepath.Join(root, filepath.Dir(instance.ConfigFile)))
+	if err != nil {
+		fix(err)
+		return
+	}
+	defer config.Close()
+	for _, name := range slices.Sorted(maps.Keys(cfg.Drivers)) {
+		if name == discord.Name {
+			continue // checkDiscord
+		}
+		factory, ok := surface.Lookup(name)
+		if !ok {
+			r.fix("drivers: this build of hataori has no %q. Take it out of the configuration.", name)
+		} else if _, err := factory(config, cfg.Drivers[name]); err != nil {
+			fix(err)
+		} else {
+			r.ok("The settings of %s can be read. Its connection was not tried.", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Forges)) {
+		factory, ok := forge.Lookup(name)
+		if !ok {
+			r.fix("forges: this build of hataori has no %q. Take it out of the configuration.", name)
+		} else if _, err := factory(config, cfg.Forges[name]); err != nil {
+			fix(err)
+		} else {
+			r.ok("The settings of %s can be read. Its connection was not tried.", name)
+		}
+	}
+	var scopes []string
+	for i, scope := range cfg.Scopes {
+		scopes = append(scopes, scope.Key)
+		if scope.Supervisor == nil {
+			continue
+		}
+		name := scope.Supervisor.Agent
+		if _, ok := cfg.Adapters[name]; name != "" && !ok {
+			r.fix("scopes[%d].supervisor.agent: %q is not under adapters. Add it there, or name another one.", i, name)
+		}
+		for j, repo := range scope.Supervisor.Repos {
+			if err := workspace.CheckAddress(repo.Address); err != nil {
+				fix(fmt.Errorf("scopes[%d].supervisor.repos[%d]: %w", i, j, err))
+			}
+		}
+	}
+	if _, err := plugin.Load(cfg.Plugins, scopes); err != nil {
+		fix(err)
+	}
+	if _, err := report.NewTracker(cfg.ReportDSN); err != nil {
+		fix(err)
+	}
+	adapters := map[string]agent.Adapter{}
+	for name, settings := range cfg.Adapters {
+		if factory, ok := agent.Lookup(name); ok {
+			if a, err := factory(settings); err == nil { // check says what is wrong with the others
+				adapters[name] = a
+			}
+		}
+	}
+	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
+		fix(err)
+	}
 }
 
 // checkedRepos are the repositories the configuration's enabled scopes name
