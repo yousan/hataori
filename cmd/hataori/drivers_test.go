@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent/fake"
@@ -70,10 +71,20 @@ func TestDiscordDriverInTheBinary(t *testing.T) {
 	if _, ok := fe.Scopes["1000000000000000002"]; !ok || len(fe.Scopes) != 1 {
 		t.Fatalf("scopes %v, want only the discord one", fe.Scopes)
 	}
+	if got := fe.Scopes["1000000000000000002"].Setting; got != "scopes[0].key" {
+		t.Fatalf("the channel's setting is %q, want scopes[0].key", got)
+	}
 	if sc := fe.Scopes["1000000000000000002"]; sc.Calls != "worker" || sc.Repo != "https://example.com/r.git" {
 		t.Fatalf("worker call config was not passed to the front end: %+v", sc)
 	}
 	if c.Owners[discord.Name] != fe {
 		t.Fatal("the front end does not own the discord scopes")
+	}
+
+	// A channel's name where its id should be ends the start (#3053).
+	in.Config.Scopes[0].Key = "#general"
+	_, err = frontEnds(root, confDir, in.Config, nil, c, &relay.Relay{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil || !strings.Contains(err.Error(), "scopes[0].key") || !strings.Contains(err.Error(), "Copy Channel ID") {
+		t.Fatalf("a channel's name as its id: %v, want an error that names the key and says what to do", err)
 	}
 }
