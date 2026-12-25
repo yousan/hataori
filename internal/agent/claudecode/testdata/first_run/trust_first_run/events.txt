@@ -1,0 +1,1 @@
+after screen-10 and a tick: session-end(blocked at start) "blocked at start" "Claude Code has not been set up on this machine yet: it is waiting at its first-run setup, which only a person can finish. Open claude once in a terminal on the machine that runs hataori, as the same user, and finish the setup (theme and login). Then start a new thread."

@@ -361,6 +361,18 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	return h, nil
 }
 
+var _ agent.Advisor = (*Adapter)(nil)
+
+// Advice says how to install Claude Code, or how to log it in: its first
+// opening asks for a theme and for a login, and no session gets past it.
+func (a *Adapter) Advice(h agent.Health) string {
+	if !h.Installed {
+		return fmt.Sprintf("the command %s was not found: install Claude Code so that this command is on the PATH of the user that runs hataori, "+
+			"or set adapters.%s.command to the program's full path; then start hataori again", a.command, Name)
+	}
+	return fmt.Sprintf("Claude Code is not logged in: open %s once in a terminal on this machine, as the user that runs hataori, and finish its first-run setup and login", a.command)
+}
+
 // probeStatusArgs are the arguments of Probe's login check: auth status
 // with the user's settings only.
 var probeStatusArgs = []string{"--setting-sources", "user", "auth", "status"}
