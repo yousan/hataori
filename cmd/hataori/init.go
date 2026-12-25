@@ -861,9 +861,10 @@ func (s *setup) askAgent(ctx context.Context) (initAgent, error) {
 			continue
 		case 1:
 			s.say("%s is installed and logged in.", ready[0].title)
-			if len(almost) == 0 || !s.interactive {
+			if len(almost) == 0 || ready[0].name == offered[0].name || !s.interactive {
 				return ready[0], nil
 			}
+			// The one suggested first is installed, and may be wanted.
 			for _, p := range almost {
 				s.say("%s", p)
 			}

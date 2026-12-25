@@ -105,7 +105,8 @@ func newInitDiscord(t *testing.T) *initDiscord {
 
 // initAgentsOn puts command line tools on a PATH of their own that answer as
 // the captured ones did: "in" is logged in, "out" is not, "" is not there. A
-// claude that is "new" is logged in, as with an API key, and was never opened.
+// claude that is "new" is logged in, as with a key in the user's settings, and
+// was never opened.
 func initAgentsOn(t *testing.T, claude, codexState string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -433,7 +434,7 @@ func TestInitWaitsForTheFirstOpening(t *testing.T) {
 	repo := bareRepo(t)
 	args := []string{"--channel", initTestChannel, "--repo", repo, "--root"}
 
-	initAgentsOn(t, "new", "")
+	initAgentsOn(t, "new", "out") // about Codex nothing is asked once Claude Code is ready
 	p := startInit(t, d, append(args, filepath.Join(t.TempDir(), "a"))...)
 	p.answers("it does not show): ", initTestToken)
 	p.sees(unopened)

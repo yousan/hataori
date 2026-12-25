@@ -15,11 +15,12 @@ var _ agent.FirstOpen = (*Adapter)(nil)
 
 // NeverOpened reads what the CLI itself goes by when it decides whether to
 // draw its first-run setup: hasCompletedOnboarding in its global config file.
-// A login does not set it, so `auth status` does not tell. Observed with
-// 2.1.358 on Linux: the file is .claude.json, in CLAUDE_CONFIG_DIR when that
-// is set and in the home directory otherwise, and an older .config.json in
-// the configuration directory comes before it. A file that cannot be read or
-// has another form says nothing.
+// `auth status` does not tell: with an API key it says logged in before the
+// setup was ever drawn. Observed with 2.1.358 on Linux; there the file is
+// .claude.json, in CLAUDE_CONFIG_DIR when that is set and in the home
+// directory otherwise, and an older .config.json in the configuration
+// directory comes before it. A file that cannot be read or has another form
+// says nothing.
 func (a *Adapter) NeverOpened(spec agent.Spec) bool {
 	var home, own string
 	for _, kv := range a.loginEnv(spec) {
