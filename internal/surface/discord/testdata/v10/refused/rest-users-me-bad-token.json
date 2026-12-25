@@ -1,0 +1,19 @@
+{
+ "body": {
+  "code": 0,
+  "message": "401: Unauthorized"
+ },
+ "date": "2026-12-25T03:26:04Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/users/@me"
+ },
+ "source": "rest",
+ "status": 401
+}

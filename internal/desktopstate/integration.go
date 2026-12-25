@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 
+	"github.com/yousan/hataori/internal/desktopstate/tokenfile"
 	"github.com/yousan/hataori/internal/nativehttp"
 )
 
@@ -84,7 +85,7 @@ func (s *State) CommitIntegration(ctx context.Context, record Integration, token
 		return err
 	}
 	defer c.Close()
-	record.TokenFile = "desktop-integration-" + record.Key + ".token"
+	record.TokenFile = tokenfile.Prefix + record.Key + ".token"
 	record.TokenSHA = Digest([]byte(token))
 	if err := RefuseCollision(c.Name(), record.TokenFile); err != nil {
 		return err
@@ -110,7 +111,7 @@ func (s *State) CommitIntegration(ctx context.Context, record Integration, token
 }
 
 func (s *State) CheckIntegration(record Integration) error {
-	if !integrationClient.MatchString(record.Client) || !ValidLocalKey(record.Key) || record.TokenFile != "desktop-integration-"+record.Key+".token" {
+	if !integrationClient.MatchString(record.Client) || !ValidLocalKey(record.Key) || record.TokenFile != tokenfile.Prefix+record.Key+".token" {
 		return errors.New("desktop: invalid integration receipt")
 	}
 	data, err := s.ConfigSnapshot()

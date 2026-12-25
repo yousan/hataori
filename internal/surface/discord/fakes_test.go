@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -173,6 +174,10 @@ type fakeGateway struct {
 	// refuseResume answers the next RESUME with an invalid session that may
 	// not be resumed, so that the client identifies again.
 	refuseResume bool
+	// closeWith answers every IDENTIFY and RESUME with this close code
+	// instead, as the service does for a connection it does not take.
+	closeWith   int
+	closeReason string
 }
 
 func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
@@ -192,6 +197,13 @@ func newFakeGateway(t *testing.T, ready map[string]any) *fakeGateway {
 				Op int `json:"op"`
 			}
 			if err := c.ReadJSON(&m); err != nil {
+				return
+			}
+			g.mu.Lock()
+			code, reason := g.closeWith, g.closeReason
+			g.mu.Unlock()
+			if code != 0 && m.Op != 1 {
+				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
 				return
 			}
 			switch m.Op {

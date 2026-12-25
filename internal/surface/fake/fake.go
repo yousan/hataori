@@ -30,6 +30,7 @@ const (
 	OpSince
 	OpRun      // Run fails before it connects
 	OpIdentity // CheckIdentity
+	OpName
 )
 
 func (o Op) String() string {
@@ -54,6 +55,8 @@ func (o Op) String() string {
 		return "run"
 	case OpIdentity:
 		return "identity"
+	case OpName:
+		return "name"
 	}
 	return "op(" + strconv.Itoa(int(o)) + ")"
 }
@@ -221,6 +224,9 @@ func (d *Driver) Rename(conv surface.Conversation, name string) {
 func (d *Driver) Name(_ context.Context, conv surface.Conversation) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if before, after := d.failing(OpName); before != nil || after != nil {
+		return "", errors.Join(before, after)
+	}
 	return d.names[conv], nil
 }
 

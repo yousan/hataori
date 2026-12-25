@@ -26,6 +26,10 @@ import (
 // act in it is not the front end's to decide: the core checks every input
 // against the people config (design, section 5.1).
 type Scope struct {
+	// Setting is the config key that names the channel, such as
+	// "scopes[0].key", for a line that says what to change; empty when the
+	// config does not name it.
+	Setting string
 	Enabled bool
 	Calls   string
 	Repo    string
@@ -156,7 +160,8 @@ type FrontEnd struct {
 	// failing, it logs at most one line per LogEvery (1 min when zero).
 	RetryFirst, RetryMax, LogEvery time.Duration
 
-	conn conn // whether the driver is connected (State)
+	conn    conn    // whether the driver is connected (State)
+	serving serving // what logServing said last
 
 	// AgentStatusChoices reads eligible alternatives for the owner's /agent
 	// status reply. Nil means unavailable; a successful empty list means none.
@@ -472,10 +477,13 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	// trigger is handled: delivered again it is not retried, and the
 	// channel's later messages are not held behind it. The core refuses a
 	// start without a machine too: an agent local's machines[].agents
-	// forbids, or a scope whose machines exclude local (#2546). A chat
-	// service's refusal is answered only for a named machine; without one
-	// it is returned as before.
-	if id == 0 && (errors.Is(startErr, session.ErrRefused) || o.Machine != "" && errors.Is(startErr, surface.ErrRefused)) {
+	// forbids, or a scope whose machines exclude local (#2546). So does the
+	// chat service, as when the driver's account may not open a thread
+	// (#3053); that is logged too, as the answer may be refused as well.
+	if id == 0 && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
+		if errors.Is(startErr, surface.ErrRefused) {
+			f.Log.Error("trigger: the chat service refused the start", "scope", channel, "message", r.key, "err", startErr)
+		}
 		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: f.commandLine(channel, "command.new.refused", map[string]string{"reason": startErr.Error()}, "Nothing was started: "+startErr.Error()), ReplyTo: r.reply}})
 		return 0, err
 	}

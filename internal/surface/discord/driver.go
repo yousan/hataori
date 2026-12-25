@@ -73,6 +73,8 @@ type Driver struct {
 	gatewayURL string
 	log        *slog.Logger
 
+	warnings []string // about the settings (Warnings)
+
 	pageSize int    // messages per history request
 	prefix   string // before every registered command's name
 
@@ -92,6 +94,9 @@ type Driver struct {
 var (
 	_ surface.Driver     = (*Driver)(nil)
 	_ surface.Identified = (*Driver)(nil)
+	_ surface.Account    = (*Driver)(nil)
+	_ surface.IDChecker  = (*Driver)(nil)
+	_ surface.Warner     = (*Driver)(nil)
 )
 
 // New is the driver's surface.Factory. The token is read from config, the
@@ -128,6 +133,13 @@ func New(config *os.Root, settings []byte) (surface.Driver, error) {
 	}
 	d := newDriver(id, token, fmt.Sprintf("%sv%d", rest.API, rest.Version), gateway.URL, nil)
 	d.prefix = prefix
+	d.identity.tokenFile = tokenPath(name)
+	// Not refused, unlike the instance's config: an instance that runs with
+	// such a file must go on starting.
+	if st, err := config.Stat(name); err == nil && st.Mode().Perm()&0o077 != 0 {
+		d.warnings = append(d.warnings, fmt.Sprintf("the token file %s can be read by other users of this machine (mode %04o); run chmod 600 on it",
+			tokenPath(name), st.Mode().Perm()))
+	}
 	return d, nil
 }
 
@@ -227,6 +239,10 @@ func (d *Driver) Run(ctx context.Context, sink surface.Sink) error {
 		gateway.WithDevice("hataori"),
 		gateway.WithCloseHandler(func(_ gateway.Gateway, err error, reconnect bool) {
 			if !reconnect {
+				if fix := d.gatewayRefused(err); fix != nil {
+					report(fix)
+					return
+				}
 				report(fmt.Errorf("discord: the gateway closed and may not reconnect: %w", err))
 				return
 			}
@@ -248,6 +264,9 @@ func (d *Driver) Run(ctx context.Context, sink surface.Sink) error {
 		if err := gw.Open(ctx); err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if fix := d.gatewayRefused(err); fix != nil {
+				return fix
 			}
 			return fmt.Errorf("discord: connect to the gateway: %w", err)
 		}
